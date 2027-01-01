@@ -162,6 +162,12 @@ private fn variadic_reports() {
         run("empty", 0)
         expect_file("out", "10\n42\n21\n")
         expect_file("err", "")
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/format.plek")
+        run("empty", 0)
+        expect_file("out", "{λ = 002a, ready = true}\n")
+        expect_file("err", "")
     }
     let fd = writer("many.plek")
     write_text(fd, "#import from [standard] *\nfn total(xs:...u16)->i32{let s=0\nfor i in 0..len(xs){s+=i32(xs[i])}\nreturn s}\nfn main(){print(total(")

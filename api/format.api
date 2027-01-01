@@ -1,0 +1,5 @@
+record FormatError { kind: FormatIssue, offset: i32, argument: i32, required: i64, available: i32 }
+enum FormatIssue { Syntax = 0, Width = 1, Missing = 2, Extra = 3, Type = 4, Capacity = 5 }
+union FormatValue { Text: str, Bool: bool, Signed: i64, Unsigned: u64 }
+fn format_into(out: mut view i32, pattern: str, args: ...FormatValue) -> i32 or FormatError
+fn format_length(pattern: str, args: ...FormatValue) -> i64 or FormatError

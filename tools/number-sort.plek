@@ -1,16 +1,12 @@
 #import from [standard] *
 #import from <st-system> *
 #import from <st-memory> *
+#import from "../lib/format.plek" *
 #import from "../lib/input.plek" *
 #import from "../lib/sort.plek" *
 
 private fn error_text(text: str) {
     for i in 0..str_len(text) { write_error_byte(code_at(text, i)) }
-}
-
-private fn error_number(n: i32) {
-    if n >= 10 { error_number(n / 10) }
-    write_error_byte(48 + n % 10)
 }
 
 private fn error_name(reason: InputError) -> str {
@@ -26,13 +22,16 @@ private fn error_name(reason: InputError) -> str {
 }
 
 private fn invalid(line: i32, e: ParseError) {
-    error_text("{\"error\":\"")
-    error_text(error_name(e.kind))
-    error_text("\",\"line\":")
-    error_number(line)
-    error_text(",\"offset\":")
-    error_number(e.offset)
-    error_text("}\n")
+    let buffer: i32[128] = 0
+    // The only text field is a fixed ASCII name from the InputError enum.
+    switch format_into(mut buffer, "{{\"error\":\"{}\",\"line\":{},\"offset\":{}}}\n",
+        FormatValue.Text(error_name(e.kind)), FormatValue.Signed(i64(line)),
+        FormatValue.Signed(i64(e.offset))) {
+        case Ok(n) {
+            for i in 0..n { write_error_byte(buffer[i]) }
+        }
+        case Err(_) { error_text("{\"error\":\"Format\"}\n") }
+    }
     exit_process(1)
 }
 

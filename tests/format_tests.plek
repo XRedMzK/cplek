@@ -1,0 +1,152 @@
+#import from [standard] *
+#import from [support] *
+#import from "../lib/format.plek" *
+
+private fn capacity_error(e: FormatError, pattern: str, required: i64, available: i32) {
+    check(e.kind == FormatIssue.Capacity, "capacity failure")
+    check(e.offset == str_len(pattern) && e.argument == -1, "capacity location")
+    check(e.required == required && e.available == available, "exact room required")
+}
+
+// Exercise every capacity up to an exact fit, then a larger subview.
+private fn expect(pattern: str, expected: str, args: ...FormatValue) {
+    let count = str_len(expected)
+    switch format_length(pattern, ...args) {
+        case Ok(n) { check(n == i64(count), "measured scalar count") }
+        case Err(_) { fail(pattern) }
+    }
+    let out: i32[100] = 0
+    for limit in 0..count + 2 {
+        for j in 0..len(out) { out[j] = -1 }
+        switch format_into(mut out[1..limit + 1], pattern, ...args) {
+            case Ok(n) {
+                check(limit >= count && n == count, "returned scalar count")
+                for j in 0..count { check(out[j + 1] == code_at(expected, j), expected) }
+            }
+            case Err(e) {
+                check(limit < count, "expected a successful write")
+                capacity_error(e, pattern, i64(count), limit)
+            }
+        }
+        for j in 0..len(out) {
+            if limit < count || j == 0 || j > count { check(out[j] == -1, "untouched scalar") }
+        }
+    }
+}
+
+private fn fault(e: FormatError, kind: FormatIssue, at: i32, index: i32, pattern: str) {
+    check(e.kind == kind && e.offset == at && e.argument == index, pattern)
+    check(e.required == -1 && e.available == -1, "no capacity facts on a pattern error")
+}
+
+private fn reject(pattern: str, kind: FormatIssue, at: i32, index: i32, args: ...FormatValue) {
+    switch format_length(pattern, ...args) {
+        case Ok(_) { fail(pattern) }
+        case Err(e) { fault(e, kind, at, index, pattern) }
+    }
+    let out: i32[40] = 0
+    for limit in 0..len(out) + 1 {
+        switch format_into(mut out[0..limit], pattern, ...args) {
+            case Ok(_) { fail(pattern) }
+            case Err(e) { fault(e, kind, at, index, pattern) }
+        }
+        for j in 0..len(out) { check(out[j] == 0, "failed call wrote to the destination") }
+    }
+}
+
+private fn examples() {
+    begin("text, booleans, braces, widths, signs and subviews")
+    expect("", "")
+    expect("{{}}", "{}")
+    expect("{{{{λ}}}}", "{{λ}}")
+    expect("{{{}}}", "{π🦀}", FormatValue.Text("π🦀"))
+    expect("{}{}", "truefalse", FormatValue.Bool(true), FormatValue.Bool(false))
+    expect("{:4}|{:7}|{:1}", "  你好|  false|too long", FormatValue.Text("你好"),
+        FormatValue.Bool(false), FormatValue.Text("too long"))
+    expect("{} {:03} {}", " 000 0", FormatValue.Text(""), FormatValue.Signed(0), FormatValue.Unsigned(0))
+    expect("{:03} {:03d} {:03x} {:03b}", "000 -01 0ff 010",
+        FormatValue.Signed(0), FormatValue.Signed(-1), FormatValue.Unsigned(255), FormatValue.Signed(2))
+    expect("{:6x} {:06x}", "   -2a -0002a", FormatValue.Signed(-42), FormatValue.Signed(-42))
+    expect("{} {}", "-9223372036854775808 9223372036854775807",
+        FormatValue.Signed(-9223372036854775808), FormatValue.Signed(9223372036854775807))
+    expect("{:x} {:d}", "-8000000000000000 18446744073709551615",
+        FormatValue.Signed(-9223372036854775808), FormatValue.Unsigned(18446744073709551615))
+    expect("{:b}", "1111111111111111111111111111111111111111111111111111111111111111",
+        FormatValue.Unsigned(18446744073709551615))
+    expect("{:b}", "-1000000000000000000000000000000000000000000000000000000000000000",
+        FormatValue.Signed(-9223372036854775808))
+}
+
+private fn errors() {
+    begin("first malformed field and error before any modification")
+    reject("🦀{", FormatIssue.Syntax, 1, 0)
+    reject("é}", FormatIssue.Syntax, 1, -1)
+    reject("{:}", FormatIssue.Syntax, 2, 0)
+    reject("{name}", FormatIssue.Syntax, 1, 0)
+    reject("{:12", FormatIssue.Syntax, 0, 0)
+    reject("{:3d", FormatIssue.Syntax, 0, 0)
+    reject("{:3xz}", FormatIssue.Syntax, 4, 0)
+    reject("{:0d}", FormatIssue.Width, 2, 0)
+    reject("{:00}", FormatIssue.Width, 2, 0)
+    reject("{:2147483648d}", FormatIssue.Width, 11, 0)
+    reject("{{λ}} {} {:z}", FormatIssue.Syntax, 11, 1, FormatValue.Bool(true))
+    reject("λ{} 🦀{}", FormatIssue.Missing, 5, 1, FormatValue.Unsigned(0))
+    reject("{}", FormatIssue.Extra, 2, 1, FormatValue.Signed(0), FormatValue.Text(""))
+    reject("", FormatIssue.Extra, 0, 0, FormatValue.Bool(true))
+    reject("a{}{:x}", FormatIssue.Type, 3, 1, FormatValue.Text("prefix"), FormatValue.Text("1"))
+    reject("{:04}", FormatIssue.Type, 0, 0, FormatValue.Bool(true))
+    reject("{:d}", FormatIssue.Type, 0, 0, FormatValue.Bool(false))
+}
+
+private fn huge() {
+    begin("width accounting beyond i32 without allocating or walking the padding")
+    let pattern = "{:2147483647}|{:02147483647x}"
+    let n: i64 = 4294967295
+    switch format_length(pattern, FormatValue.Text(""), FormatValue.Signed(-1)) {
+        case Ok(count) { check(count == n, "wide count") }
+        case Err(_) { fail("legal widths") }
+    }
+    let out: i32[8] = 0
+    switch format_into(mut out, pattern, FormatValue.Text(""), FormatValue.Signed(-1)) {
+        case Ok(_) { fail("wide output") }
+        case Err(e) { capacity_error(e, pattern, n, len(out)) }
+    }
+    for j in 0..len(out) { check(out[j] == 0, "untouched after wide count") }
+}
+
+private fn all_words() {
+    begin("all 16-bit words against bit extraction and a decimal reader")
+    let out: i32[26] = 0
+    for word in 0..65536 {
+        let v = FormatValue.Unsigned(u64(word))
+        switch format_into(mut out, "{:04x}{:016b}{}", v, v, v) {
+            case Err(_) { fail("valid 16-bit word") }
+            case Ok(n) {
+                check(n >= 21 && n <= 25, "word length")
+                for j in 0..4 {
+                    let nibble = (word >> (12 - 4 * j)) & 15
+                    let c = 48 + nibble
+                    if nibble >= 10 { c = 87 + nibble }
+                    check(out[j] == c, "hexadecimal nibble")
+                }
+                for j in 0..16 {
+                    check(out[4 + j] == 48 + ((word >> (15 - j)) & 1), "binary digit")
+                }
+                let decimal = 0
+                for j in 20..n {
+                    check(out[j] >= 48 && out[j] <= 57, "decimal digit")
+                    decimal = decimal * 10 + out[j] - 48
+                }
+                check(decimal == word && (n == 21 || out[20] != 48), "decimal round trip")
+            }
+        }
+    }
+}
+
+fn main() {
+    examples()
+    errors()
+    huge()
+    all_words()
+    done()
+}

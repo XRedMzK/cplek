@@ -31,6 +31,8 @@ fn sort_cli_tests() {
     run_numbers("1\n2\n-7x\n", 1, "", "{\"error\":\"Digit\",\"line\":3,\"offset\":2}\n")
     run_numbers("1\n2147483648\n", 1, "", "{\"error\":\"Overflow\",\"line\":2,\"offset\":9}\n")
     run_numbers("\n", 1, "", "{\"error\":\"Empty\",\"line\":1,\"offset\":0}\n")
+    run_numbers("1\n2\n3\n4\n5\n6\n7\n8\n9\n1000000000x\n", 1, "",
+        "{\"error\":\"Digit\",\"line\":10,\"offset\":10}\n")
     let fd = writer("numbers")
     write_to(fd, 255)
     close_file(fd)
