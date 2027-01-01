@@ -133,7 +133,13 @@ var error_printer: i32 = 0
 var wide_signed: i32 = 0
 var wide_unsigned: i32 = 0
 
+var api_output: bool = false
+
 fn diagnostic_byte(value: i32) {
+    if api_output {
+        write_byte(value)
+        return
+    }
     if embedding == 1 { byte(value) } else { write_error_byte(value) }
 }
 
@@ -203,13 +209,14 @@ fn same_text(a: str, b: str) -> bool {
     return true
 }
 
-// Modes are stream (0), check (1), build (2) and run (3).
+// Modes are stream (0), check (1), build (2), run (3) and api (4).
 var command_mode: i32 = 0
 var output_name: str = ""
 var child_start: i32 = 0
 
 fn help() {
     print("plekc check [FILE]")
+    print("plekc api [FILE]")
     print("plekc build FILE -o OUTPUT")
     print("plekc run FILE [-- ARGS...]")
     print("Options: --format=text|json --diagnostics=D0|D1|D2 --version --help")
@@ -231,7 +238,7 @@ fn options() {
         i += 1
         if str_len(opt) == 0 { usage_error("empty argument") }
         if same_text(opt, "--version") {
-            print("plekc 0.6.0 (Linux x86-64)")
+            print("plekc 0.7.0 (Linux x86-64)")
             exit_process(0)
         }
         if same_text(opt, "--help") || same_text(opt, "-h") {
@@ -284,13 +291,14 @@ fn options() {
             if same_text(opt, "check") { command_mode = 1 }
             if same_text(opt, "build") { command_mode = 2 }
             if same_text(opt, "run") { command_mode = 3 }
+            if same_text(opt, "api") { command_mode = 4 }
             if command_mode != 0 { continue }
             command_mode = 1
         }
         path = opt
     }
     if json { diagnostic_level = level }
-    if command_mode >= 2 && str_len(path) == 0 { usage_error("missing source file") }
+    if (command_mode == 2 || command_mode == 3) && str_len(path) == 0 { usage_error("missing source file") }
     if command_mode == 2 && str_len(output_name) == 0 { usage_error("build requires -o OUTPUT") }
     if command_mode != 2 && str_len(output_name) > 0 { usage_error("-o requires build") }
     if str_len(path) > 0 && !same_text(path, "-") {
@@ -348,6 +356,10 @@ fn deliver() {
     if command_mode == 2 { protect_source() }
     for u in 1..unit_count + 1 {
         if units[u].fd != 0 { close_file(units[u].fd) }
+    }
+    if command_mode == 4 {
+        api_snapshot()
+        return
     }
     if command_mode >= 2 {
         let prefix = output_name
@@ -2710,6 +2722,140 @@ fn check_imports() {
     }
 }
 
+// Public snapshots use the same checked declarations and clause boundaries
+// as code generation. Only the named entry file exports declarations here.
+var api_start: i32[4097] = 0
+var api_end: i32[4097] = 0
+var clause_end: i32[65538] = 0
+var api_order: i32[4096] = 0
+
+fn api_before(a: i32, b: i32) -> bool {
+    let i = first[a]
+    let j = first[b]
+    while i < last[a] && j < last[b] {
+        if source[i] != source[j] { return source[i] < source[j] }
+        i += 1
+        j += 1
+    }
+    return i == last[a] && j < last[b]
+}
+
+fn api_scalar(c: i32) {
+    if diagnostic_level >= 0 { json_scalar(c) } else { utf8(c) }
+}
+
+fn api_token(t: i32) {
+    let delimiter = source[first[t]]
+    if !quote(delimiter) {
+        for j in first[t]..last[t] { api_scalar(source[j]) }
+        return
+    }
+    // The scanner already decoded literal escapes. Restore one canonical
+    // spelling before applying any JSON escaping to the whole signature.
+    api_scalar(delimiter)
+    for j in first[t] + 1..last[t] - 1 {
+        let c = source[j]
+        if c == 0 || c == 9 || c == 10 || c == 13 || c == 92 || c == delimiter {
+            api_scalar(92)
+            if c == 0 { c = 48 }
+            if c == 9 { c = 116 }
+            if c == 10 { c = 110 }
+            if c == 13 { c = 114 }
+        }
+        api_scalar(c)
+    }
+    api_scalar(delimiter)
+}
+
+fn api_space(t: i32) -> bool {
+    let c = source[first[t]]
+    let prev = source[first[t - 1]]
+    if c == 41 || c == 93 || c == 44 || c == 58 || c == 46 || c == 91 { return false }
+    if c == 40 && letter(prev) { return false }
+    if prev == 40 || prev == 91 || prev == 46 || matches(t - 1, "!") { return false }
+    return true
+}
+
+fn api_range(start: i32, end: i32) {
+    let members = false
+    if diagnostic_level >= 0 { diagnostic_byte(34) }
+    for t in start..end {
+        if t > start {
+            if matches(t, ",") && matches(t + 1, "}") { continue }
+            // A newline and a comma are equivalent between record fields.
+            if members && t + 1 < end && matches(t + 1, ":") {
+                if !matches(t - 1, "{") && !matches(t - 1, ",") { diagnostic_byte(44) }
+            }
+            if api_space(t) { diagnostic_byte(32) }
+        }
+        if matches(t, "{") { members = true }
+        api_token(t)
+    }
+    if diagnostic_level >= 0 { diagnostic_byte(34) }
+}
+
+fn api_clauses(start: i32, label: str) -> i32 {
+    let t = start
+    let json = diagnostic_level >= 0
+    if json {
+        next_key(label)
+        message("[")
+    }
+    while t != 0 && clause_end[t] != 0 && matches(t, label) {
+        if json {
+            if t != start { message(",") }
+        } else {
+            message("    ")
+            message(label)
+            message(" ")
+        }
+        api_range(t + 1, clause_end[t])
+        if !json { message("\n") }
+        t = clause_end[t]
+    }
+    if json { message("]") }
+    return t
+}
+
+fn api_snapshot() {
+    select_unit(1)
+    let count = 0
+    for id in 1..globals + 1 {
+        if unit_of[names[id]] != 1 || hidden[id] != 0 || id == entry { continue }
+        let j = count
+        while j > 0 && api_before(names[id], names[api_order[j - 1]]) {
+            api_order[j] = api_order[j - 1]
+            j -= 1
+        }
+        api_order[j] = id
+        count += 1
+    }
+    api_output = true
+    let json = diagnostic_level >= 0
+    if json { message("{\"exports\":[") }
+    for i in 0..count {
+        let id = api_order[i]
+        if json {
+            if i != 0 { message(",") }
+            message("{")
+            key("name")
+            token_text(names[id])
+            next_key("kind")
+            token_text(api_start[id])
+            next_key("signature")
+        }
+        api_range(api_start[id], api_end[id])
+        if !json { message("\n") }
+        if bodies[id] != 0 {
+            let next = api_clauses(bodies[id], "requires")
+            let end = api_clauses(next, "ensures")
+        }
+        if json { message("}") }
+    }
+    if json { message("]}\n") }
+    api_output = false
+}
+
 fn declarations() {
     if has_system { system_start() }
     if dynamic_text != 0 { global_bytes = 8389120 }
@@ -2720,6 +2866,7 @@ fn declarations() {
         check_imports()
         while pos <= tokens {
             let restricted = eat("private")
+            let start = pos
             if eat("fn") {
                 signature()
             } else {
@@ -2730,11 +2877,15 @@ fn declarations() {
                     global_binding()
                 }
             }
+            api_start[symbols] = start
+            api_end[symbols] = pos
+            if bodies[symbols] != 0 { api_end[symbols] = bodies[symbols] }
             if restricted { hidden[symbols] = 1 } else { register_export(symbols) }
         }
     }
-    if entry == 0 { problem(pos, "E0111", "MISSING_MAIN", "missing main") }
     globals = symbols
+    if command_mode == 4 { return }
+    if entry == 0 { problem(pos, "E0111", "MISSING_MAIN", "missing main") }
     emit_call(entry)
     ins("31ff")
     terminate()
@@ -3894,8 +4045,10 @@ fn control(loop: bool) -> bool {
 
 fn contract_check(kind: i32) {
     need_bool()
+    let keyword = pos - 1
     predicate = kind
     require_type(expression(1), 2)
+    clause_end[keyword] = pos
     predicate = 0
     ins("85c00f85")
     let ok = hole()
@@ -4050,6 +4203,6 @@ fn main() {
         id = id + 1
     }
     check_loans()
-    if command_mode != 1 { finish() }
+    if command_mode != 1 && command_mode != 4 { finish() }
     deliver()
 }

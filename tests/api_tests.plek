@@ -1,0 +1,109 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+#import from [diagnostics] *
+
+private fn snapshot(path: str, dest: str) {
+    argument("./plekc")
+    argument("api")
+    argument(path)
+    child("empty", dest, false, 0)
+    expect_file("err", "")
+}
+
+private fn signature(src: str, dest: str) {
+    save("signature.plek", src)
+    snapshot("signature.plek", dest)
+}
+
+private fn compare_files(a: str, b: str, status: i32) {
+    argument("./api-check")
+    argument(a)
+    argument(b)
+    run("empty", status)
+    expect_file("err", "")
+    load("out")
+}
+
+private fn review(src: str, reason: str) {
+    signature(src, "new.api")
+    compare_files("old.api", "new.api", 1)
+    contains(reason)
+}
+
+fn api_tests() {
+    begin("deterministic entry-file signatures, records, views and ordered clauses")
+    let path = "programs/public.plek"
+    let dep = "programs/dep.plek"
+    save(dep, "fn helper() -> i32 { return 7 }")
+    save(path, "#import from [standard] *\n#import from [dep] *\nprivate var hidden:i32 = 0\nrecord R { id:i32\nok:bool }\nfn run(r:R, out:mut view i32) -> i32 requires r.ok requires len(out) > 0 ensures result >= r.id ensures result <= 7 { return helper() }\nvar const MARK:str = \"α\\n🐱\"\nfn main() {}")
+    snapshot(path, "public.api")
+    let expected = "var const MARK: str = \"α\\n🐱\"\nrecord R { id: i32, ok: bool }\nfn run(r: R, out: mut view i32) -> i32\n    requires r.ok\n    requires len(out) > 0\n    ensures result >= r.id\n    ensures result <= 7\n"
+    expect_file("public.api", expected)
+    save(dep, "private fn internal() -> i32 { return 6 }\nfn helper() -> i32 { return internal() }")
+    save(path, "#import from [standard] *\n#import from [dep] *\n// reorder and reformat\nvar const MARK: str=\"α\\n🐱\"\nrecord R{id:i32,ok:bool,}\nfn run(r:R,out:mut view i32)->i32\n requires r.ok\n requires len(out)>0\n ensures result>=r.id\n ensures result<=7\n{ return r.id }")
+    snapshot(path, "reordered.api")
+    check(same_file("public.api", "reordered.api"), "stable across formatting, body and private changes")
+    compare_files("public.api", "reordered.api", 0)
+    expect_file("out", "")
+    detailed_flags()
+    argument("api")
+    argument(path)
+    run("empty", 0)
+    expect_file("err", "")
+    read_report("out")
+    let exports = field(report, "exports")
+    check(count[exports] == 3, "exclude main, private names and imported symbols")
+    let first = head[exports]
+    expect_field(first, "signature", "var const MARK: str = \"α\\n🐱\"")
+    let last = link[link[first]]
+    expect_field(last, "name", "run")
+    expect_field(last, "kind", "fn")
+    expect_field(last, "signature", "fn run(r: R, out: mut view i32) -> i32")
+    let pre = field(last, "requires")
+    let post = field(last, "ensures")
+    check(count[pre] == 2 && count[post] == 2, "ordered clause counts")
+    check(scalar_is(head[pre], "r.ok") && scalar_is(link[head[pre]], "len(out) > 0"), "precondition order")
+    check(scalar_is(head[post], "result >= r.id") && scalar_is(link[head[post]], "result <= 7"), "postcondition order")
+    save(dep, "fn helper() -> i32 { return missing }")
+    detailed_flags()
+    argument("api")
+    argument(path)
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("file", dep)
+    expect("code", "E0104")
+    save("no-main.plek", "fn f() {}\nprivate fn hidden() {}")
+    argument("./plekc")
+    argument("api")
+    run("no-main.plek", 0)
+    expect_file("out", "fn f()\n")
+    snapshot("lib/text.plek", "fresh.api")
+    check(same_file("api/text.api", "fresh.api"), "reviewed text API")
+
+    begin("public API changes and conservative contract review")
+    signature("#import from [standard] *\nfn f(x:i32)->i32 requires x>=0 ensures result>0 { return 1 }", "old.api")
+    review("#import from [standard] *\nfn f(x:i32)->i32 requires x>0 ensures result>=0 { return x }", "stronger precondition")
+    contains("weaker postcondition")
+    contains("-     requires x >= 0")
+    contains("+     requires x > 0")
+    review("#import from [standard] *\nfn f(x:i32)->i32 requires x>=3 ensures result>0 { return x }", "stronger precondition")
+    review("#import from [standard] *\nfn f(x:i32)->i32 requires x>=0 && x!=3 ensures result>0 { return x }", "review required for changed contract")
+    review("#import from [standard] *\nfn f(x:i32)->i32 requires x>=0 requires x!=9 { return x }", "added precondition")
+    contains("removed postcondition")
+    review("fn g() {}", "removed export")
+    contains("new export")
+    signature("#import from [standard] *\nfn f(n:i32)->i32 requires n<10 ensures result<=5 { return n }", "old.api")
+    review("#import from [standard] *\nfn f(n:i32)->i32 requires n<=9 ensures result<=6 { return n }", "weaker postcondition")
+    excludes("stronger precondition")
+    signature("record S { x:i32 }\nfn update(a:view i32) {}", "old.api")
+    review("record S { y:i32 }\nfn update(a:mut view i32) {}", "possible breaking change in public declaration")
+    contains("+ record S { y: i32 }")
+    contains("+ fn update(a: mut view i32)")
+    save("bad.api", "    requires x > 0\n")
+    compare_files("bad.api", "old.api", 2)
+    contains("Clause without a declaration")
+}

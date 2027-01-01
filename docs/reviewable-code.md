@@ -77,9 +77,9 @@ In `let saved = freeze(symbols[2])`, the function receives a copy. Changing `ite
 
 Each field occupies one four-byte cell in declaration order on the native target. String and character cells refer to immutable process-lifetime data. The compiler reserves space for local copies and return storage in stack frames checked against the byte budget. Global initializers still require explicit constructors with literal fields. Nested record fields and views of record arrays remain open.
 
-## Proposed public API check
+## Public API check
 
-[`plekc api`](https://github.com/XRedMzK/cplek/issues/60) should print a deterministic snapshot of exported signatures, field names, mutability, `requires` and `ensures` clauses. CI can compare it against the reviewed version. For example, changing `requires n >= 0` to `requires n > 0` excludes a previously valid call. Replacing `ensures result > 0` with `ensures result >= 0` permits a result that callers could previously rule out. Mark such changes as potential breaks. Treat an unproved implication as a request for review. Ignore comments, whitespace and private implementation changes.
+[`plekc api`](api.md) prints a deterministic snapshot of exported signatures, field names, mutability, `requires` and `ensures` clauses. CI runs `make check-api` to compare the text library against its reviewed baseline. Changing `requires n >= 0` to `requires n > 0` excludes a previously valid call. Replacing `ensures result > 0` with `ensures result >= 0` permits a result that callers could previously rule out. The native tool flags both cases and requests review when it cannot classify a change.
 
 ## Other proposals
 

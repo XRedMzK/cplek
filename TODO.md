@@ -156,7 +156,9 @@ def process(data, limit=100, *, strict=True):
 
 - [ ] **Fallible results.** Global last-error variables can lose a previous failure between calls. Track typed outcomes with exhaustive handling in [#61](https://github.com/XRedMzK/cplek/issues/61).
 - [ ] **Reusable collection algorithms.** Generic functions should allow one search implementation across numeric types and records. Specify equality, iteration and memory ownership before promising a generic API.
-- [ ] **Auditable capabilities.** Keep one machine-readable registry of supported language features and verify examples against the native compiler. The planned [API snapshot](https://github.com/XRedMzK/cplek/issues/60) should report borrowing, mutation, escaping, effects and failure modes. Distinguish inferred facts from unverified allocation and thread-safety guarantees.
+- [x] **Reviewable declarations.** [API snapshots](docs/api.md) expose parameter names and types, record fields, view mutability and ordered contracts. CI compares the text library against a reviewed baseline and the PR base.
+- [ ] **Auditable capabilities.** Keep one machine-readable registry of supported language features and verify examples against the native compiler. Extend API snapshots to report escaping, effects and failure modes. Distinguish inferred facts from unverified allocation and thread-safety guarantees.
+- [ ] **Unicode command arguments.** The compiler decodes raw `arg_bytes` itself. The API checker currently needs ASCII paths. Expose a shared UTF-8 argument reader with checked invalid-input and capacity errors.
 
 - [x] **Native borrowed buffers and sorting.** [The sorting example](examples/views.plek) operates on a checked mutable view of a local array. The compiler rejects escaping views and conflicting borrows, including indirect access to globals.
 - [ ] **Record the origin of a view.** The compiler carries an extra argument slot for D2 so diagnostics can point through nested views to the original declaration. A typed descriptor would keep the base, length and optional origin together.

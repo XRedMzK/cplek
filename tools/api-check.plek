@@ -1,0 +1,213 @@
+#import from [standard] *
+#import from <st-system> *
+#import from "../lib/text.plek" *
+
+// Compare two canonical text snapshots in name order. Each cursor holds
+// one declaration or clause. Group the clauses with the preceding name.
+record Line { kind: i32, name: str, text: str }
+var const END: i32 = 0
+var const DECL: i32 = 1
+var const PRE: i32 = 2
+var const POST: i32 = 3
+var buffer: i32[600000] = 0
+var changed: bool = false
+
+fn invalid(reason: str) {
+    print(reason)
+    exit_process(2)
+}
+
+fn open_snapshot(index: i32) -> i32 {
+    let n = arg_bytes(index, mut buffer[0..4096])
+    if n <= 0 { invalid("Expected a snapshot path of at most 4096 bytes") }
+    for i in 0..n {
+        if buffer[i] > 127 { invalid("Use ASCII paths for snapshot files") }
+    }
+    let fd = open_read(text_from(buffer[0..n]))
+    if fd < 0 { invalid("Could not open snapshot") }
+    return fd
+}
+
+fn compare(a: str, b: str) -> i32 {
+    let n = str_len(a)
+    if n > str_len(b) { n = str_len(b) }
+    for i in 0..n {
+        let delta = code_at(a, i) - code_at(b, i)
+        if delta != 0 { return delta }
+    }
+    return str_len(a) - str_len(b)
+}
+
+fn starts(text: str, prefix: str) -> bool {
+    if str_len(text) < str_len(prefix) { return false }
+    for i in 0..str_len(prefix) {
+        if code_at(text, i) != code_at(prefix, i) { return false }
+    }
+    return true
+}
+
+fn read_entry(fd: i32) -> Line {
+    let line = read_line(fd, mut buffer)
+    if line.status == TEXT_EOF { return Line { kind: END, name: "", text: "" } }
+    if line.status != TEXT_OK { invalid("Malformed UTF-8 or oversized snapshot line") }
+    let text = text_from(buffer[0..line.used])
+    if starts(text, "    requires ") { return Line { kind: PRE, name: "", text: text } }
+    if starts(text, "    ensures ") { return Line { kind: POST, name: "", text: text } }
+    let start = 0
+    if starts(text, "fn ") { start = 3 }
+    if starts(text, "record ") { start = 7 }
+    if starts(text, "var ") { start = 4 }
+    if starts(text, "var const ") { start = 10 }
+    let end = start
+    while end < line.used && buffer[end] != 40 && buffer[end] != 58 && buffer[end] != 32 {
+        if buffer[end] > 127 { invalid("Invalid declaration name") }
+        end += 1
+    }
+    if start == 0 || start == end || end == line.used { invalid("Expected canonical plekc api output") }
+    return Line { kind: DECL, name: text_from(buffer[start..end]), text: text }
+}
+
+fn next_declaration(fd: i32) -> Line {
+    let line = read_entry(fd)
+    while line.kind > DECL { line = read_entry(fd) }
+    return line
+}
+
+// Only classify a single scalar name or field compared to an i32 literal.
+// Everything else, including compound predicates, needs human review.
+record Bound { subject: str, relation: i32, strict: bool, value: i32 }
+
+fn bound(line: Line) -> Bound {
+    let unknown = Bound { subject: "", relation: 0, strict: false, value: 0 }
+    let start = 13
+    if line.kind == POST { start = 12 }
+    let n = str_len(line.text)
+    let i = start
+    while i < n && code_at(line.text, i) != 32 {
+        let c = code_at(line.text, i)
+        if c != 46 && c != 95 && (c < 48 || c > 57) && (c < 65 || c > 90) && (c < 97 || c > 122) { return unknown }
+        buffer[i] = c
+        i += 1
+    }
+    if i == start || i + 3 >= n { return unknown }
+    let subject = text_from(buffer[start..i])
+    let op = code_at(line.text, i + 1)
+    if op != 60 && op != 62 { return unknown }
+    i += 2
+    let strict = code_at(line.text, i) != 61
+    if !strict { i += 1 }
+    if i >= n || code_at(line.text, i) != 32 { return unknown }
+    i += 1
+    let count = 0
+    if i < n && code_at(line.text, i) == 45 {
+        buffer[0] = 45
+        count = 1
+        i += 1
+        if i < n && code_at(line.text, i) == 32 { i += 1 }
+    }
+    while i < n {
+        buffer[count] = code_at(line.text, i)
+        count += 1
+        i += 1
+    }
+    let parsed = parse_i32_view(buffer[0..count])
+    if parsed.status != TEXT_OK { return unknown }
+    return Bound { subject: subject, relation: op, strict: strict, value: parsed.value }
+}
+
+// Compare the inclusive integer endpoints. Avoid overflowing at either
+// extreme. A threshold beyond the i32 range remains a review case.
+fn endpoint(b: Bound) -> i32 {
+    if !b.strict { return b.value }
+    if b.relation == 62 && b.value < 2147483647 { return b.value + 1 }
+    if b.relation == 60 && b.value > -2147483648 { return b.value - 1 }
+    return b.value
+}
+
+fn classification(old: Line, current: Line) -> str {
+    if old.kind == DECL { return "possible breaking change in public declaration" }
+    let a = bound(old)
+    let b = bound(current)
+    if a.relation != 0 && a.relation == b.relation && compare(a.subject, b.subject) == 0 {
+        let before = endpoint(a)
+        let after = endpoint(b)
+        let stronger = after > before
+        if a.relation == 60 { stronger = after < before }
+        if old.kind == PRE && stronger { return "possible breaking change from a stronger precondition" }
+        if old.kind == POST && !stronger && before != after {
+            return "possible breaking change from a weaker postcondition"
+        }
+    }
+    return "review required for changed contract"
+}
+
+fn report_change(name: str, reason: str, old: str, current: str) {
+    changed = true
+    for i in 0..str_len(name) { write_byte(code_at(name, i)) }
+    write_byte(32)
+    print(reason)
+    if str_len(old) > 0 {
+        write_byte(45)
+        write_byte(32)
+        print(old)
+    }
+    if str_len(current) > 0 {
+        write_byte(43)
+        write_byte(32)
+        print(current)
+    }
+}
+
+fn compare_snapshots(left: i32, right: i32) {
+    let a = read_entry(left)
+    let b = read_entry(right)
+    while a.kind != END || b.kind != END {
+        if a.kind > DECL || b.kind > DECL { invalid("Clause without a declaration") }
+        let order = compare(a.name, b.name)
+        if b.kind == END || (a.kind != END && order < 0) {
+            report_change(a.name, "possible breaking change from removed export", a.text, "")
+            a = next_declaration(left)
+            continue
+        }
+        if a.kind == END || order > 0 {
+            report_change(b.name, "review required for new export", "", b.text)
+            b = next_declaration(right)
+            continue
+        }
+        let name = a.name
+        if compare(a.text, b.text) != 0 { report_change(name, classification(a, b), a.text, b.text) }
+        a = read_entry(left)
+        b = read_entry(right)
+        for kind in PRE..POST + 1 {
+            while a.kind == kind || b.kind == kind {
+                if a.kind != kind {
+                    let reason = "review required for added postcondition"
+                    if kind == PRE { reason = "possible breaking change from an added precondition" }
+                    report_change(name, reason, "", b.text)
+                    b = read_entry(right)
+                    continue
+                }
+                if b.kind != kind {
+                    let reason = "review required for removed precondition"
+                    if kind == POST { reason = "possible breaking change from a removed postcondition" }
+                    report_change(name, reason, a.text, "")
+                    a = read_entry(left)
+                    continue
+                }
+                if compare(a.text, b.text) != 0 { report_change(name, classification(a, b), a.text, b.text) }
+                a = read_entry(left)
+                b = read_entry(right)
+            }
+        }
+    }
+}
+
+fn main() {
+    if arg_count() != 3 { invalid("Usage: api-check OLD.api NEW.api") }
+    let left = open_snapshot(1)
+    let right = open_snapshot(2)
+    compare_snapshots(left, right)
+    close_file(left)
+    close_file(right)
+    if changed { exit_process(1) }
+}

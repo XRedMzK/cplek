@@ -48,7 +48,7 @@ Three checks must pass on a branch up to date with `main`.
 
 | Check | What runs |
 | --- | --- |
-| Native bootstrap | Verify the pinned seed, compare all rebuilt stages and check diagnostic fixtures |
+| Native bootstrap | Verify the pinned seed, compare rebuilt stages, check diagnostic fixtures and compare the [public API](docs/api.md) |
 | Native tests | Run the full C Plek regression suite with an empty tool search path |
 | Native stack limits | Exercise a large recursive frame with a 1 MiB stack limit |
 

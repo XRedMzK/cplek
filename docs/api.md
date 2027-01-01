@@ -1,0 +1,44 @@
+# Reviewing a public API
+
+Run the same compiler over the public source before and after a change. The [text library](../lib/text.plek) has a [reviewed baseline](../api/text.api).
+
+```sh
+make bootstrap
+./plekc api lib/text.plek
+./plekc api lib/text.plek --format=json
+make check-api
+```
+
+`plekc api [FILE]` type-checks the entry file and its imports, including private bodies. A library can omit `main`. Stdin works for a single source file. On an error the compiler writes the regular [diagnostic](diagnostics/README.md) to stderr and exits with status 1 before printing a snapshot.
+
+## What the snapshot contains
+
+The compiler sorts exports by ASCII name. It includes public functions, record fields in layout order and global declarations including their initializers. Function parameters retain their names, types and `mut view` permissions. Preconditions and postconditions retain evaluation order. Comments, whitespace, declaration order, private declarations and function bodies do not affect the output. Each source file has its own public API. The entry point and declarations from imported files are excluded under the [module visibility rules](modules.md).
+
+For `./plekc api examples/contracts.plek` the text form is
+
+```c
+fn divide(a: u32, b: u32) -> u32
+    requires b != 0
+    ensures result <= a
+```
+
+In JSON the top-level `exports` array contains a `name`, `kind` and canonical `signature` for every declaration. Functions also have ordered `requires` and `ensures` arrays. Empty arrays indicate that no such clauses were declared.
+
+```json
+{"exports":[{"name":"divide","kind":"fn","signature":"fn divide(a: u32, b: u32) -> u32","requires":["b != 0"],"ensures":["result <= a"]}]}
+```
+
+## What requires a decision
+
+`make check-api` writes `build/text.api` and runs the [native comparison tool](../tools/api-check.plek) against the checked-in baseline. For other modules, keep both text snapshots and use `./build/api-check old.api new.api`. The comparison tool accepts ASCII file paths and UTF-8 snapshot contents. It returns 0 for an unchanged API, 1 for differences and 2 for usage or snapshot format errors.
+
+| Change | Effect on a caller |
+| --- | --- |
+| `requires x >= 0` becomes `requires x > 0` | An input of zero is now rejected. |
+| `ensures result > 0` becomes `ensures result >= 0` | A caller can no longer rely on a nonzero result. |
+| A read-only view becomes writable | Existing callers must grant exclusive access. |
+
+The tool compares clauses by position. It flags added preconditions, removed postconditions, changed declarations and removed exports as possible breaks. For simple integer inequalities it compares the inclusive endpoints for the same name or field. Other changes, including compound expressions and reordered clauses, require human review. The checker cannot prove behavioral equivalence, effects or thread safety. Keep executable tests for these promises.
+
+When an API change is intentional, inspect the report and update the caller tests and migration notes. Copy the reviewed `build/text.api` to `api/text.api` and rerun `make check-api`. CI requires the source to match this baseline. It also reports differences from the PR base, even if the PR updates both files. The maintainer can inspect this warning before enabling auto-merge.
