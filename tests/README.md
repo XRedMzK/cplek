@@ -27,6 +27,8 @@ The [file driver tests](driver.plek) exercise executable output, source protecti
 
 The [snapshot tests](api_tests.plek) exercise text and JSON exports, visibility, deterministic formatting, contract changes and review reports. The [text library tests](text_tests.plek) cover line recovery, malformed UTF-8 and signed decimal boundaries.
 
+[SIMD tests](simd.plek) verify every byte of the reported packed loops in a D2 build, including unaligned reads and scalar additions. They exercise all tail lengths and check that a weaker precondition still gives a bounds error.
+
 [Optimization tests](explain.plek) compare the raw shift bytes in a fresh build against the offset returned by `plekc explain`. They keep unproven indices, signed rounding, zero divisors and side effects under independent checks.
 
 [Worker tests](workers.plek) run four Linux child processes against shared counters in default and D2 builds. They check publication before waiting, retry counts, child statuses, private mappings and the exact byte left after an overflowing update. The test environment must allow `fork`, `wait4` and anonymous shared mappings.

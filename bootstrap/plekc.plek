@@ -5075,7 +5075,7 @@ fn api_snapshot() {
 
 // Keep only token indices and machine offsets. Reporting waits for
 // successful validation and relocation, even if a later module fails.
-enum Rule { UnsignedShift, LiteralIndex, RangeIndex }
+enum Rule { UnsignedShift, LiteralIndex, RangeIndex, OrderedDot }
 record Change {
     rule: Rule
     start: i32
@@ -5090,10 +5090,14 @@ var changes: Change[65536] = Change { rule:Rule.UnsignedShift, start:0, stop:0, 
 var recorded: i32 = 0
 
 fn note_change(rule: Rule, start: i32, kind: i32, value: i32, bound: i32, offset: i32) {
+    record_change(rule, start, pos - 1, kind, value, bound, offset)
+}
+
+fn record_change(rule: Rule, start: i32, stop: i32, kind: i32, value: i32, bound: i32, offset: i32) {
     if command_mode != 5 || active_unit == 0 { return }
     if recorded == len(changes) { limit("optimization report exceeds 65536 entries") }
     changes[recorded] = Change {
-        rule:rule, start:start, stop:pos-1, kind:kind,
+        rule:rule, start:start, stop:stop, kind:kind,
         value:value, bound:bound, offset:offset, end:pc
     }
     recorded += 1
@@ -5113,6 +5117,12 @@ fn describe_change(item: Change, json: bool) {
         replacement = "omit_bounds_check"
         proof = "The immutable index runs from zero to the exclusive length of this same fixed array or view."
     }
+    if item.rule == Rule.OrderedDot {
+        name = "ordered_dot_product"
+        replacement = "mulps"
+        if item.kind == 13 { replacement = "mulpd" }
+        proof = "Equal-length read-only views. Multiply full groups, add in source order and finish the tail with the scalar loop."
+    }
     if json {
         message("{")
         json_range(item.start, item.stop)
@@ -5127,6 +5137,12 @@ fn describe_change(item: Change, json: bool) {
         if item.rule == Rule.UnsignedShift {
             next_key("shift")
             decimal(item.value)
+        }
+        if item.rule == Rule.OrderedDot {
+            next_key("lanes")
+            decimal(item.value)
+            next_key("accumulation")
+            json_string("source_order")
         }
         if item.rule == Rule.LiteralIndex {
             next_key("index")
@@ -5163,6 +5179,11 @@ fn describe_change(item: Change, json: bool) {
     api_range(item.start, item.stop + 1)
     message("  ->  ")
     message(replacement)
+    if item.rule == Rule.OrderedDot {
+        message("  (")
+        decimal(item.value)
+        message(" lanes)")
+    }
     if item.rule == Rule.UnsignedShift {
         message(" ")
         decimal(item.value)
@@ -8219,6 +8240,86 @@ fn post_test_loop() -> bool {
     return returns
 }
 
+// The contract must already have been evaluated on entry. Only accept an
+// entire length equality, never a subexpression under || or negation.
+fn equal_view_lengths(left: i32, right: i32) -> bool {
+    if left == right { return true }
+    let clause = bodies[current]
+    while matches(clause, "requires") && clause_end[clause] > clause {
+        if clause_end[clause] == clause + 10 && matches(clause + 1, "len") && matches(clause + 5, "==") && matches(clause + 6, "len") {
+            let a = find(clause + 3)
+            let b = find(clause + 8)
+            if (a == left && b == right) || (a == right && b == left) { return true }
+        }
+        clause = clause_end[clause]
+    }
+    return false
+}
+
+// Emit a prefix for full groups. The generated scalar loop below still
+// parses and checks the body, and handles all remaining elements.
+fn dot_prefix(index: i32, upper: i32) {
+    let a = range_buffer[index]
+    if lengths[a] != -1 || fixed[a] == 0 || !floating(types[a]) { return }
+    // { sum += a[i] * b[i] }
+    if pos + 12 > tokens || !at("{") || !matches(pos + 12, "}") { return }
+    if !matches(pos + 2, "+=") || !matches(pos + 7, "*") { return }
+    if !matches(pos + 4, "[") || !matches(pos + 6, "]") || !matches(pos + 9, "[") || !matches(pos + 11, "]") { return }
+    if find(pos + 3) != a || find(pos + 5) != index || find(pos + 10) != index { return }
+    let b = find(pos + 8)
+    let sum = find(pos + 1)
+    let kind = types[a]
+    if lengths[b] != -1 || fixed[b] == 0 || types[b] != kind { return }
+    if sum <= globals + arity[current] || lengths[sum] != 0 || types[sum] != kind { return }
+    if fixed[sum] != 0 || access_mode[sum] != StorageAccess.Plain || addressed[sum] != 0 { return }
+    if !equal_view_lengths(a, b) { return }
+
+    let start = pc
+    let lanes = 4
+    if kind == 13 { lanes = 2 }
+    ins("8b8d")                  // ecx = length rounded down to full groups
+    word(upper)
+    ins("83e1")
+    byte(256 - lanes)
+    ins("0f84")
+    let short = hole()
+    ins("488bb5")
+    word(locations[a])
+    ins("488bbd")
+    word(locations[b])
+    float_prefix(kind)
+    ins("0f1085")                // xmm0 = initial sum
+    word(locations[sum])
+    ins("31c0")
+    let repeat = pc
+    if kind == 12 {
+        ins("0f100c860f101487")  // movups from both slices at i * 4
+        ins("0f59ca")            // mulps xmm1,xmm2
+    } else {
+        ins("660f100cc6660f1014c7")
+        ins("660f59ca")          // mulpd xmm1,xmm2
+    }
+    // Preserve each product's width and every source-order rounding.
+    for lane in 0..lanes {
+        if lane > 0 {
+            ins("660f73d9")      // psrldq xmm1, element size
+            byte(element_bytes(kind))
+        }
+        float_prefix(kind)
+        ins("0f58c1")            // addss/addsd xmm0,xmm1
+    }
+    ins("83c0")
+    byte(lanes)
+    ins("39c8")
+    guard(130, repeat)
+    float_prefix(kind)
+    ins("0f1185")
+    word(locations[sum])
+    access(index, 1, true)       // first unprocessed element
+    resolve(short)
+    record_change(Rule.OrderedDot, names[index] - 1, pos + 12, kind, lanes, 0, start)
+}
+
 fn counted_loop() {
     let t = identifier()
     expect("in")
@@ -8243,6 +8344,7 @@ fn counted_loop() {
     word(upper)
     ins("58")
     access(index, 1, true)
+    dot_prefix(index, upper)
     ins("eb06")                // first iteration skips the increment
     let repeat = pc
     ins("ff85")                // inc only after index < exclusive upper

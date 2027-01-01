@@ -27,6 +27,7 @@
 #import from [atomic_tests] *
 #import from [workers] *
 #import from [explain] *
+#import from [simd] *
 #import from [nested] *
 #import from [functions] *
 #import from [sort_cli] *
@@ -686,6 +687,7 @@ fn main() {
     atomic_tests()
     worker_tests()
     explain_tests()
+    simd_tests()
     nested_tests()
     function_tests()
     sort_cli_tests()
