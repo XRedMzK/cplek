@@ -239,6 +239,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Native variadic functions.** [Typed argument lists](docs/variadic.md) work with values, read-only spreads, contracts and function pointers. The tests verify type evidence and alignment through indirect calls.
+- [ ] **Repeated values in array initializers.** The first version of `examples/variadic.plek` needed a loop to fill five `i32` elements with 7. Let a checked scalar initializer run once and fill a fixed array as it already does for records and heap buffers.
+
 - [x] **Ordered SIMD dot products.** [The packed loop](docs/optimization.md#ordered-dot-products) preserves the precision and order of the library's scalar additions and handles incomplete groups.
 - [ ] **Loop representation.** Matching a fixed token sequence makes an extra pair of parentheses prevent SIMD selection. Capture typed loop operations, argument provenance and effects once. Preserve source ranges and reject changes to the evaluation order.
 
@@ -271,7 +274,7 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Width selection in complex expressions.** Inference can see a neighboring scalar but cannot always see through a field path or returned function. Report where an unconstrained decimal defaulted to `fp64` and suggest an explicit width.
 
 - [ ] **Recoverable descriptor errors.** `read_i32` can recover from invalid text, overflow and insufficient space. `read_from` still traps with E0304 on OS read failures. Give callers a typed error including the operation and errno while preserving the original byte API.
-- [ ] **Selective imports.** The input tests could not use `bytes` or `size` as local names because `[support] *` already exports them. Provide explicit import lists or qualified names and test collisions across direct imports.
+- [ ] **Selective imports.** The input tests could not use `bytes` or `size` as local names because `[support] *` already exports them. A local `take` in `tests/variadic.plek` also collided with the imported JSON parser. Provide explicit import lists or qualified names and test collisions across direct imports.
 
 - [x] **Checked outcomes.** [The compiler](docs/results.md) rejects missed `Ok` or `Err` arms and tracks local results across joins, early returns, loop exits and forwarding.
 - [ ] **Flow diagnostics.** A lost result on just one arm of an `if` points to the binding and the scope exit. Record a witness path so the user can see which arm missed the obligation without tracing both sides manually.

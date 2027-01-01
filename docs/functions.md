@@ -26,6 +26,10 @@ Run [the complete example](../examples/functions.plek) with `./plekc run example
 - `fn(i32) -> i32 or ParseError` returns a [checked result](results.md). Its caller must handle both alternatives or forward the pair. A returned function can use this signature too. The `or` belongs to the innermost return type.
 - Passing a global buffer to a mutable view still requires exclusive access. For an indirect call the compiler checks every native function whose address is taken with the same signature, including transitive calls. This can reject a safe program if an unrelated compatible function accesses that global. Prefer local buffers or pass the storage explicitly.
 
+## Variadic function values
+
+[Typed variadic signatures](variadic.md) use a final `...T`. A value of type `fn(i32, ...i32) -> i32` accepts a fixed integer followed by individual integers or one spread such as `...data[1..4]`. The signature retains the variadic marker even though the body reads a view.
+
 ## Storage
 
 `let f = &twice` infers the signature. `f = &half` changes the binding. Use `let const` for an immutable binding. Equality compares targets of the same type. Integer casts, ordering and arithmetic are invalid.

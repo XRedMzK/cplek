@@ -1,0 +1,19 @@
+#import from [standard] *
+
+fn sum(base: i32, values: ...i32) -> i32 {
+    let total = base
+    for i in 0..len(values) { total += values[i] }
+    return total
+}
+
+fn reduce(op: fn(i32, ...i32) -> i32, items: ...i32) -> i32 {
+    return op(0, ...items)
+}
+
+fn main() {
+    let data: i32[5] = 0
+    for i in 0..len(data) { data[i] = 7 }
+    print(sum(10))
+    print(sum(10, 20, 12))
+    print(reduce(&sum, ...data[1..4]))
+}
