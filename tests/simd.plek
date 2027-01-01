@@ -146,8 +146,46 @@ private fn retain_checks() {
     expect_file("err", "E0401\n")
 }
 
+private fn benchmark_test() {
+    begin("native benchmark compares scalar and packed paths")
+    let path = "tools/vector-bench.plek"
+    detailed_flags()
+    argument("explain")
+    argument(path)
+    run("empty", 0)
+    read_report("out")
+    let loops = 0
+    let item = head[field(report, "optimizations")]
+    while item != 0 {
+        if scalar_is(field(item, "rule"), "ordered_dot_product") {
+            expect_field(item, "file", "tools/../lib/vector.plek")
+            loops += 1
+        }
+        item = link[item]
+    }
+    check(loops == 2, "only library dot products may be packed")
+    argument("./plekc")
+    argument("run")
+    argument(path)
+    run("empty", 0)
+    expect_file("err", "")
+    load("out")
+    contains("fp32 scalar median ns")
+    contains("fp32 ordered SIMD median ns")
+    contains("fp64 scalar median ns")
+    contains("fp64 ordered SIMD median ns")
+    save("timer-contract.plek", "#import from [standard] *\n#import from <st-system> *\nfn clock() requires monotonic_ns()>=0 {}\nfn main(){}")
+    detailed_flags()
+    argument("check")
+    argument("timer-contract.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0120")
+}
+
 fn simd_tests() {
     compare_groups()
     packed_instructions()
     retain_checks()
+    benchmark_test()
 }

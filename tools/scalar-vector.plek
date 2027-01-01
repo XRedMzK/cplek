@@ -1,0 +1,29 @@
+#import from [standard] *
+
+// Keep the comparison independent of the counted-loop recognition.
+// Each assignment rounds the product before it enters the next sum.
+fn scalar_fp32(a: view fp32, b: view fp32) -> fp32
+    requires len(a) == len(b)
+{
+    let total: fp32 = 0
+    let i = 0
+    while i < len(a) {
+        let term = a[i] * b[i]
+        total += term
+        i += 1
+    }
+    return total
+}
+
+fn scalar_fp64(a: view fp64, b: view fp64) -> fp64
+    requires len(a) == len(b)
+{
+    let total: fp64 = 0
+    let i = 0
+    while i < len(a) {
+        let term = a[i] * b[i]
+        total += term
+        i += 1
+    }
+    return total
+}

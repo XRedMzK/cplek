@@ -270,7 +270,7 @@ fn options() {
         i += 1
         if str_len(opt) == 0 { usage_error("empty argument") }
         if same_text(opt, "--version") {
-            print("plekc 0.16.0 (Linux x86-64)")
+            print("plekc 0.17.0 (Linux x86-64)")
             exit_process(0)
         }
         if same_text(opt, "--help") || same_text(opt, "-h") {
@@ -2123,6 +2123,7 @@ fn system_name(t: i32) -> i32 {
     if matches(t, "same_handle") { return 22 }
     if matches(t, "fork_process") { return 53 }
     if matches(t, "wait_process") { return 54 }
+    if matches(t, "monotonic_ns") { return 55 }
     return 0
 }
 
@@ -2228,6 +2229,28 @@ fn wait_child() {
     ins("0fb6c5")                  // WEXITSTATUS in ch
     resolve(signaled)
     resolve(failed)
+}
+
+// Linux clock_gettime(CLOCK_MONOTONIC, &ts). Return signed nanoseconds,
+// a negative kernel error, or -EOVERFLOW if the value cannot fit i64.
+fn monotonic_clock() {
+    expect(")")
+    ins("4883ec10bf010000004889e6")
+    constant(228)
+    ins("0f054885c00f88")
+    let failed = hole()
+    ins("48690424")                // seconds * 1_000_000_000
+    word(1000000000)
+    ins("0f80")
+    let too_large = hole()
+    ins("48034424080f81")           // + nanoseconds
+    let ok = hole()
+    resolve(too_large)
+    ins("48c7c0")
+    word(-75)
+    resolve(failed)
+    resolve(ok)
+    ins("4883c410")
 }
 
 fn process_call(kind: i32, t: i32) -> i32 {
@@ -6660,6 +6683,10 @@ fn call(t: i32) -> i32 {
     if kind >= 33 && kind <= 39 { return float_intrinsic(t, kind) }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
     if kind == 53 || kind == 54 { return process_call(kind, t) }
+    if kind == 55 {
+        monotonic_clock()
+        return 10
+    }
     if kind >= 24 { return memory_call(kind, t) }
     if kind != 0 { return builtin_call(kind, t) }
     let id = find(t)

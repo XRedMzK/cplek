@@ -1,0 +1,173 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from "../lib/vector.plek" *
+#import from "../tools/scalar-vector.plek" *
+
+// The generator has no dependency on the optimizer or a host RNG.
+private fn advance(x: u64) -> u64 {
+    x ^= x << 13
+    x ^= x >> 7
+    x ^= x << 17
+    return x
+}
+
+private fn shifted_inputs() {
+    begin("deterministic finite vectors at independently shifted addresses")
+    let a: fp32[68] align(64) = 0
+    let b: fp32[68] align(64) = 0
+    let x: fp64[68] align(64) = 0
+    let y: fp64[68] align(64) = 0
+    let state: u64 = 0x7f43_c926_850d_e501
+    for sample in 0..8 {
+        for i in 0..68 {
+            let exp_a = 112 + i % 31
+            let exp_b = 146 - i % 29
+            let exp_x = 992 + i % 63
+            let exp_y = 1050 - i % 53
+            state = advance(state)
+            a[i] = fp32_from_bits(u32(state & 0x807f_ffff) | (u32(exp_a) << 23))
+            x[i] = fp64_from_bits((state & 0x800f_ffff_ffff_ffff) | (u64(exp_x) << 52))
+            state = advance(state)
+            b[i] = fp32_from_bits(u32(state & 0x807f_ffff) | (u32(exp_b) << 23))
+            y[i] = fp64_from_bits((state & 0x800f_ffff_ffff_ffff) | (u64(exp_y) << 52))
+        }
+        for left in 0..4 {
+            for right in 0..4 {
+                for n in 0..66 {
+                    let s = scalar_fp32(a[left..left+n], b[right..right+n])
+                    let d = scalar_fp64(x[left..left+n], y[right..right+n])
+                    check(fp_bits(dot_fp32(a[left..left+n], b[right..right+n])) == fp_bits(s), "binary32 product bits")
+                    check(fp_bits(dot_fp64(x[left..left+n], y[right..right+n])) == fp_bits(d), "binary64 product bits")
+                }
+            }
+        }
+    }
+}
+
+private fn special_values() {
+    begin("cancellation, gradual underflow, overflow, signed zeros and NaN payloads")
+    let a: fp32[14] = 0
+    let b: fp64[14] = 0
+    a[0] = fp32_from_bits(0x0)
+    b[0] = fp64_from_bits(0x0)
+    a[1] = fp32_from_bits(0x80000000)
+    b[1] = fp64_from_bits(0x8000000000000000)
+    a[2] = fp32_from_bits(0x1)
+    b[2] = fp64_from_bits(0x1)
+    a[3] = fp32_from_bits(0x80000001)
+    b[3] = fp64_from_bits(0x8000000000000001)
+    a[4] = fp32_from_bits(0x007fffff)
+    b[4] = fp64_from_bits(0x000fffffffffffff)
+    a[5] = fp32_from_bits(0x00800000)
+    b[5] = fp64_from_bits(0x0010000000000000)
+    a[6] = fp32_from_bits(0x3f800000)
+    b[6] = fp64_from_bits(0x3ff0000000000000)
+    a[7] = fp32_from_bits(0xbf800000)
+    b[7] = fp64_from_bits(0xbff0000000000000)
+    a[8] = fp32_from_bits(0x7f7fffff)
+    b[8] = fp64_from_bits(0x7fefffffffffffff)
+    a[9] = fp32_from_bits(0xff7fffff)
+    b[9] = fp64_from_bits(0xffefffffffffffff)
+    a[10] = fp32_from_bits(0x7f800000)
+    b[10] = fp64_from_bits(0x7ff0000000000000)
+    a[11] = fp32_from_bits(0xff800000)
+    b[11] = fp64_from_bits(0xfff0000000000000)
+    a[12] = fp32_from_bits(0x7fc01234)
+    b[12] = fp64_from_bits(0x7ff8000000001234)
+    a[13] = fp32_from_bits(0xff80000f)
+    b[13] = fp64_from_bits(0xfff000000000000f)
+    let x: fp32[9] = 0
+    let y: fp32[9] = 0
+    let p: fp64[9] = 0
+    let q: fp64[9] = 0
+    for i in 0..14 {
+        for j in 0..14 {
+            for lane in 0..9 {
+                x[lane] = a[i]
+                y[lane] = a[j]
+                p[lane] = b[i]
+                q[lane] = b[j]
+                check(fp_bits(dot_fp32(x, y)) == fp_bits(scalar_fp32(x, y)), "fp32 special")
+                check(fp_bits(dot_fp64(p, q)) == fp_bits(scalar_fp64(p, q)), "fp64 special")
+                x[lane] = 1.0
+                y[lane] = 1.0
+                p[lane] = 1.0
+                q[lane] = 1.0
+            }
+        }
+    }
+    // A reassociated sum or fused multiply-add can change these low bits.
+    x[0] = -1.0
+    x[1] = fp32_from_bits(0x3f800001)
+    y[1] = fp32_from_bits(0x3f7ffffe)
+    p[0] = -1.0
+    p[1] = fp64_from_bits(0x3ff0000000000001)
+    q[1] = fp64_from_bits(0x3feffffffffffffe)
+    x[2] = 0.0
+    x[3] = 0.0
+    check(fp_bits(dot_fp32(x[0..4], y[0..4])) == 0, "fp32 multiply rounds before add")
+    check(fp_bits(dot_fp64(p[0..2], q[0..2])) == 0, "fp64 multiply rounds before add")
+}
+
+private fn dense32() {
+    begin("row boundaries, bias addition and ReLU at fp32")
+    let input: fp32[65] = 0
+    let weights: fp32[195] = 0
+    let bias: fp32[3] = 0
+    let output: fp32[3] = 0
+    for i in 0..65 { input[i] = fp32(i % 5 - 2) / 3.0 }
+    for i in 0..195 { weights[i] = fp32(i % 19 - 9) / 7.0 }
+    bias[0] = -0.5
+    bias[2] = 0.5
+    for n in 0..66 {
+        switch dense_relu_fp32(input[0..n], weights[0..n*3], bias, mut output) {
+            case Ok(rows) { check(rows == 3, "row count") }
+            case Err(_) { fail("unexpected shape failure") }
+        }
+        for row in 0..3 {
+            let score = scalar_fp32(input[0..n], weights[row*n..(row+1)*n]) + bias[row]
+            if score <= 0.0 { score = 0.0 }
+            check(fp_bits(score) == fp_bits(output[row]), "dense layer bits")
+        }
+    }
+}
+
+private fn dense64() {
+    begin("row boundaries, bias addition and ReLU at fp64")
+    let input: fp64[65] = 0
+    let weights: fp64[195] = 0
+    let bias: fp64[3] = 0
+    let output: fp64[3] = 0
+    for i in 0..65 { input[i] = fp64(i % 5 - 2) / 3.0 }
+    for i in 0..195 { weights[i] = fp64(i % 19 - 9) / 7.0 }
+    bias[0] = -0.5
+    bias[2] = 0.5
+    for n in 0..66 {
+        switch dense_relu_fp64(input[0..n], weights[0..n*3], bias, mut output) {
+            case Ok(rows) { check(rows == 3, "row count") }
+            case Err(_) { fail("unexpected shape failure") }
+        }
+        for row in 0..3 {
+            let score = scalar_fp64(input[0..n], weights[row*n..(row+1)*n]) + bias[row]
+            if score <= 0.0 { score = 0.0 }
+            check(fp_bits(score) == fp_bits(output[row]), "dense layer bits")
+        }
+    }
+}
+
+fn main() {
+    begin("monotonic timer")
+    let previous = monotonic_ns()
+    check(previous >= 0, "clock available")
+    for i in 0..1000 {
+        let stamp = monotonic_ns()
+        check(stamp >= previous, "monotonic time")
+        previous = stamp
+    }
+    shifted_inputs()
+    special_values()
+    dense32()
+    dense64()
+    done()
+}
