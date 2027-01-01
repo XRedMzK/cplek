@@ -1,0 +1,19 @@
+#import from [standard] *
+fn odd(n: i32) -> bool {
+    if n == 0 { return false }
+    return even(n - 1)
+}
+fn even(n: i32) -> bool {
+    if n == 0 { return true }
+    return odd(n - 1)
+}
+fn label() -> str { return "xyz" }
+fn main() {
+    if odd(11) {
+        let x = -2147483648
+        print(x)
+        print(x % -1)
+    }
+    let x: str = label()
+    print(code_at(x, 1))
+}

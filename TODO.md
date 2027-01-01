@@ -10,3 +10,10 @@ Record a small example and its impact when a language feature makes the compiler
 - [ ] **Literal readability.** The lexer spells a quote as 34 and a backslash as 92. A checked conversion between a Unicode scalar and `char` would let code compare named characters directly. The ELF emitter also needs hexadecimal integer literals and byte buffers.
 - [ ] **Bootstrapping new features.** The standalone compiler can now parse `+=`, but using it in its own source would exclude the v0.4.0 seed. Define a documented minimum seed and an upgrade process before adopting new syntax in the compiler.
 - [ ] **Numeric context.** The standalone parser emits code as it parses. An untyped literal on the left of a comparison can require a later operand's type. A typed intermediate representation would avoid relying on lookahead and enable compile-time checks.
+
+## Writing native tests
+
+- [ ] **Byte strings and UTF-8.** Both the emitter and the test harness implement a scalar-to-UTF-8 loop. A shared text writer and a byte-slice type would make file output and binary comparisons shorter.
+- [ ] **Process arguments.** Calls to `argument` accumulate process-wide state until `execute`. Passing a list directly would make the ownership and lifetime of the arguments clear.
+- [ ] **Test imports.** The Makefile concatenates the helper source and the suite because the standalone compiler cannot import a library of ordinary functions yet. Support source-relative modules without introducing path-dependent output.
+- [ ] **Failure messages.** `check` can report a group and assertion number. Source-location intrinsics would let the runner identify the offending line even after another check is inserted.

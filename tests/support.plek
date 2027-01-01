@@ -1,0 +1,235 @@
+#import from [standard] *
+#import from <st-system> *
+
+// These helpers and the chosen suite are compiled into one static executable.
+// All paths are relative to the private test directory created by Make.
+var group: str = "setup"
+var groups: i32 = 0
+var checks: i32 = 0
+var step: i32 = 0
+var bytes: i32[1048576] = 0
+var size: i32 = 0
+var encoded: i32[262144] = 0
+var length: i32 = 0
+
+fn begin(name: str) {
+    group = name
+    groups += 1
+    step = 0
+}
+
+fn fail(detail: str) {
+    print("FAIL")
+    print(group)
+    print("Check number in this group")
+    print(step)
+    print(detail)
+    exit_process(1)
+}
+
+fn check(ok: bool, detail: str) {
+    checks += 1
+    step += 1
+    if ok == false { fail(detail) }
+}
+
+fn done() {
+    print("Passed groups")
+    print(groups)
+    print("Passed assertions")
+    print(checks)
+}
+
+fn reader(path: str) -> i32 {
+    let fd = open_read(path)
+    if fd < 0 { fail(path) }
+    return fd
+}
+
+fn writer(path: str) -> i32 {
+    let fd = open_write(path)
+    if fd < 0 { fail(path) }
+    return fd
+}
+
+fn push(b: i32) {
+    encoded[length] = b
+    length += 1
+}
+
+fn encode(text: str) {
+    length = 0
+    let i = 0
+    while i < str_len(text) {
+        let c = code_at(text, i)
+        if c < 128 {
+            push(c)
+        } else {
+            if c < 2048 {
+                push(192 + c / 64)
+            } else {
+                if c < 65536 {
+                    push(224 + c / 4096)
+                } else {
+                    push(240 + c / 262144)
+                    push(128 + c / 4096 % 64)
+                }
+                push(128 + c / 64 % 64)
+            }
+            push(128 + c % 64)
+        }
+        i += 1
+    }
+}
+
+fn write_text(fd: i32, text: str) {
+    encode(text)
+    let i = 0
+    while i < length {
+        write_to(fd, encoded[i])
+        i += 1
+    }
+}
+
+fn save(path: str, text: str) {
+    let fd = writer(path)
+    write_text(fd, text)
+    close_file(fd)
+}
+
+fn load(path: str) {
+    let fd = reader(path)
+    let b = read_from(fd)
+    size = 0
+    while b != -1 {
+        bytes[size] = b
+        size += 1
+        b = read_from(fd)
+    }
+    close_file(fd)
+}
+
+fn match_bytes(start: i32) -> bool {
+    if start + length > size { return false }
+    let i = 0
+    while i < length {
+        if bytes[start + i] != encoded[i] { return false }
+        i += 1
+    }
+    return true
+}
+
+fn find(text: str) -> i32 {
+    encode(text)
+    let i = 0
+    while i + length <= size {
+        if match_bytes(i) { return i }
+        i += 1
+    }
+    return -1
+}
+
+fn equals(text: str) -> bool {
+    encode(text)
+    if length != size { return false }
+    return match_bytes(0)
+}
+
+fn expect_file(path: str, text: str) {
+    load(path)
+    check(equals(text), path)
+}
+
+fn contains(text: str) { check(find(text) >= 0, text) }
+fn excludes(text: str) { check(find(text) == -1, text) }
+
+fn same_file(a: str, b: str) -> bool {
+    load(a)
+    let fd = reader(b)
+    let i = 0
+    while i < size {
+        if bytes[i] != read_from(fd) {
+            close_file(fd)
+            return false
+        }
+        i += 1
+    }
+    let eof = read_from(fd)
+    close_file(fd)
+    return eof == -1
+}
+
+fn child(input: str, output: str, executable: bool, status: i32) {
+    let src = reader(input)
+    let dest = 0
+    if executable { dest = open_executable(output) } else { dest = writer(output) }
+    if dest < 0 { fail(output) }
+    let err = writer("err")
+    let actual = execute(src, dest, err)
+    close_file(src)
+    close_file(dest)
+    close_file(err)
+    if actual != status {
+        print("Unexpected exit status")
+        print(actual)
+        load("err")
+        let i = 0
+        while i < size {
+            write_error_byte(bytes[i])
+            i += 1
+        }
+    }
+    check(actual == status, "exit status")
+}
+
+fn run(input: str, status: i32) { child(input, "out", false, status) }
+
+fn little(offset: i32) -> i32 {
+    return bytes[offset] + 256 * (bytes[offset + 1] + 256 * (bytes[offset + 2] + 256 * bytes[offset + 3]))
+}
+
+// Parse the ELF64 header and both program headers. Two PT_LOAD entries
+// leave no room for an interpreter or dynamic dependencies.
+fn elf(path: str) {
+    load(path)
+    check(size > 176, "short ELF image")
+    check(little(0) == 1179403647, "ELF magic")
+    check(little(4) == 65794, "ELF64 little endian")
+    check(little(16) == 4063234, "x86-64 executable")
+    check(little(32) == 64, "program header offset")
+    check(little(52) == 3670080, "header sizes")
+    check(little(56) == 2, "segment count")
+    check(little(64) == 1, "code PT_LOAD")
+    check(little(68) == 5, "code RX")
+    check(little(72) == 0, "code offset")
+    check(little(96) == size, "code file size")
+    check(little(104) == size, "code memory size")
+    check(little(24) == little(80) + 176, "entry point")
+    check(little(120) == 1, "data PT_LOAD")
+    check(little(124) == 6, "data RW")
+    check(little(136) >= little(80) + size, "disjoint segments")
+    check(little(152) == 0, "data file size")
+    check(little(160) > 0, "data memory size")
+}
+
+fn range_input() {
+    let fd = writer("input")
+    let i = 0
+    while i < 256 {
+        write_to(fd, i)
+        i += 1
+    }
+    close_file(fd)
+}
+
+fn expect_range(prefix: str) {
+    load("out")
+    encode(prefix)
+    check(match_bytes(0), "stdout prefix")
+    check(size == length + 256, "byte count")
+    let i = 0
+    while i < 256 {
+        check(bytes[length + i] == i, "binary round trip")
+        i += 1
+    }
+}

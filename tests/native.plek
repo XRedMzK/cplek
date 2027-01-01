@@ -1,0 +1,212 @@
+// Standalone compiler tests. Each program is compiled in a new process.
+fn compile(compiler: str, src: str, binary: str) {
+    argument(compiler)
+    child(src, binary, true, 0)
+    expect_file("err", "")
+    elf(binary)
+}
+
+fn reject_file(path: str) {
+    argument("./stage3")
+    run(path, 1)
+    expect_file("out", "")
+    load("err")
+    contains("plekc-native line ")
+    contains(" - ")
+}
+
+fn reject(src: str) {
+    save("case.plek", src)
+    reject_file("case.plek")
+}
+
+fn example(path: str, answer: str) {
+    compile("./stage3", path, "program")
+    argument("./program")
+    run("empty", 0)
+    expect_file("out", answer)
+    expect_file("err", "")
+}
+
+fn program(src: str, answer: str) {
+    save("case.plek", src)
+    example("case.plek", answer)
+}
+
+fn trap(src: str, code: str) {
+    save("case.plek", src)
+    compile("./stage3", "case.plek", "program")
+    argument("./program")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", code)
+}
+
+fn replace(path: str, before: str, after: str) {
+    load(path)
+    let index = find(before)
+    check(index >= 0, "missing replacement target")
+    let next = index + length
+    let fd = writer("changed.plek")
+    let i = 0
+    while i < index {
+        write_to(fd, bytes[i])
+        i += 1
+    }
+    write_text(fd, after)
+    while next < size {
+        write_to(fd, bytes[next])
+        next += 1
+    }
+    close_file(fd)
+}
+
+fn bootstrap_tests() {
+    begin("fixed point")
+    elf("stage1")
+    elf("stage2")
+    elf("stage3")
+    check(same_file("stage1", "stage2"), "first rebuild")
+    check(same_file("stage2", "stage3"), "second rebuild")
+    compile("./stage3", "bootstrap/plekc.plek", "stage4")
+    check(same_file("stage3", "stage4"), "third rebuild")
+
+    begin("changed compiler and recovery")
+    replace("bootstrap/plekc.plek", "missing main", "no entry")
+    compile("./stage3", "changed.plek", "variant")
+    check(same_file("variant", "stage3") == false, "binary did not change")
+    argument("./variant")
+    run("empty", 1)
+    expect_file("out", "")
+    load("err")
+    contains("no entry")
+    compile("./variant", "bootstrap/plekc.plek", "recovered")
+    check(same_file("recovered", "stage3"), "restored source")
+
+    begin("independent programs and binary I/O")
+    range_input()
+    streams("./stage2")
+    streams("./stage3")
+    example("examples/bootstrap.plek", "42\n")
+    replace("examples/bootstrap.plek", "42", "09")
+    example("changed.plek", "9\n")
+    replace("examples/bootstrap.plek", "42", "99")
+    example("changed.plek", "99\n")
+    example("examples/counter.plek", "0\n1\n2\n")
+    example("examples/divide-by-eight.plek", "0\n1\n1\n")
+    example("examples/contracts.plek", "4\n")
+}
+
+fn streams(compiler: str) {
+    compile(compiler, "programs/streams.plek", "program")
+    argument("./program")
+    run("input", 7)
+    expect_range("12\n34\n120\n-2\n-2\n3\n99\n")
+    expect_file("err", "!")
+}
+
+fn language_tests() {
+    begin("mutual recursion and scopes")
+    example("programs/recursion.plek", "-2147483648\n0\n121\n")
+    begin("Unicode scalars, escapes and individual modules")
+    example("programs/unicode.plek", "Си \"Плек\"\n🌱\nЖ\n\na\0b\n128049\ntrue\nfalse\n")
+    begin("unsigned and narrow integer operations")
+    example("programs/integers.plek", "4294967295\n2147483647\n1\ntrue\n255\n-128\n65535\n-32768\n")
+    begin("contracts preserve parameters and run once")
+    example("programs/conditions.plek", "7\n1\n15\n")
+    trap("#import from [standard] *\nfn f(n:i32) requires n > 0 { print(1) }\nfn main() { f(0) }", "E0401\n")
+    trap("#import from [standard] *\nfn f(x:i32) -> i32 ensures result > x { return x }\nfn main() { print(f(1)) }", "E0402\n")
+    reject("#import from [standard] *\nfn f() ensures true {}\nfn main() {}")
+    reject("#import from [standard] *\nfn f() requires print(1) {}\nfn main() {}")
+    reject("#import from [standard] *\nfn main() requires true {}")
+    reject("#import from [standard] *\nfn f(result:i32) -> i32 ensures true { return result }\nfn main() {}")
+    reject("#import from [standard] *\nfn f() -> i32 ensures x > 0 { let x = 1\nreturn x }\nfn main() {}")
+    begin("runtime arithmetic and indexing")
+    trap("fn main() { let x = -2147483648 / -1 }", "E0201\n")
+    trap("fn main() { let x = 0 - -2147483648 }", "E0201\n")
+    trap("fn main() { let x = -2147483648 * -2147483648 }", "E0201\n")
+    trap("fn main() { let x = 1 % 0 }", "E0202\n")
+    trap("fn main() { let x: u32 = 4294967295\nx += 1 }", "E0201\n")
+    trap("fn main() { let x: u32 = 0\nx -= 1 }", "E0201\n")
+    trap("fn main() { let x: u32 = 65536\nx *= 65536 }", "E0201\n")
+    trap("fn main() { let x: u8 = 255\nx += 1 }", "E0201\n")
+    trap("fn main() { let x: i8 = -128\nx /= -1 }", "E0201\n")
+    trap("fn main() { let x = 256\nlet n = u8(x) }", "E0201\n")
+    trap("#import from [standard] *\nvar a:i32[2] = 0\nfn side() -> i32 { print(1)\nreturn 2 }\nfn main() { a[-1] = side() }", "E0204\n")
+    trap("var a:i32[2] = 0\nfn main() { let x = a[2] }", "E0204\n")
+    trap("#import from [standard] *\nfn main() { print(code_at(\"x\", 1)) }", "E0204\n")
+    trap("#import from [standard] *\nfn main() { write_byte(256) }", "E0201\n")
+}
+
+fn errors() {
+    begin("source errors produce no executable")
+    reject("")
+    reject("fn main(")
+    reject("fn main() {")
+    reject("fn main(x:i32) {}")
+    reject("fn main() {}\nfn main() {}")
+    reject("var a:i32[0] = 0\nfn main() {}")
+    reject("fn main() { let x = missing }")
+    reject("#import from [standard] *\nfn main() { let x = true + 1 }")
+    reject("fn main() { let x = 2147483648 }")
+    reject("fn main() { let x: u32 = 4294967296 }")
+    reject("fn main() { let x: u8 = 256 }")
+    reject("fn main() { let x: i16 = -32769 }")
+    reject("fn main() { let x = 1__2 }")
+    reject("fn main() { let const x = 0\nx = 1 }")
+    reject("fn main() { let x: u8 = 8\nlet y: i32 = x }")
+    reject("#import from [standard] *\nfn main() { print(1,2) }")
+    reject("#import from [standard] *\nfn main() { let x = read_byte(1) }")
+    reject("#import from [standard] *\nfn main() { let x = print(1) }")
+    reject("fn main() { while 1 {} }")
+    reject("fn main() { let x = 2\nlet x = 5 }")
+    reject("fn main() { let x = 1 print(x) }")
+    reject("#import from [standard] *\nfn main() { if true { let x = 1 } print(x) }")
+    reject("fn main() { let s = \"oops }")
+    reject("fn main() { let s = \"\\z\" }")
+    reject("fn f() -> i32 {}\nfn main() {}")
+    reject("fn main() { let x: u64 = 0 }")
+    reject("fn main() {}\0")
+    reject("fn 🐱() {}")
+    reject("fn main() { let x = open_read(\"test\") }")
+    let fd = writer("case.plek")
+    write_text(fd, "fn main() { let x = ")
+    let i = 0
+    while i < 150 {
+        write_to(fd, 40)
+        i += 1
+    }
+    write_to(fd, 49)
+    while i > 0 {
+        write_to(fd, 41)
+        i -= 1
+    }
+    write_to(fd, 125)
+    close_file(fd)
+    reject_file("case.plek")
+    fd = writer("case.plek")
+    while i < 262145 {
+        write_to(fd, 32)
+        i += 1
+    }
+    close_file(fd)
+    reject_file("case.plek")
+    begin("invalid UTF-8 bytes")
+    fd = writer("case.plek")
+    write_text(fd, "fn main() {} // ")
+    write_to(fd, 240)
+    write_to(fd, 128)
+    close_file(fd)
+    reject_file("case.plek")
+    begin("missing program")
+    argument("./missing")
+    run("empty", 127)
+}
+
+fn main() {
+    save("empty", "")
+    bootstrap_tests()
+    language_tests()
+    errors()
+    done()
+}

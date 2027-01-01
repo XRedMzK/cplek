@@ -10,6 +10,7 @@ var last: i32[65538] = 0
 var line_of: i32[65538] = 0
 var tokens: i32 = 0
 var pos: i32 = 0
+var system_module: i32 = 0
 var io_module: i32 = 0
 var bool_module: i32 = 0
 var string_module: i32 = 0
@@ -493,8 +494,9 @@ fn begin_image() {
     resolve(start)
 }
 
-fn emit_input() {
-    ins("6a0031c031ff")      // push zero, read from stdin
+fn emit_input(from_fd: bool) {
+    ins("6a0031c0")          // push zero, read one byte
+    if from_fd == false { ins("31ff") }
     ins("4889e6ba")
     word(1)
     ins("0f055985c0")        // syscall, pop rcx, test eax
@@ -512,13 +514,173 @@ fn emit_output(fd: i32) {
     } else {
         ins("50")           // save the byte on the stack
         constant(1)
-        ins("bf")
-        word(fd)
+        if fd != -1 {
+            ins("bf")
+            word(fd)
+        }
         ins("4889e6ba")
         word(1)
         ins("0f055983f801")  // syscall, pop rcx, cmp eax,1
         guard(133, stream)
     }
+}
+
+// Explicit Linux system module. The first 512 bytes of the data segment
+// store the inherited environment pointer, argument count and argv[32].
+// File descriptors created by this module are close-on-exec.
+fn system_start() {
+    global_bytes = 512
+    ins("488b0424488d44c410") // envp follows argc, argv and a null pointer
+    ins("48890425")
+    word(268435456)
+}
+
+fn system_name(t: i32) -> i32 {
+    if matches(t, "open_read") { return 8 }
+    if matches(t, "open_write") { return 9 }
+    if matches(t, "open_executable") { return 10 }
+    if matches(t, "close_file") { return 11 }
+    if matches(t, "read_from") { return 12 }
+    if matches(t, "write_to") { return 13 }
+    if matches(t, "argument") { return 14 }
+    if matches(t, "execute") { return 15 }
+    return 0
+}
+
+fn system_path() {
+    // Locate the literal's UTF-8 bytes and reject embedded NULs before
+    // passing the string to the kernel.
+    ins("8b08488d748808")
+    ins("8b4efc4889f731c0")
+    ins("83f9ff")               // start with ZF clear even for zero length
+    ins("f2ae")                 // repne scasb
+    guard(132, stream)
+}
+
+fn system_open(kind: i32) {
+    system_path()
+    ins("4889f7be")
+    if kind == 8 {
+        word(524288)           // O_RDONLY | O_CLOEXEC
+    } else {
+        word(655937)           // WRONLY | CREAT | TRUNC | NOFOLLOW | CLOEXEC
+    }
+    ins("ba")
+    if kind == 10 { word(448) } else { word(384) }
+    constant(2)
+    ins("0f05")
+}
+
+fn system_argument() {
+    system_path()
+    ins("8b0425")
+    word(268435464)
+    check_range(31, stream)
+    ins("488934c5")            // argv[count] = rsi
+    word(268435472)
+    ins("ffc0890425")
+    word(268435464)
+    ins("48c704c5")            // argv[count + 1] = NULL
+    word(268435472)
+    word(0)
+}
+
+fn redirect(offset: i32, fd: i32) {
+    ins("8b7c24")
+    byte(offset)
+    ins("be")
+    word(fd)
+    constant(33)               // dup2
+    ins("0f0585c0")
+    guard(136, stream)
+}
+
+fn system_execute() {
+    ins("8b0425")
+    word(268435464)
+    ins("85c0")
+    guard(132, stream)
+    ins("31c0890425")
+    word(268435464)
+    constant(57)               // fork
+    ins("0f0585c0")
+    guard(136, stream)
+    ins("0f85")
+    let parent = hole()
+    redirect(16, 0)
+    redirect(8, 1)
+    redirect(0, 2)
+    ins("488b3c25")            // executable path = argv[0]
+    word(268435472)
+    ins("be")
+    word(268435472)
+    ins("488b1425")
+    word(268435456)
+    constant(59)               // execve, exact path without a shell
+    ins("0f05bf")
+    word(127)
+    terminate()
+    resolve(parent)
+    ins("89c74889e631d24531d2") // wait4(pid, rsp, 0, NULL)
+    constant(61)
+    ins("0f0585c0")
+    guard(136, stream)
+    ins("584883c410")          // status, discard remaining arguments
+    ins("89c183e17f")
+    ins("0f84")
+    let normal = hole()
+    ins("8d8180000000")        // 128 + signal
+    ins("e906000000")
+    resolve(normal)
+    ins("c1e8080fb6c0")        // WEXITSTATUS
+}
+
+fn system_call(kind: i32) -> i32 {
+    if system_module == 0 { fail("missing st-system import") }
+    if kind <= 10 {
+        require_type(expression(1), 3)
+        expect(")")
+        system_open(kind)
+        return 1
+    }
+    if kind == 14 {
+        require_type(expression(1), 3)
+        expect(")")
+        system_argument()
+        return 0
+    }
+    require_type(expression(1), 1)
+    if kind == 15 {
+        ins("50")
+        expect(",")
+        require_type(expression(1), 1)
+        ins("50")
+        expect(",")
+        require_type(expression(1), 1)
+        ins("50")
+        expect(")")
+        system_execute()
+        return 1
+    }
+    if kind == 13 {
+        ins("50")
+        expect(",")
+        require_type(expression(1), 1)
+        expect(")")
+        ins("5f")
+        emit_output(-1)
+        return 0
+    }
+    expect(")")
+    ins("89c7")
+    if kind == 12 {
+        emit_input(true)
+        return 1
+    }
+    constant(3)
+    ins("0f0585c0")
+    guard(136, stream)
+    return 0
 }
 
 fn emit_call(id: i32) {
@@ -809,6 +971,7 @@ fn builtin(t: i32) -> i32 {
     if matches(t, "str_len") { return 5 }
     if matches(t, "code_at") { return 6 }
     if matches(t, "print") { return 7 }
+    if system_module != 0 { return system_name(t) }
     return 0
 }
 
@@ -935,6 +1098,12 @@ fn import_module() {
     expect("<")
     expect("st")
     expect("-")
+    if eat("system") {
+        system_module = 1
+        text_output = 1
+        expect(">")
+        return
+    }
     if eat("io") {
         io_module = 1
     } else {
@@ -966,6 +1135,7 @@ fn declarations() {
         end_line()
     }
 
+    if system_module != 0 { system_start() }
     while pos <= tokens {
         if eat("fn") {
             signature()
@@ -984,12 +1154,13 @@ fn declarations() {
 // Second pass. Expressions produce a typed value in eax. Arguments and
 // intermediate operands are pushed in source order using eight-byte slots.
 fn builtin_call(kind: i32) -> i32 {
+    if kind >= 8 { return system_call(kind) }
     if kind == 5 { need_string() } else {
         if kind == 6 { need_string() } else { need_io() }
     }
     if kind == 1 {
         expect(")")
-        emit_input()
+        emit_input(false)
         return 1
     }
     let value = expression(1)

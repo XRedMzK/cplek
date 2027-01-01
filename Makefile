@@ -4,14 +4,26 @@ WARN = -Wall -Wextra -Wshadow -Wstrict-prototypes -Wformat=2
 SOURCES = src/main.c src/common.c src/lexer.c src/parser.c src/check.c src/contracts.c src/emit.c src/native.c
 HEADERS = src/plekc.h src/runtime.h lib/standard.plek lib/st-numeric.plek
 
-.PHONY: all test bootstrap clean
+.PHONY: all test test-native bootstrap clean
 all: plekc
 
 plekc: $(SOURCES) $(HEADERS)
 	$(CC) -std=c23 -D_POSIX_C_SOURCE=200809L $(WARN) $(CFLAGS) $(SOURCES) $(LDFLAGS) -o $@
 
-test: plekc
+test: plekc test-native
 	python3 -m unittest discover -s tests -v
+
+# Concatenate test helpers and the selected entry point. Assertions and
+# subprocess management run in the compiled C Plek executable.
+test-native: bootstrap
+	cat tests/support.plek tests/native.plek > build/test-native.plek
+	PATH=/nonexistent ./build/plekc-native < build/test-native.plek > build/test-native.tmp
+	chmod +x build/test-native.tmp
+	mv build/test-native.tmp build/test-native
+	@set -eu; work=$$(mktemp -d build/native.XXXXXXXX); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	cp -R build/stage[123] bootstrap tests/programs examples "$$work/"; \
+	(cd "$$work" && timeout 90 env PATH=/nonexistent ../test-native)
 
 # Pass SEED=./plekc-native to rebuild from the standalone compiler alone.
 BOOT_SOURCE = bootstrap/plekc.plek
@@ -37,4 +49,5 @@ endif
 	cp build/stage3 build/plekc-native
 
 clean:
-	$(RM) plekc build/stage[123] build/stage[123].tmp build/plekc-native
+	$(RM) plekc build/test-native build/test-native.plek build/test-native.tmp
+	$(RM) build/stage[123] build/stage[123].tmp build/plekc-native
