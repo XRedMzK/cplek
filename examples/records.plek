@@ -1,0 +1,26 @@
+#import from [standard] *
+
+record Symbol {
+    name: i32
+    kind: u8
+    fixed: bool
+}
+
+var symbols: Symbol[8] = Symbol { name: 0, kind: 0, fixed: false }
+
+fn define(slot: i32, name: i32, kind: u8, fixed: bool) {
+    symbols[slot] = Symbol {
+        name: name
+        kind: kind
+        fixed: fixed
+    }
+}
+
+fn main() {
+    define(2, 101, 3, true)
+    print(symbols[2].fixed)
+    define(2, 202, 5, false)
+    print(symbols[2].name)
+    print(symbols[2].kind)
+    print(symbols[2].fixed)
+}

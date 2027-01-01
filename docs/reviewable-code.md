@@ -42,7 +42,7 @@ fn main() {
 - Contracts can use `len` on a view. An `ensures` clause cannot inspect a mutable view's elements because their original contents have no saved snapshot.
 - A detailed E0204 report on a dynamic array index includes the attempted index, visible length and original backing declaration. The native tests also check forwarding and an empty slice.
 
-## Proposed records
+## Records
 
 ```c
 record Symbol {
@@ -50,9 +50,19 @@ record Symbol {
     kind: u8
     fixed: bool
 }
+
+var symbols: Symbol[8] = Symbol { name: 0, kind: 0, fixed: false }
+
+fn main() {
+    symbols[2] = Symbol { name: 101, kind: 3, fixed: true }
+}
 ```
 
-[Record construction](https://github.com/XRedMzK/cplek/issues/45) requires every field exactly once. A missing field diagnostic should name the field and the record declaration. Reusing an index in a symbol table must never inherit an old symbol's flags.
+[Record construction](../examples/records.plek) requires every field exactly once. Import `[standard]` for the boolean fields in this example. Separate fields with commas or newlines. Write `let item = Symbol { name: 101, kind: 3, fixed: true }` to infer the record type. A declaration with an explicit type requires that exact constructor.
+
+The compiler checks field types and rejects missing fields with E0126, naming the field and pointing to its declaration. It evaluates all initializer expressions once, in source order, before replacing the destination. An array initializer copies the completed record into each slot. Reusing a table slot through a complete assignment cannot retain an omitted flag.
+
+Record fields currently hold scalar values, including strings and characters. Local and global records, checked arrays of records, field updates and complete replacement are supported. Nested records and passing or returning a record by value remain open. Record arrays cannot masquerade as integer views.
 
 ## Proposed public API check
 

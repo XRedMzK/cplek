@@ -208,6 +208,28 @@ fn depth_trap(path: str) {
     expect_file("err", "E0205 CALL_DEPTH_EXCEEDED at line 2, column 4\n")
 }
 
+fn record_tests() {
+    begin("record construction, replacement and checked table access")
+    example("examples/records.plek", "true\n202\n5\nfalse\n")
+    example("programs/records.plek", "Vlad\n123\nfalse\n12\n1203\n5\n2\n5\n3\n")
+    program("#import from [standard] *\nrecord S { x:i32 }\nfn main() { let s:S = S { x:9 }\ns = S { x:s.x + 1 }\nprint(s.x) }", "10\n")
+    must_reject("record S { x:i32, y:i32 }\nfn main() { let s = S { x:1 } }", "E0126")
+    contains("missing record field y")
+    must_reject("record S { x:i32, x:i32 }\nfn main() {}", "E0103")
+    must_reject("record S { x:i32 }\nfn main() { let s = S { x:1, x:2 } }", "E0103")
+    must_reject("record S { x:i32 }\nfn main() { let s = S { z:0 } }", "E0125")
+    must_reject("record S { x:i32 }\nfn main() { let s = S { x:0 }\nlet y = s.z }", "E0125")
+    must_reject("record S { x:u8 }\nfn main() { let s = S { x:256 } }", "E0201")
+    must_reject("record S { x:i32 }\nfn main() { let s = S { x:u8(1) } }", "E0102")
+    must_reject("record S { x:i32 }\nfn main() { let const s = S { x:1 }\ns.x = 2 }", "E0106")
+    must_reject("record S { x:i32 }\nrecord T { x:i32 }\nfn main() { let s:S = T { x:1 } }", "E0124")
+    must_reject("record S { x:i32 }\nvar a:S[2] = S { x:0 }\nfn main() { a[2].x = 1 }", "E0204")
+    must_reject("record S { x:i32 }\nvar a:S[2] = S { x:0 }\nfn f(b:view i32) {}\nfn main() { f(a) }", "E0122")
+    must_reject("record S { x:i32 }\nfn main() { let s = S { x:s.x } }", "E0104")
+    trap("record S { x:u8 }\nfn main() { let s = S { x:255 }\ns.x += 1 }", "E0201\n")
+    trap("record S { x:i32 }\nvar i:i32 = 3\nfn main() { let a:S[3] = S { x:0 }\na[i] = S { x:1 } }", "E0204\n")
+}
+
 fn view_tests() {
     begin("checked views, lengths, nested ranges and argument slots")
     example("examples/views.plek", "0\n0\n-2\n7\n7\n9\n0\n0\n")
@@ -357,6 +379,9 @@ fn ranges() {
     let first = field(report, "previous_declaration")
     position(first, "2", "5")
     expect_field(first, "end_column", "6")
+    located("record S { x:i32, y:i32 }\nfn main() { let s = S { x:1 } }", "E0126", "2", "29", "30")
+    expect("field", "y")
+    position(field(report, "previous_declaration"), "1", "19")
     located("fn main() {\nlet n = 1__2\n}", "E0004", "2", "10", "11")
     located("fn main() {\nlet n = \"a\\q\"\n}", "E0003", "2", "11", "12")
     located("fn main() {\nlet n = 1 / 0\n}", "E0202", "2", "11", "12")
@@ -454,6 +479,7 @@ fn main() {
     logic_tests()
     iteration_tests()
     view_tests()
+    record_tests()
     ranges()
     bounds_reports()
     errors()
