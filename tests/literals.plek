@@ -98,7 +98,9 @@ fn literal_tests() {
     expect_file("out", "-32768\n4\n-128\n65535\n42\n9\n")
     expect_file("err", "")
     must_reject("fn main(){let a=1/(0xf-0b1111)}", "E0202")
-    must_reject("fn main(){let a:u8[0b10]=0x1}", "E0121")
+    let filled: u8[0b10] = 0x1
+    check(filled[0] == 1 && filled[1] == 1, "binary length and nonzero hexadecimal fill")
+    must_reject("fn main(){let a:u8[0b10]=0x100}", "E0201")
     must_reject("fn main(){let a:u8[0b10]=0\nlet b=a[0x2]}", "E0204")
 
     begin("prefix and separator errors use the exact source range")

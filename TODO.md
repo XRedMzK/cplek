@@ -245,7 +245,8 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Native C string buffers.** [The snprintf example](examples/ffi-variadic.plek) needs a manual ASCII copy and a terminator. Provide a checked UTF-8 conversion into caller storage that reports the required capacity and rejects an interior NUL before a foreign call.
 
 - [x] **Native variadic functions.** [Typed argument lists](docs/variadic.md) work with values, read-only spreads, contracts and function pointers. The tests verify type evidence and alignment through indirect calls.
-- [ ] **Repeated values in array initializers.** The first version of `examples/variadic.plek` needed a loop to fill five `i32` elements with 7. Let a checked scalar initializer run once and fill a fixed array as it already does for records and heap buffers.
+- [x] **Repeated values in array initializers.** [The variadic example](examples/variadic.plek) fills five elements with `let data: i32[5] = 7`. A computed local initializer runs once per declaration.
+- [ ] **Inline borrows in pointer queries.** [The array tests](tests/arrays.plek) need `let base = &e` to call `is_aligned(base, 64)`. Accept `is_aligned(&e, 64)` under the same checks and end the borrow at the call.
 
 - [x] **Ordered SIMD dot products.** [The packed loop](docs/optimization.md#ordered-dot-products) preserves the precision and order of the library's scalar additions and handles incomplete groups.
 - [ ] **Loop representation.** Matching a fixed token sequence makes an extra pair of parentheses prevent SIMD selection. Capture typed loop operations, argument provenance and effects once. Preserve source ranges and reject changes to the evaluation order.
