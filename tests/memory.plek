@@ -1,0 +1,257 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+#import from [diagnostics] *
+#import from [rejections] *
+
+private fn pointer_failure(src: str, code: str) {
+    save("pointer.plek", src)
+    detailed_flags()
+    argument("run")
+    argument("pointer.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", code)
+}
+
+fn pointer_tests() {
+    begin("native addresses, provenance, unsafe scopes and field access")
+    let answer = "5\n2\n5\n5\n11\n12\n2\n12\n9\n1\n255\n41\nsecond\nfirst\n1\n42\nfalse\n3\n"
+    for level in 0..2 {
+        if level == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("programs/pointers.plek")
+        run("empty", 0)
+        expect_file("out", answer)
+        expect_file("err", "")
+    }
+    argument("./plekc")
+    argument("api")
+    argument("programs/pointers.plek")
+    run("empty", 0)
+    load("out")
+    contains("fn read(p: ptr<const i32>) -> i32")
+    contains("fn update(p: ptr<i32>, amount: i32)")
+    must_reject("fn main(){ let v=1\nlet p=&v\n*p=2 }", "E0128")
+    must_reject("fn main(){ let v=1\nlet p=&v\nunsafe { *p=2 }\nlet x=p[0] }", "E0128")
+    must_reject("fn main(){ let v=1\nunsafe { *v=2 } }", "E0127")
+    must_reject("fn main(){ let const x=0\nlet p:ptr<i32> = &x }", "E0127")
+    must_reject("fn main(){ let x=0\nlet p:ptr<const i32>=&x\nunsafe { *p=2 } }", "E0106")
+    must_reject("fn main(){ let const x=0\nlet p=&x\nunsafe { p[0]+=1 } }", "E0106")
+    must_reject("fn main(){ let x=0\nlet p:ptr<u8>=&x }", "E0102")
+    must_reject("fn f(x:ptr<i32>){}\nfn main(){let a=1\nf(&a)}", "E0127")
+    must_reject("fn f(x:ptr<i32>){}\nfn main(){let a:u8=1\nf(&mut a)}", "E0102")
+    must_reject("fn f(x:ptr<i32>){}\nfn g(p:ptr<const i32>){ f(mut p) }\nfn main(){}", "E0127")
+    must_reject("fn main(){ let x=0\nlet p=&x\nlet q=p }", "E0127")
+    must_reject("fn main(){ let x=0\nlet p=&x\np=&x }", "E0127")
+    must_reject("fn f() -> ptr<i32> { let x=1\nreturn &x }\nfn main(){}", "E0127")
+    must_reject("fn f()->i32 { let x=1\nlet p=&x\nreturn p }\nfn main(){}", "E0127")
+    must_reject("var saved:ptr<i32> = 0\nfn main(){}", "E0127")
+    must_reject("record Escaped { p:ptr<i32> }\nfn main(){}", "E0127")
+    must_reject("fn main(){ unsafe { let x=0\nlet p=&x }\nunsafe { *p=1 } }", "E0104")
+    must_reject("fn f(a:ptr<i32>, b:ptr<const i32>){}\nfn main(){ let x=1\nlet p=&x\nf(mut p,&x) }", "E0123")
+    must_reject("fn f(a:ptr<i32>, b:view i32){}\nfn main(){ let x:i32[4]=0\nlet p=&x[1]\nf(mut p,x) }", "E0123")
+    must_reject("var g:i32=1\nfn touch(){g=2}\nfn f(p:ptr<const i32>){touch()}\nfn main(){let p=&g\nf(p)}", "E0123")
+    must_reject("var g:i32=1\nfn f(p:ptr<i32>){let x=g}\nfn main(){f(&mut g)}", "E0123")
+    must_reject("fn main(){ let a:i32[2]=0\nlet p=&a[2] }", "E0204")
+    must_reject("fn main(){ let a:i32[2]=0\nlet p=&a[1]\nunsafe { p[1]=7 } }", "E0204")
+    must_reject("record Pair{x:i32,y:i32}\nfn main(){ let a=Pair{x:0,y:1}\nlet p=&a.x\nunsafe { p[1]=7 } }", "E0204")
+
+    begin("pointer diagnostics retain index, extent and backing declaration")
+    pointer_failure("fn main(){ let a:i32[5]=0\nlet p=&a[3]\nunsafe {p[2]=8} }", "E0204")
+    position(report, "3", "9")
+    expect("index", "2")
+    expect("length", "2")
+    position(field(report, "declaration"), "1", "16")
+    save("callee.plek", "#import from [standard] *\nfn effect() -> i32 { print(99)\nreturn 1 }\nfn write(p:ptr<i32>, n:i32){ unsafe { p[n]=effect() } }")
+    pointer_failure("#import from [callee] *\nfn through(v:mut view i32){ let p=&v[1]\nwrite(mut p,2) }\nfn main(){ let data:i32[6]=0\nthrough(mut data[2..5]) }", "E0204")
+    expect("file", "callee.plek")
+    expect("index", "2")
+    expect("length", "2")
+    expect_field(field(report, "declaration"), "file", "pointer.plek")
+    position(field(report, "declaration"), "4", "16")
+    pointer_failure("fn read(v:view i32){let p=&v\nunsafe {let x=*p}}\nfn main(){let a:i32[2]=0\nread(a[2..2])}", "E0204")
+    expect("length", "0")
+    expect("index", "0")
+    pointer_failure("fn main(){let n:u8=250\nlet p=&n\nunsafe { *p+=10 } }", "E0201")
+    expect("result", "260")
+    expect("max", "255")
+}
+
+private fn allocation_at(row: str, column: str) {
+    let a = field(report, "allocation")
+    position(a, row, column)
+    expect_field(a, "name", "p")
+    expect_field(a, "element_type", "i32")
+    expect_field(a, "element_bytes", "4")
+}
+
+private fn required_memory_field(name: str) {
+    let node_id = field(report, name)
+    check(node_id != 0, name)
+    let original = key[node_id]
+    key[node_id] = 0
+    check(!validates(level_rule("D2"), report), name)
+    key[node_id] = original
+}
+
+fn heap_tests() {
+    begin("heap layout, typed initialization, aliasing and allocation sizes")
+    let answer = "1\n2\n4\n16\n42\n0\n255\n42\n4097\n255\n32767\n-32768\n32767\n-1\n1\n-1\nfalse\ntrue\nfalse\n🌿\nC Plek\n-32768\n9\n42\n-1\n1\ntrue\n87\n42\nЗадача\n1\ntrue\n0\n0\n"
+    for level in 0..2 {
+        if level == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("programs/heap.plek")
+        run("empty", 0)
+        expect_file("out", answer)
+        expect_file("err", "")
+    }
+    must_reject("fn main(){ let p:ptr<i32> = malloc(4) }", "E0032")
+    must_reject("#import from <st-memory> *\nfn main(){ let x=1\nlet p=&x\nunsafe {free(p)} }", "E0129")
+    must_reject("#import from <st-memory> *\nfn f(p:ptr<i32>){unsafe {free(p)}}\nfn main(){}", "E0129")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nfree(p)}", "E0128")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nlet q=&p[0]\nunsafe {free(p)} }", "E0123")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(8)\nlet q=&p[1]\nlet r=&q[0]\nunsafe {free(p)} }", "E0123")
+    must_reject("#import from <st-memory> *\nfn main(){let x=malloc(4)}", "E0129")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4,u8(1))}", "E0102")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(2147483647*4)}", "E0201")
+    must_reject("#import from <st-memory> *\nrecord S{x:i32}\nfn main(){let p:ptr<S>=malloc(4)}", "E0129")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<str>=malloc(4)}", "E0129")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<const i32>=malloc(4)\nunsafe {*p=1}}", "E0106")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nunsafe {free(p)\nfree(p)}}", "E0209")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nunsafe {free(p)}\nlet x=len(p)}", "E0208")
+
+    begin("D2 allocation evidence and conditional release sites")
+    pointer_failure("#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(-2147483648) }", "E0210")
+    allocation_at("2", "16")
+    expect("requested_bytes", "-2147483648")
+    pointer_failure("#import from <st-memory> *\nvar n:i32=7\nfn main(){ let p:ptr<i32>=malloc(n) }", "E0210")
+    allocation_at("3", "16")
+    expect("requested_bytes", "7")
+    required_memory_field("requested_bytes")
+    pointer_failure("#import from <st-memory> *\nvar n:i32=-4\nfn main(){ let p:ptr<i32>=malloc(n) }", "E0210")
+    expect("requested_bytes", "-4")
+    pointer_failure("#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(0)\nunsafe {*p=7} }", "E0207")
+    allocation_at("2", "16")
+    pointer_failure("#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(4)\nunsafe { free(p)\n*p=7 } }", "E0208")
+    allocation_at("2", "16")
+    position(field(report, "released_at"), "3", "10")
+    pointer_failure("#import from [standard] *\n#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(4)\nunsafe { if true { free(p) }\nprint(*p) } }", "E0208")
+    allocation_at("3", "16")
+    position(field(report, "released_at"), "4", "20")
+    required_memory_field("allocation")
+    required_memory_field("released_at")
+    pointer_failure("#import from [standard] *\n#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(4)\nunsafe { for i in 0..2 { free(p) } } }", "E0209")
+    allocation_at("3", "16")
+    position(field(report, "released_at"), "4", "26")
+    pointer_failure("#import from <st-memory> *\nfn read(a:view i32){let x=a[2]}\nfn main(){ let p:ptr<i32>=malloc(8)\nread(p) }", "E0204")
+    expect("index", "2")
+    expect("length", "2")
+    position(field(report, "declaration"), "3", "16")
+    for level in 0..2 {
+        let label = "D0"
+        if level == 1 { label = "D1" }
+        save("null.plek", "#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(0)\nunsafe {*p=7} }")
+        json_flags(label)
+        argument("run")
+        argument("null.plek")
+        run("empty", 1)
+        check_report(label)
+        expect("code", "E0207")
+        check(field(report, "allocation") == 0, "D2 allocation details leaked")
+    }
+}
+
+fn resize_tests() {
+    begin("resize, preserve contents and initialize every new element")
+    let answer = "true\n2\n8\n2\n0\n77\n-7\ntrue\ntrue\n0\ntrue\ntrue\n0\n42\n7\nseed\n42\n255\n8\n-1\n-32768\nfirst\nsecond\n"
+    for level in 0..2 {
+        if level == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("programs/resize.plek")
+        run("empty", 0)
+        expect_file("out", answer)
+        expect_file("err", "")
+    }
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nlet ok=realloc(mut p,8)}", "E0128")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nunsafe {let ok=realloc(p,8)}}", "E0129")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<const i32>=malloc(4)\nunsafe {let ok=realloc(mut p,8)}}", "E0129")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nunsafe {realloc(mut p,8)}}", "E0102")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn f(p:ptr<i32>){unsafe {let ok=realloc(mut p,8)}}\nfn main(){}", "E0129")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(8)\nlet q=&p[1]\nunsafe {let ok=realloc(mut p,4)}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn take(a:view i32,b:bool){}\nfn main(){let p:ptr<i32>=malloc(8)\nunsafe {take(p,realloc(mut p,0))}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<bool>=malloc(8)\nunsafe {p[3]=realloc(mut p,1)}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<bool>=malloc(8)\nunsafe {let ok=realloc(mut p,2,realloc(mut p,4))}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn index(b:bool)->i32{return 0}\nfn main(){let p:ptr<i32>=malloc(8)\nunsafe {let x=p[index(realloc(mut p,4))]}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<str>=malloc(4,\"\")\nunsafe {let ok=realloc(mut p,8)}}", "E0129")
+    pointer_failure("#import from [standard] *\n#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(8)\nunsafe {if true {free(p)}\nlet ok=realloc(mut p,16)} }", "E0208")
+    allocation_at("3", "16")
+    pointer_failure("#import from [standard] *\n#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(8)\nunsafe {let ok=realloc(mut p,4)\nprint(p[1])} }", "E0204")
+    expect("length", "1")
+    expect("index", "1")
+    position(field(report, "declaration"), "3", "16")
+    pointer_failure("#import from [standard] *\n#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(8)\nunsafe {let ok=realloc(mut p,7)} }", "E0210")
+    expect("requested_bytes", "7")
+    allocation_at("3", "16")
+
+    begin("read arbitrary binary input through a growing native buffer")
+    argument("./plekc")
+    argument("build")
+    argument("examples/grow.plek")
+    argument("-o")
+    argument("grow")
+    run("empty", 0)
+    expect_file("err", "")
+    argument("./grow")
+    run("empty", 0)
+    expect_file("out", "0\n0\n")
+    save("at-capacity", "123\n")
+    argument("./grow")
+    run("at-capacity", 0)
+    expect_file("out", "4\n1\n")
+    let fd = writer("all-bytes")
+    for i in 0..65536 { write_to(fd, i % 256) }
+    write_to(fd, 10)
+    close_file(fd)
+    argument("./grow")
+    run("all-bytes", 0)
+    expect_file("out", "65537\n257\n")
+    expect_file("err", "")
+}
+
+fn typed_view_tests() {
+    begin("typed arrays, view strides, element identity and forwarding")
+    let answer = "0\n0\n-32768\n32767\n-2\n0\nfalse\ntrue\nfalse\n123456\n654321\n4294967295\n0\n0\n-127\n65535\n0\n0\n-127\n65535\n-128\ntrue\n127\n65532\n-8\n-128\ntrue\n127\n65532\n5\n5\n-128\ntrue\n127\n65532\n7\nfalse\ntrue\n"
+    for level in 0..2 {
+        if level == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("programs/typed-views.plek")
+        run("empty", 0)
+        expect_file("out", answer)
+        expect_file("err", "")
+    }
+    must_reject("fn f(a:view u8){}\nfn main(){let b:i8[4]=0\nf(b)}", "E0122")
+    must_reject("fn f(a:view u16){}\nfn main(){let b:u32[4]=0\nf(b[2..3])}", "E0122")
+    must_reject("fn f(a:mut view u8,b:view u8){}\nfn main(){let b:u8[4]=0\nf(mut b,b)}", "E0123")
+    must_reject("record R{x:i32}\nfn f(a:view R){a[0].x=0}\nfn main(){}", "E0106")
+    must_reject("#import from [standard] *\nrecord A{x:i32}\nfn f(a:mut view A)->i32 ensures result==(a[0]).x {return 1}\nfn main(){}", "E0120")
+    must_reject("#import from [standard] *\nfn main(){let a:u8[3]=0\nlet b=text_from(a)}", "E0122")
+    must_reject("#import from <st-system> *\nfn main(){let a:u8[3]=0\nlet b=arg_bytes(0,mut a)}", "E0122")
+    must_reject("#import from [standard] *\nfn main(){let a:str[2]=0}", "E0121")
+    must_reject("fn main(){let a:u8[2]=0\na[0]=256}", "E0201")
+    pointer_failure("fn f(a:view u32){}\nfn main(){let b:u8[4]=0\nf(b)}", "E0122")
+    expect("expected", "u32")
+    expect("received", "u8")
+    save("typed.plek", "#import from [standard] *\nfn side()->i16 {print(99)\nreturn 1}\nfn write(data:mut view i16){data[2]=side()}")
+    pointer_failure("#import from [typed] *\nfn call(v:mut view i16){write(mut v[1..3])}\nfn main(){let a:i16[8]=0\ncall(mut a[2..6])}", "E0204")
+    expect("file", "typed.plek")
+    expect("index", "2")
+    expect("length", "2")
+    expect_field(field(report, "declaration"), "file", "pointer.plek")
+    position(field(report, "declaration"), "3", "15")
+    pointer_failure("fn main(){let a:i8[5]=0\na[4]=-128\na[4]-=1}", "E0201")
+    expect("result", "-129")
+}

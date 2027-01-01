@@ -1,0 +1,21 @@
+#import from [standard] *
+var trace: i32 = 0
+
+fn mark(id: i32, answer: bool) -> bool {
+    trace = trace * 10 + id
+    return answer
+}
+
+fn guarded(z: i32) {
+    if z != 0 && 10 / z > 1 { print(z) }
+    if z == 0 || 10 % z == 0 { print(10) }
+}
+
+fn main() {
+    guarded(0)
+    guarded(2)
+    if mark(1, false) && mark(2, true) || mark(3, true) { print(trace) }
+    if !mark(4, false) || mark(5, true) && mark(6, false) { print(trace) }
+    if (mark(7, false) || mark(8, true)) && !!mark(9, true) { print(trace) }
+    if !false != !!false && -2 * 3 == -6 { print(42) }
+}

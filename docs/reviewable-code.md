@@ -1,0 +1,88 @@
+# Code that a person can review
+
+An agent should be able to change a program and show a reviewer exactly which data can change, which behavior is promised and which facts justify a transformation. This note distinguishes implemented syntax from proposals. See the [native subset](bootstrap.md) for what a particular compiler accepts.
+
+## Iteration and storage
+
+The standalone compiler supports the following program.
+
+```c
+fn main() {
+    let data: i32[8] = 0
+    for i in 0..len(data) {
+        if i == 2 { continue }
+        data[i] = i
+        if i == 5 { break }
+    }
+}
+```
+
+Local arrays have fixed size and zero-initialize every time execution reaches the declaration. Each call owns its own storage. `len` counts elements. A range evaluates its two i32 bounds once, from left to right, before introducing the read-only index. The end is exclusive. An equal or smaller upper bound yields zero iterations. A `continue` in a counted loop advances the index. In a `while` loop it rechecks the condition. Both jumps target the innermost loop. [Executable cases](../tests/programs/iteration.plek) include the last representable upper bound and a side-effecting compound assignment.
+
+## Checked views in the standalone compiler
+
+```c
+fn fill(out: mut view i32, value: i32) {
+    for i in 0..len(out) {
+        out[i] = value
+    }
+}
+
+fn main() {
+    let data: i32[8] = 0
+    fill(mut data[2..6], 7)
+}
+```
+
+[Checked views](https://github.com/XRedMzK/cplek/issues/55) carry a length. Read-only access is the default. Mutation must be explicit in both the parameter and argument. A view can be forwarded to another call but cannot be stored, returned or captured. The element type must match exactly, including integer width, signedness and record identity. Fixed arrays accept integers initialized with `0`, booleans initialized with `false` and records initialized with a complete value. A view can also borrow a typed heap buffer. The [sorting example](../examples/views.plek) mutates a subrange without copying it.
+
+- A whole array or view can be passed by name. A slice requires both bounds and checks `0 <= start <= end <= len(array)`. Empty slices are valid, including at the end of the array.
+- A call that borrows the same array multiple times can only read it. This applies even to disjoint slices. E0122 identifies invalid views. E0123 identifies conflicting access.
+- For a global array, the compiler follows direct and transitive calls, including recursive cycles. A function receiving an exclusive borrow cannot access the backing array by its global name. A read-only borrow allows other reads.
+- Contracts can use `len` on a view. An `ensures` clause cannot inspect a mutable view's elements because their original contents have no saved snapshot.
+- A detailed E0204 report on a dynamic array index includes the attempted index, visible length and original backing declaration. The native tests also check forwarding and an empty slice.
+
+## Records
+
+```c
+record Symbol {
+    name: i32
+    kind: u8
+    fixed: bool
+}
+
+var symbols: Symbol[8] = Symbol { name: 0, kind: 0, fixed: false }
+
+fn main() {
+    symbols[2] = Symbol { name: 101, kind: 3, fixed: true }
+}
+```
+
+[Record construction](../examples/records.plek) requires every field exactly once. Import `[standard]` for the boolean fields in this example. Separate fields with commas or newlines. Write `let item = Symbol { name: 101, kind: 3, fixed: true }` to infer the record type. An explicit type requires a value of that declared type. Two declarations with identical fields still define distinct types.
+
+The compiler checks field types and rejects missing fields with E0126, naming the field and pointing to its declaration. It evaluates all initializer expressions once, in source order, before replacing the destination. An array initializer copies the completed record into each slot. Reusing a table slot through a complete assignment cannot retain an omitted flag.
+
+### Records by value
+
+```c
+fn freeze(item: Symbol) -> Symbol
+    ensures result.fixed && result.name == item.name
+{
+    item.fixed = true
+    return item
+}
+```
+
+In `let saved = freeze(symbols[2])`, the function receives a copy. Changing `item` leaves `symbols[2]` intact. The call returns an independent value. Read a field directly with `freeze(symbols[2]).fixed`. A postcondition sees the original argument and the returned value. Arguments are evaluated left to right, so a later argument can change a global without changing an earlier copy. The [executable tests](../tests/programs/record-values.plek) cover these guarantees with recursion, views and array elements.
+
+Each field occupies one four-byte cell in declaration order on the native target. String and character cells refer to immutable process-lifetime data. The compiler reserves space for local copies and return storage in stack frames checked against the byte budget. Global initializers still require explicit constructors with literal fields. A [view of records](../tests/programs/typed-views.plek) borrows consecutive complete rows. Assigning a row copies its value. Nested record fields remain open.
+
+## Public API check
+
+[`plekc api`](api.md) prints a deterministic snapshot of exported signatures, field names, mutability, `requires` and `ensures` clauses. CI runs `make check-api` to compare the text library against its reviewed baseline. Changing `requires n >= 0` to `requires n > 0` excludes a previously valid call. Replacing `ensures result > 0` with `ensures result >= 0` permits a result that callers could previously rule out. The native tool flags both cases and requests review when it cannot classify a change.
+
+## Other proposals
+
+- [Fallible input](https://github.com/XRedMzK/cplek/issues/61) could return `i32 or ParseError`. Require both outcomes to be handled before the value can be used. Keep a valid negative result distinct from invalid syntax, overflow and end of input.
+- [Executable examples](https://github.com/XRedMzK/cplek/issues/62) should accompany contracts. Both `clamp(5, 3) == 3` and `clamp(1, 3) == 1` matter. A function that always returns the upper bound satisfies `ensures result <= max` but fails the second example.
+- [`plekc explain`](https://github.com/XRedMzK/cplek/issues/63) should map a decision to its source range and proof conditions. Report when a range makes a check redundant or when an unsigned division by eight became a shift. Only claim optimizations that the compiler actually performed.

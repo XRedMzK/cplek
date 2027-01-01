@@ -1,0 +1,34 @@
+#import from [standard] *
+#import from <st-memory> *
+
+// Count bytes and LF characters, including embedded NULs.
+fn report(input: view u8) {
+    let lines = 0
+    for i in 0..len(input) {
+        if input[i] == 10 { lines += 1 }
+    }
+    print(len(input))
+    print(lines)
+}
+
+fn main() {
+    let data: ptr<u8> = malloc(4 * sizeof(u8))
+    if is_null(data) { exit_process(1) }
+    let limit = 2147483647 / sizeof(u8)
+    let used = 0
+    while true {
+        let c = read_byte()
+        if c == -1 { break }
+        unsafe {
+            if used == len(data) {
+                if used == limit { exit_process(1) }
+                let capacity = limit
+                if used <= limit / 2 { capacity = used * 2 }
+                if !realloc(mut data, capacity * sizeof(u8)) { exit_process(1) }
+            }
+            data[used] = u8(c)
+        }
+        used += 1
+    }
+    report(data[0..used])
+}

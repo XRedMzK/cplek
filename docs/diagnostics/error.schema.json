@@ -14,7 +14,13 @@
       "properties": {
         "file": { "type": "string", "description": "Source path or built-in module name." },
         "line": { "type": "integer", "minimum": 1, "description": "One-based line." },
-        "column": { "type": "integer", "minimum": 1, "description": "One-based Unicode scalar position. A tab counts as one scalar." }
+        "column": { "type": "integer", "minimum": 1, "description": "One-based Unicode scalar position. A tab counts as one scalar." },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "end_column": { "type": "integer", "minimum": 1, "description": "Exclusive end in Unicode scalars." }
+      },
+      "dependentRequired": {
+        "end_line": ["end_column"],
+        "end_column": ["end_line"]
       }
     },
     "base": {
@@ -31,10 +37,12 @@
       "properties": {
         "message": { "type": "string", "description": "Human-readable text. Use code and error for program logic." },
         "suggestion": { "type": "string" },
+        "module": { "type": "string", "minLength": 1 },
         "function": { "type": "string", "minLength": 1 },
         "contract": { "type": "string", "minLength": 1, "description": "Original clause including its keyword." },
         "expected": { "type": "string", "description": "Expected type or syntax." },
-        "received": { "type": "string", "description": "Actual type or token." }
+        "received": { "type": "string", "description": "Actual type or token." },
+        "previous_declaration": { "$ref": "#/$defs/location" }
       },
       "dependentRequired": {
         "expected": ["received"],
@@ -63,7 +71,7 @@
     },
     "integer": {
       "type": "integer",
-      "description": "Exact decimal JSON integer. Preserve all digits, including products of two 128-bit operands."
+      "description": "Exact decimal JSON integer. Preserve all digits, including products wider than the target."
     },
     "arithmetic": {
       "required": ["target", "operator", "operands", "min", "max", "write_blocked"],
@@ -85,36 +93,79 @@
         },
         {
           "if": { "properties": { "code": { "const": "E0202" } } },
-          "then": { "properties": { "operator": { "enum": ["/", "%"] }, "result": false, "required_bits": false } },
-          "else": { "required": ["result", "required_bits"] }
+          "then": { "properties": { "operator": { "enum": ["/", "%"] }, "result": false, "required_bits": false, "required_bits_omitted": false } },
+          "else": {
+            "required": ["result"],
+            "if": { "required": ["required_bits_omitted"] },
+            "then": {
+              "properties": {
+                "operator": { "const": "=" },
+                "required_bits": false,
+                "required_bits_omitted": { "const": "literal exceeds 1024 digits" }
+              }
+            },
+            "else": { "required": ["required_bits"] }
+          }
         }
       ]
     },
     "noArithmetic": {
       "properties": {
         "target": false, "operator": false, "operands": false, "min": false,
-        "max": false, "write_blocked": false, "result": false, "required_bits": false
+        "max": false, "write_blocked": false, "result": false, "required_bits": false, "required_bits_omitted": false
       }
     },
     "D0": {
       "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }],
       "properties": {
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
-        "function": false, "contract": false, "call": false, "return_site": false
+        "allocation": false, "released_at": false, "requested_bytes": false,
+        "module": false, "function": false, "contract": false, "call": false, "return_site": false
       }
     },
     "D1": {
       "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }],
-      "properties": { "sources": false, "call": false, "return_site": false }
+      "properties": { "sources": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
       "properties": {
+        "allocation": {
+          "$ref": "#/$defs/location",
+          "required": ["name", "element_type", "element_bytes"],
+          "properties": {
+            "name": { "type": "string" },
+            "element_type": { "type": "string" },
+            "element_bytes": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "released_at": { "$ref": "#/$defs/location" },
+        "requested_bytes": { "type": "integer" },
+        "index": { "type": "integer" },
+        "length": { "type": "integer", "minimum": 0 },
+        "declaration": { "$ref": "#/$defs/location" },
         "call": { "$ref": "#/$defs/location", "description": "Call that violated the precondition." },
         "return_site": { "$ref": "#/$defs/location", "description": "Return that violated the postcondition." },
         "sources": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/source" } }
       },
+      "dependentRequired": {
+        "index": ["length", "declaration"],
+        "length": ["index", "declaration"],
+        "declaration": ["index", "length"]
+      },
       "allOf": [
+        {
+          "if": { "properties": { "code": { "enum": ["E0207", "E0208", "E0209", "E0210", "E0211"] } } },
+          "then": { "required": ["allocation"] }
+        },
+        {
+          "if": { "properties": { "code": { "enum": ["E0208", "E0209"] } } },
+          "then": { "required": ["released_at"] }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0210" } } },
+          "then": { "required": ["requested_bytes"] }
+        },
         {
           "if": { "properties": { "code": { "const": "E0401" } } },
           "then": { "required": ["call"], "properties": { "return_site": false } }
@@ -124,7 +175,9 @@
           "then": { "required": ["return_site"], "properties": { "call": false } }
         }
       ],
-      "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }]
+      "if": { "properties": { "code": { "const": "E0201" } } },
+      "then": { "$ref": "#/$defs/arithmetic" },
+      "else": { "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }] }
     }
   }
 }

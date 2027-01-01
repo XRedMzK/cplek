@@ -1,0 +1,24 @@
+#import from [standard] *
+#import from "../lib/text.plek" *
+
+fn main() {
+    let input: i32[80] = 0
+    let line = read_line(0, mut input)
+    if line.status == TEXT_EOF { return }
+    if line.status != TEXT_OK {
+        print("input error")
+        exit_process(1)
+    }
+    let number = parse_i32_view(input[0..line.used])
+    if number.status != TEXT_OK {
+        print("invalid decimal at offset")
+        print(number.offset)
+        exit_process(1)
+    }
+    let output: i32[24] = 0
+    let prefix = text_append(mut output, 0, "value = ")
+    if prefix.status != TEXT_OK { exit_process(1) }
+    let result = text_append_i32(mut output, prefix.used, number.value)
+    if result.status != TEXT_OK { exit_process(1) }
+    print(text_from(output[0..result.used]))
+}

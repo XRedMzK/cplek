@@ -1,0 +1,35 @@
+#import from [standard] *
+record User {
+    id: u32
+    name: str
+    active: bool
+}
+record Pair { left:i32, right:i32 }
+var trace:i32 = 0
+
+fn mark(n:i32) -> i32 {
+    trace = trace * 10 + n
+    return n
+}
+
+fn main() {
+    let user = User {
+        id: 100
+        name: "Vlad"
+        active: true
+    }
+    print(user.name)
+    user.id += 23
+    print(user.id)
+    user.active = !user.active
+    print(user.active)
+    let rows: Pair[3] = Pair { right: mark(1), left: mark(2) }
+    print(trace)
+    rows[mark(0)].left += mark(3)
+    print(trace)
+    print(rows[0].left)
+    print(rows[1].left)
+    rows[0] = Pair { left: rows[0].right, right: rows[0].left }
+    print(rows[0].right)
+    print(len(rows))
+}

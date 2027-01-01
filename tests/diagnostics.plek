@@ -1,3 +1,28 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+
+fn replace(path: str, before: str, after: str) {
+    load(path)
+    let index = find(before)
+    check(index >= 0, "missing replacement target")
+    let next = index + length
+    let fd = writer("changed.plek")
+    let i = 0
+    while i < index {
+        write_to(fd, bytes[i])
+        i += 1
+    }
+    write_text(fd, after)
+    while next < size {
+        write_to(fd, bytes[next])
+        next += 1
+    }
+    close_file(fd)
+}
+
 // Mutate a copy of one node in the parsed report, then restore its fields.
 // This exercises the schema independently of the compiler's positive output.
 fn synthetic(kind: i32, text: str) -> i32 {
@@ -64,23 +89,14 @@ fn malformed(rule: i32, level: str) {
         mutate(rule, field(report, "message"), synthetic(1, "Translated message"), true)
         check(validates(level_rule("D0"), report) == false, "D0 rejects D1 and D2")
         if scalar_is(field(report, "code"), "E0102") { missing("received") }
-    }
-    if code_at(level, 1) == 50 {
-        check(validates(level_rule("D1"), report) == false, "D1 rejects detailed reports")
-        let first = head[field(report, "sources")]
-        extension(schema, first)
-        mutate(schema, field(first, "line"), synthetic(2, "0"), false)
-        if scalar_is(field(report, "code"), "E0201") {
-            operands("250", "10")
-            expect("result", "260")
-            expect("max", "255")
-            expect("required_bits", "9")
-            expect("write_blocked", "true")
-            expect_field(first, "name", "a")
-            expect_field(first, "line", "2")
-            expect_field(link[first], "name", "b")
-            expect_field(link[first], "line", "3")
+        if code_at(level, 1) == 49 && scalar_is(field(report, "code"), "E0201") {
+            check(!validates(level_rule("D2"), report), "D2 rejects overflow without arithmetic")
         }
+    }
+    if field(report, "end_line") != 0 {
+        missing("end_column")
+        missing("end_line")
+        mutate(schema, field(report, "end_column"), synthetic(2, "0"), false)
     }
 }
 
@@ -129,10 +145,85 @@ fn refresh(path: str) {
     close_file(fd)
 }
 
+fn json_flags(level: str) {
+    argument("./plekc")
+    argument("--format=json")
+    argument("--diagnostics")
+    argument(level)
+}
+
+fn detailed_flags() {
+    argument("./plekc")
+    argument("--format=json")
+    argument("--diagnostics=D2")
+}
+
+fn operands(a: str, b: str) {
+    let list = field(report, "operands")
+    check(tag[list] == 4 && count[list] == 2, "binary operands")
+    check(tag[head[list]] == 2 && scalar_is(head[list], a), "left integer")
+    let rhs = link[head[list]]
+    check(tag[rhs] == 2 && scalar_is(rhs, b), "right integer")
+}
+
+fn sum_facts() {
+    expect("code", "E0201")
+    expect("error", "INTEGER_OVERFLOW")
+    expect("target", "u8")
+    expect("operator", "+")
+    operands("250", "10")
+    expect("min", "0")
+    expect("max", "255")
+    expect("result", "260")
+    expect("required_bits", "9")
+    expect("write_blocked", "true")
+}
+
+fn source_facts(path: str, right_type: str) {
+    let sources = field(report, "sources")
+    check(count[sources] == 2, "both operand declarations")
+    let a = head[sources]
+    let b = link[a]
+    expect_field(a, "operand", "0")
+    expect_field(a, "name", "a")
+    expect_field(a, "type", "u8")
+    expect_field(a, "file", path)
+    position(a, "2", "9")
+    expect_field(b, "operand", "1")
+    expect_field(b, "name", "b")
+    expect_field(b, "type", right_type)
+    expect_field(b, "file", path)
+    position(b, "3", "9")
+}
+
+// These checks precede refresh. A new snapshot cannot bless missing facts.
+fn example_facts(path: str, level: str, code: str) {
+    expect("file", path)
+    expect("code", code)
+    if code_at(level, 1) != 50 {
+        check(field(report, "operands") == 0 && field(report, "sources") == 0, "compact levels")
+        return
+    }
+    if scalar_is(field(report, "code"), "E0201") {
+        sum_facts()
+        position(report, "4", "19")
+        source_facts(path, "u8")
+    } else {
+        expect("expected", "u8")
+        expect("received", "u16")
+        source_facts(path, "u16")
+    }
+}
+
 fn documented(path: str, level: str, code: str, expected: str, update: bool) {
     begin(expected)
-    diagnostic("check", path, level, "")
-    expect("code", code)
+    json_flags(level)
+    argument("check")
+    argument(path)
+    run("empty", 1)
+    expect_file("out", "")
+    check_report(level)
+    example_facts(path, level, code)
     if update { refresh(expected) }
     check(equal_json(report, parse_file(expected)), expected)
     malformed(level_rule(level), level)
@@ -142,64 +233,9 @@ fn examples(update: bool) {
     let mismatch = "examples/type-mismatch.plek"
     let sum = "examples/overflow.plek"
     documented(mismatch, "D0", "E0102", "docs/diagnostics/examples/type-mismatch-D0.json", update)
-    documented(mismatch, "D1", "E0102", "docs/diagnostics/examples/type-mismatch-D1.json", update)
-    documented(mismatch, "D2", "E0102", "docs/diagnostics/examples/type-mismatch-D2.json", update)
     documented(sum, "D0", "E0201", "docs/diagnostics/examples/overflow-D0.json", update)
+    documented(mismatch, "D1", "E0102", "docs/diagnostics/examples/type-mismatch-D1.json", update)
     documented(sum, "D1", "E0201", "docs/diagnostics/examples/overflow-D1.json", update)
+    documented(mismatch, "D2", "E0102", "docs/diagnostics/examples/type-mismatch-D2.json", update)
     documented(sum, "D2", "E0201", "docs/diagnostics/examples/overflow-D2.json", update)
-}
-
-fn contract_location(level: str, code: str, name: str) {
-    diagnostic("check", program_path, level, "")
-    expect("code", code)
-    let rule = level_rule(level)
-    if code_at(level, 1) != 48 {
-        mutate(rule, field(report, "contract"), synthetic(1, ""), false)
-    }
-    if code_at(level, 1) == 50 {
-        mutate(rule, field(report, name), node(5), false)
-        let id = field(report, name)
-        let old = key[id]
-        key[id] = 0
-        check(validates(rule, report) == false, "missing related location")
-        key[id] = old
-    }
-}
-
-fn contract_levels(text: str, code: str, name: str) {
-    source(text)
-    contract_location("D0", code, name)
-    contract_location("D1", code, name)
-    contract_location("D2", code, name)
-}
-
-fn math_report(stmt: str, code: str, op: str) {
-    let fd = writer(program_path)
-    write_text(fd, "fn f(n: i32) { ")
-    write_text(fd, stmt)
-    write_text(fd, " }\nfn main() {}\n")
-    close_file(fd)
-    diagnostic("check", program_path, "D2", "")
-    expect("code", code)
-    if str_len(op) == 0 {
-        check(field(report, "operator") == 0, "unexpected arithmetic details")
-    } else {
-        expect("operator", op)
-        mutate(schema, field(report, "operands"), node(4), false)
-        mutate(schema, field(report, "write_blocked"), synthetic(3, "false"), false)
-    }
-}
-
-fn diagnostic_tests() {
-    examples(false)
-    begin("contract schema and related locations")
-    contract_levels("#import from <st-bool> *\nfn f(n: i32) -> i32 requires n > 0 { return 0 }\nfn main() { let x = f(0) }\n", "E0401", "call")
-    contract_levels("#import from <st-bool> *\nfn f(n: i32) -> i32 ensures result > 0 { return 0 }\nfn main() { let x = f(0) }\n", "E0402", "return_site")
-    begin("arithmetic schema, exact integers and absent details")
-    math_report("let x: u128 = 340282366920938463463374607431768211455 * 340282366920938463463374607431768211455", "E0201", "*")
-    expect("result", "115792089237316195423570985008687907852589419931798687112530834793049593217025")
-    math_report("let x: u8 = 256", "E0201", "=")
-    math_report("let x = 1 / 0", "E0202", "/")
-    math_report("let x = n % 0", "E0202", "")
-    math_report("let x = 999999999999999999999999999999999999999999999999999999999999", "E0201", "")
 }

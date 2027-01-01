@@ -1,0 +1,22 @@
+record ParsedI32 { value: i32, status: i32, offset: i32 }
+var const TEXT_DIGIT: i32 = 7
+var const TEXT_EMPTY: i32 = 6
+var const TEXT_EOF: i32 = 1
+var const TEXT_FULL: i32 = 2
+var const TEXT_OK: i32 = 0
+var const TEXT_OVERFLOW: i32 = 8
+var const TEXT_POSITION: i32 = 3
+var const TEXT_TRUNCATED: i32 = 5
+var const TEXT_UTF8: i32 = 4
+record TextSpan { used: i32, status: i32 }
+fn parse_i32(input: str) -> ParsedI32
+fn parse_i32_view(input: view i32) -> ParsedI32
+    ensures result.offset >= 0 && result.offset <= len(input)
+fn read_line(fd: i32, out: mut view i32) -> TextSpan
+    ensures result.used >= 0 && result.used <= len(out)
+fn text_append(out: mut view i32, used: i32, part: str) -> TextSpan
+    ensures result.status == 0 || result.used == used
+    ensures result.status != 0 || (result.used >= used && result.used <= len(out))
+fn text_append_i32(out: mut view i32, used: i32, value: i32) -> TextSpan
+    ensures result.status == 0 || result.used == used
+    ensures result.status != 0 || (result.used > used && result.used <= len(out))

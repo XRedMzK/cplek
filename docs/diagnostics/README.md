@@ -1,53 +1,52 @@
-# JSON errors from C Plek
+# Native diagnostics
 
-Run this command from the repository root to reproduce a type error.
+Use `check` to validate a source file. Each command below intentionally fails with status 1, one JSON object on stderr and empty stdout.
 
 ```sh
-./plekc check examples/type-mismatch.plek --format=json --diagnostics=D2
+./plekc check examples/overflow.plek --format=json --diagnostics=D2
+./plekc --format=json --diagnostics=D2 < examples/overflow.plek
 ```
 
-`plekc check` stops at the first error, writes a single JSON object to stderr and exits with status 1. A successful check writes a different object with `ok: true` to stdout. Exit status 2 indicates incorrect usage or a driver failure and can produce plain text.
+The first command reports the source path. The second uses `<stdin>`. On success, `check` or `build` writes `ok` or `{"ok":true}` to stdout. Without a command or file, a successful compilation writes binary ELF to stdout, even with JSON diagnostics. Redirect it to a new file. Use `check` with no file to validate stdin.
 
-The [JSON Schema](error.schema.json) uses Draft 2020-12. Its root accepts an error at any level, including arithmetic errors from generated programs. To validate a particular level, use the fragment `#/$defs/D0`, `#/$defs/D1` or `#/$defs/D2` with that schema. Keep the requested level with the invocation. Some D2 errors have exactly the same fields as D1.
+The default format is English text. `--format=json` selects JSON and defaults to D1. Options accept either `=` or a space before the value, in either order. Invalid options return 2. Run `./plekc --help` for usage. The compiler currently reports the first error per invocation.
 
-## Complete reports
+The [source range rules](source-ranges.md) use one-based Unicode scalar positions. The end is exclusive and uses the original spelling, including escapes. A tab counts as one scalar. An initial UTF-8 BOM is skipped.
 
-Each link shows the full stderr object, formatted for reading.
+## JSON contract
 
-| Input and error | D0 | D1 (default) | D2 |
-| --- | --- | --- | --- |
-| [Adding a u8 to a u16](../../examples/type-mismatch.plek) · E0102 | [Location](examples/type-mismatch-D0.json) | [Types](examples/type-mismatch-D1.json) | [Declarations](examples/type-mismatch-D2.json) |
-| [Adding 250 and 10 as u8](../../examples/overflow.plek) · E0201 | [Location](examples/overflow-D0.json) | [Suggestion](examples/overflow-D1.json) | [Exact result](examples/overflow-D2.json) |
-
-## Reading a report
-
-- **D0** always includes `code`, `error`, `file`, `line` and `column`. Use the pair `(code, error)` for decisions. Lines and columns start at 1. Columns count Unicode scalar values. A tab counts as one. A file can be a relative path, an absolute path or a built-in module name.
-- **D1** adds `message` and may include `suggestion`. Both are display text and can change or be translated. For `E0102`, `expected` and `received` name the types. For `E0010`, they describe the expected syntax and the token the parser saw.
-- **D2** can add `sources`. Each entry points to a declaration in its own file. Match by `operand` (0 or 1). A literal has no declaration, so the first entry can describe operand 1.
-
-For a [contract failure](../contracts.md), the primary location points to the clause keyword. D1 adds the function name in `function` and the original clause in `contract`. D2 identifies a second location with its own `file`, `line` and `column`. Static and runtime failures use the same fields.
-
-| Error | Primary location | Related location at D2 |
+| Level | Fields | Examples |
 | --- | --- | --- |
-| `E0401 PRECONDITION_FAILED` | `requires` | `call` points to the function name at the call site |
-| `E0402 POSTCONDITION_FAILED` | `ensures` | `return_site` points to the specific `return` that failed |
+| D0 | Stable `code`, `error` and location | [Mismatch](examples/type-mismatch-D0.json), [overflow](examples/overflow-D0.json) |
+| D1 | Adds an English message and applicable expected and received fields | [Mismatch](examples/type-mismatch-D1.json), [overflow](examples/overflow-D1.json) |
+| D2 | Adds arithmetic facts, operand declarations or bounds where applicable | [Mismatch](examples/type-mismatch-D2.json), [overflow](examples/overflow-D2.json) |
 
-When D2 includes arithmetic details, `target`, `min` and `max` describe the destination type. The `operator` field uses `=` for a literal or conversion with one operand. Binary operations have two operands. A failed check sets `write_blocked` to true. A numeric overflow includes the exact `result` and `required_bits`. Division or remainder by zero has no result or width.
+For [the overflowing addition](../../examples/overflow.plek), the operator is on line 4 at column 19. The `sources` entries point to the declarations of `a` and `b` on lines 2 and 3. Their `operand` indices refer to `[250, 10]`. The exact `result` is 260. Representing it needs 9 unsigned bits. The destination `u8` allows 0 through 255, so `write_blocked` is true.
 
-Check for `operands` before using arithmetic details. The checker can reject an oversized literal before evaluating it or detect a zero divisor even when the dividend is unknown. Use a parser that preserves arbitrary-precision integers. For example, multiplying two maximum `u128` values produces a 256-bit result. Converting JSON numbers through floating point can lose digits.
+Use a JSON reader that preserves integer digits. A product can exceed the target width. A conversion or out-of-range literal uses operator `=` and one operand. For a literal with more than 1,024 significant digits, the compiler preserves the exact result and emits `required_bits_omitted` in place of the expensive bit count. Zero divisors have no result or bit count. Folded subexpressions do not claim a single source declaration.
 
-Ignore unfamiliar fields, including those inside `sources`. For an unknown error, show its location and identifiers along with any available explanation. Keep the original report when forwarding it to another tool.
+## Runtime diagnostics
 
-The current compiler reports a single position. The [source range proposal](source-ranges.md) describes how editors could highlight complete tokens while preserving these coordinates.
+`build` and `run` carry the selected format and level into generated arithmetic and array checks. For example, save this program as `sum.plek` and execute `./plekc run sum.plek --format=json --diagnostics=D2`.
+
+```c
+fn add(a: u8, b: u8) -> u8 {
+    return a + b
+}
+
+fn main() {
+    let total = add(250, 10)
+}
+```
+
+The check succeeds. Running the program reports E0201 at the plus sign in `add`. The two entries in `sources` now point to the parameters. D2 captures their original values once. The result and bit count are computed on the failing path. The program owns stdout, and `run` forwards its exit status.
+
+For a duplicate name, `previous_declaration` identifies the original binding. For a D2 array or view index failure, `index`, `length` and `declaration` give the attempted index, visible length and original backing declaration. Empty slices have zero length. Some other runtime failures, including stream and contract failures, still report plain text.
+
+## Memory diagnostics
+
+The [memory module](../memory.md) reports E0129 for invalid ownership or initialization. E0207 identifies a null access, E0208 a use after release, E0209 a double release, E0210 an invalid byte count and E0211 a failed unmap. In D2 each E0207–E0211 report includes `allocation` with the owner's name, source location, element type and size. E0208 and E0209 also identify the executed `free` in `released_at`. E0210 includes the exact signed `requested_bytes`. D0 and D1 omit these fields. A normal bounds violation uses E0204.
 
 ## Maintaining the examples
 
-`make test` runs the compiler on both inputs at all three levels and compares the parsed reports with the six files above. The [C Plek validator](../../tests/schema.plek) evaluates the keywords and patterns used by this project's schema. It validates reports at the requested level, including nested locations and exact integer values. [Negative cases](../../tests/diagnostics.plek) remove required fields, change types and values, and check extension fields. The validator rejects unknown schema keywords and patterns. Its scope is the diagnostic schema. It does not implement the complete Draft 2020-12 meta-schema.
-
-After an intentional change to the output, regenerate the examples from the repository root and review the diff.
-
-```sh
-make update-diagnostics
-git diff -- docs/diagnostics/examples
-make test
-```
+Run `make update-diagnostics`, review the diff and run `make test`. The [native fixture tool](../../tests/diagnostics.plek) runs the public binary and verifies each requested [schema level](error.schema.json) and the example's facts before writing files. CI checks the examples against fresh output. For D2, the schema rejects E0201 reports that omit the arithmetic data.

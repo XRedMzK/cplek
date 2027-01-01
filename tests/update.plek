@@ -1,3 +1,8 @@
+#import from [standard] *
+#import from [support] *
+#import from [schema] *
+#import from [diagnostics] *
+
 fn main() {
     save("empty", "")
     init_schema()

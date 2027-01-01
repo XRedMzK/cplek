@@ -1,27 +1,24 @@
 # Testing C Plek with C Plek
 
-Use Linux x86-64, GNU Make, a POSIX shell and common Linux utilities including `cmp`, `mktemp` and `timeout`. The Makefile builds [the standalone compiler](../bootstrap/plekc.plek), concatenates the test sources for each entry point and compiles them to native executables. Each suite runs in a fresh temporary directory. The [runner](support.plek) opens files, launches each child, checks results and fails with a nonzero exit code. File and process operations are part of the standalone [st-system module](../docs/bootstrap.md#linux-file-and-process-operations).
+Run `make test` from the repository root on Linux x86-64. The native seed, compiler stages and test executables all run with `PATH=/nonexistent`. A private working directory isolates per-test output.
 
 | Command | Coverage |
 | --- | --- |
-| `make test-native SEED=/absolute/path/to/plekc-native` | Rebuild and test the standalone compiler without a C toolchain. Use a trusted v0.4.0 or v0.5.0 seed. |
-| `make test-native` | Start from the full compiler and run the same standalone suite. |
-| `make test-full` | Test the full CLI, both of its backends and diagnostics. Requires a C23 compiler and Clang. |
-| `make test` | Run both suites. CI repeats this with Clang 21, GCC 15 and sanitizers on the full compiler. |
-| `make update-diagnostics` | Regenerate the six documented reports. Review the diff before committing it. |
+| `make bootstrap` | Verify the seed and compare stages 1, 2 and 3. |
+| `make test-native` | Compile and run independent programs, malformed inputs, JSON reports and a changed compiler. |
+| `make test-limits` | Test recursion under a 1 MiB stack limit and [allocation failures and cleanup](small-heap.plek) under a 32 MiB address-space limit. |
+| `make test SEED=/path/to/plekc` | Repeat with another trusted native seed. |
+| `make update-diagnostics` | Regenerate six native JSON reports and validate them. |
+| `make check-api` | Compare the public text library snapshot with the reviewed baseline using [the native checker](../tools/api-check.plek). |
 
-## Where to add a test
+The runners [native.plek](native.plek), [small-stack.plek](small-stack.plek), [small-heap.plek](small-heap.plek) and [update.plek](update.plek) import their own dependencies. Make builds each entry file directly. [Module tests](modules.plek) cover nested imports, aliasing, independent file scopes, cycles, deterministic builds and cross-file diagnostic positions.
 
-- [native.plek](native.plek) checks the fixed point, a modified compiler, independent programs, runtime failures and malformed inputs. Use [programs/](programs/) for readable, reusable examples.
-- [compiler.plek](compiler.plek) checks the CLI, imports, expression evaluation, Unicode, buffers and error locations. [arithmetic.plek](arithmetic.plek) and [contracts.plek](contracts.plek) cover numeric and contract semantics.
-- [backend.plek](backend.plek) compares the C and direct native backends of the full compiler. It also checks output preservation, reproducibility and rejection of unsupported features.
-- [diagnostics.plek](diagnostics.plek) tests documented examples and mutates reports. [json.plek](json.plek) reads the diagnostic JSON dialect, including arbitrary-length integer tokens. [schema.plek](schema.plek) interprets the project's schema vocabulary. Extend the reader or evaluator when the diagnostic format grows.
+The [file driver tests](driver.plek) exercise executable output, source protection, argument forwarding, exit status, runtime arithmetic reports and a self-rebuild with D2 enabled.
 
-For a new standalone case, add a group inside `language_tests` or call a new test function from `main` in [native.plek](native.plek).
+The [snapshot tests](api_tests.plek) exercise text and JSON exports, visibility, deterministic formatting, contract changes and review reports. The [text library tests](text_tests.plek) cover line recovery, malformed UTF-8 and signed decimal boundaries.
 
-```c
-begin("integer division truncates toward zero")
-program("#import from [standard] *\nfn main() { print(-7 / 3) }", "-2\n")
-```
+The [native suite](native.plek) compiles [programs](programs/) and inspects output, exit codes, locations and ELF headers. [Negative cases](rejections.plek) require a specific code and empty stdout. [Diagnostic tests](diagnostics.plek) mutate reports and validate the [JSON schema](../docs/diagnostics/error.schema.json) using [the parser](json.plek) and [validator](schema.plek).
 
-The group count describes related scenarios. The assertion count includes individual byte and ELF field comparisons. A failure identifies the group, check number and failed condition. Unexpected child exits also include stderr. To inspect the exact source the compiler saw, open `build/test-native.plek` or `build/test-full.plek`.
+Every diagnostic level is selected by passing flags to the public `./plekc` binary. The suite also runs the exact stdin command `./plekc --format=json --diagnostics=D2`. Both the tests and `make update-diagnostics` assert the expected arithmetic facts and binding locations independently before comparing or refreshing fixtures.
+
+Add a small independent program or a targeted check. For a negative test, verify a stable diagnostic identifier. For execution errors, verify that earlier side effects occurred exactly once and later operations were skipped. The runner reports the group and failing assertion number.

@@ -1,0 +1,174 @@
+[package text]
+#import from [standard] *
+#import from <st-system> *
+
+// All positions count Unicode scalars. No operation retains a caller's view.
+var const TEXT_OK: i32 = 0
+var const TEXT_EOF: i32 = 1
+var const TEXT_FULL: i32 = 2
+var const TEXT_POSITION: i32 = 3
+var const TEXT_UTF8: i32 = 4
+var const TEXT_TRUNCATED: i32 = 5
+var const TEXT_EMPTY: i32 = 6
+var const TEXT_DIGIT: i32 = 7
+var const TEXT_OVERFLOW: i32 = 8
+
+record TextSpan { used: i32, status: i32 }
+record ParsedI32 { value: i32, status: i32, offset: i32 }
+
+private fn room(capacity: i32, used: i32, extra: i32) -> i32 {
+    if used < 0 || used > capacity { return TEXT_POSITION }
+    if extra > capacity - used { return TEXT_FULL }
+    return TEXT_OK
+}
+
+// Both append operations check the complete write before touching the buffer.
+fn text_append(out: mut view i32, used: i32, part: str) -> TextSpan
+    ensures result.status == 0 || result.used == used
+    ensures result.status != 0 || (result.used >= used && result.used <= len(out))
+{
+    let status = room(len(out), used, str_len(part))
+    if status != TEXT_OK { return TextSpan { used: used, status: status } }
+    for i in 0..str_len(part) { out[used + i] = code_at(part, i) }
+    return TextSpan { used: used + str_len(part), status: TEXT_OK }
+}
+
+fn text_append_i32(out: mut view i32, used: i32, value: i32) -> TextSpan
+    ensures result.status == 0 || result.used == used
+    ensures result.status != 0 || (result.used > used && result.used <= len(out))
+{
+    // Keep the magnitude negative to include -2147483648.
+    let digits: i32[11] = 0
+    let n = value
+    if n > 0 { n = -n }
+    let count = 0
+    while true {
+        digits[count] = 48 - n % 10
+        count += 1
+        n /= 10
+        if n == 0 { break }
+    }
+    if value < 0 {
+        digits[count] = 45
+        count += 1
+    }
+    let status = room(len(out), used, count)
+    if status != TEXT_OK { return TextSpan { used: used, status: status } }
+    for i in 0..count { out[used + i] = digits[count - 1 - i] }
+    return TextSpan { used: used + count, status: TEXT_OK }
+}
+
+// Adapt the negative accumulator from the text prototype in PR #46.
+// Check the next digit before either arithmetic operation can overflow.
+private fn decimal(input: str, codes: view i32, use_codes: bool) -> ParsedI32 {
+    let count = str_len(input)
+    if use_codes { count = len(codes) }
+    if count == 0 { return ParsedI32 { value: 0, status: TEXT_EMPTY, offset: 0 } }
+    let negative = false
+    let value = 0
+    for i in 0..count {
+        let c = 0
+        if use_codes { c = codes[i] } else { c = code_at(input, i) }
+        if i == 0 && (c == 45 || c == 43) {
+            negative = c == 45
+            if count == 1 { return ParsedI32 { value: 0, status: TEXT_DIGIT, offset: 1 } }
+            continue
+        }
+        if c < 48 || c > 57 { return ParsedI32 { value: 0, status: TEXT_DIGIT, offset: i } }
+        let digit = c - 48
+        if value < -214748364 || (value == -214748364 && (digit > 8 || (!negative && digit > 7))) {
+            return ParsedI32 { value: 0, status: TEXT_OVERFLOW, offset: i }
+        }
+        value = value * 10 - digit
+    }
+    if !negative { value = -value }
+    return ParsedI32 { value: value, status: TEXT_OK, offset: count }
+}
+
+fn parse_i32(input: str) -> ParsedI32 {
+    let empty: i32[1] = 0
+    return decimal(input, empty[0..0], false)
+}
+
+fn parse_i32_view(input: view i32) -> ParsedI32
+    ensures result.offset >= 0 && result.offset <= len(input)
+{
+    return decimal("", input, true)
+}
+
+// After a failure, leave the descriptor ready for the next physical line.
+private fn discard_line(fd: i32, pending: i32) {
+    let c = pending
+    while c != 10 && c != -1 { c = read_from(fd) }
+}
+
+// Strict UTF-8 per RFC 3629 section 4. A lead byte selects the allowed
+// interval for the first continuation. Remaining tails use 128..191.
+fn read_line(fd: i32, out: mut view i32) -> TextSpan
+    ensures result.used >= 0 && result.used <= len(out)
+{
+    let used = 0
+    let remaining = 0
+    let value = 0
+    let low = 128
+    let high = 191
+    let pending = -2
+    while true {
+        let c = pending
+        pending = -2
+        if c == -2 { c = read_from(fd) }
+        if c == 13 {
+            pending = read_from(fd)
+            if pending == 10 { c = 10 }
+        }
+        if c == 10 || c == -1 {
+            if remaining != 0 { return TextSpan { used: used, status: TEXT_TRUNCATED } }
+            if c == -1 && used == 0 { return TextSpan { used: 0, status: TEXT_EOF } }
+            return TextSpan { used: used, status: TEXT_OK }
+        }
+        if remaining > 0 {
+            if c < low || c > high {
+                discard_line(fd, pending)
+                return TextSpan { used: used, status: TEXT_UTF8 }
+            }
+            low = 128
+            high = 191
+            value = value * 64 + (c - 128)
+            remaining -= 1
+        } else {
+            if c < 128 {
+                value = c
+            } else {
+                if c < 194 || c > 244 {
+                    discard_line(fd, pending)
+                    return TextSpan { used: used, status: TEXT_UTF8 }
+                }
+                if c < 224 {
+                    value = c - 192
+                    remaining = 1
+                } else {
+                    if c < 240 {
+                        value = c - 224
+                        remaining = 2
+                        if c == 224 { low = 160 }
+                        if c == 237 { high = 159 }
+                    } else {
+                        value = c - 240
+                        remaining = 3
+                        if c == 240 { low = 144 }
+                        if c == 244 { high = 143 }
+                    }
+                }
+            }
+        }
+        if remaining == 0 {
+            if used == len(out) {
+                discard_line(fd, pending)
+                return TextSpan { used: used, status: TEXT_FULL }
+            }
+            out[used] = value
+            used += 1
+        }
+    }
+    return TextSpan { used: used, status: TEXT_EOF }
+}
