@@ -1,0 +1,973 @@
+#import from [standard] *
+
+// Standalone compiler for the Linux x86-64 bootstrap subset.
+// stdin -> source bytes -> tokens -> declarations -> checked code -> ELF on stdout.
+// Token 0 and symbol 0 are sentinels. Source and image offsets start at zero.
+
+var source: i32[262146] = 0
+var first: i32[65538] = 0
+var last: i32[65538] = 0
+var line_of: i32[65538] = 0
+var tokens: i32 = 0
+var pos: i32 = 0
+var standard: i32 = 0
+var depth: i32 = 0
+
+// Each symbol has a name token, type, optional buffer length and an address.
+// Types are 0 (void), 1 (i32), 2 (bool) and 3 (str).
+var names: i32[4097] = 0
+var types: i32[4097] = 0
+var lengths: i32[4097] = 0
+var locations: i32[4097] = 0
+var bodies: i32[4097] = 0
+var arg_start: i32[4097] = 0
+var arity: i32[4097] = 0
+var arg_names: i32[8192] = 0
+var arg_types: i32[8192] = 0
+var arguments: i32 = 0
+var symbols: i32 = 0
+var globals: i32 = 0
+var global_bytes: i32 = 0
+var entry: i32 = 0
+var current: i32 = 0
+var frame: i32 = 0
+
+var image: i32[1048576] = 0
+var pc: i32 = 0
+var call_sites: i32[65536] = 0
+var callees: i32[65536] = 0
+var calls: i32 = 0
+var overflow: i32 = 0
+var zero_divisor: i32 = 0
+var bounds: i32 = 0
+var stream: i32 = 0
+var printer: i32 = 0
+
+fn message(text: str) {
+    let i = 0
+    while i < str_len(text) {
+        write_error_byte(code_at(text, i))
+        i = i + 1
+    }
+}
+
+fn decimal(n: i32) {
+    if n >= 10 { decimal(n / 10) }
+    write_error_byte(n % 10 + 48)
+}
+
+fn fail(reason: str) {
+    message("plekc-native line ")
+    decimal(line_of[pos])
+    message(" - ")
+    message(reason)
+    write_error_byte(10)
+    exit_process(1)
+}
+
+fn enter() {
+    depth = depth + 1
+    if depth > 128 { fail("nesting limit") }
+}
+
+fn letter(c: i32) -> bool {
+    if c == 95 { return true }
+    if c < 65 { return false }
+    if c <= 90 { return true }
+    if c < 97 { return false }
+    return c <= 122
+}
+
+fn digit(c: i32) -> bool {
+    if c < 48 { return false }
+    return c <= 57
+}
+
+fn name_byte(c: i32) -> bool {
+    if digit(c) { return true }
+    return letter(c)
+}
+
+fn space(c: i32) -> bool {
+    if c == 32 { return true }
+    if c == 9 { return true }
+    if c == 13 { return true }
+    return c == 10
+}
+
+fn pair(c: i32, d: i32) -> bool {
+    if c == 45 { return d == 62 }
+    if d != 61 { return false }
+    if c == 33 { return true }
+    if c == 60 { return true }
+    if c == 62 { return true }
+    return c == 61
+}
+
+fn comment(c: i32, d: i32) -> bool {
+    if c != 47 { return false }
+    return d == 47
+}
+
+fn comment_byte(c: i32) -> bool {
+    if c == 0 { return false }
+    return c != 10
+}
+
+fn scan() {
+    let n = 0
+    let row = 1
+    let c = read_byte()
+    line_of[0] = 1
+    while c != -1 {
+        if n >= 262144 { fail("source exceeds 256 KiB") }
+        if c == 0 { fail("NUL in source") }
+        if c > 127 { fail("bootstrap source must be ASCII") }
+        if c == 10 { line_of[0] = line_of[0] + 1 }
+        source[n] = c
+        n = n + 1
+        c = read_byte()
+    }
+
+    // Two zero slots after the input make single-byte lookahead safe.
+    let i = 0
+    while i < n {
+        c = source[i]
+        if space(c) {
+            if c == 10 { row = row + 1 }
+            i = i + 1
+        } else {
+            if comment(c, source[i + 1]) {
+                while comment_byte(source[i]) { i = i + 1 }
+            } else {
+                if tokens >= 65536 { fail("token limit") }
+                tokens = tokens + 1
+                pos = tokens
+                first[pos] = i
+                line_of[pos] = row
+                i = i + 1
+                if letter(c) {
+                    while name_byte(source[i]) { i = i + 1 }
+                } else {
+                    if digit(c) {
+                        while digit(source[i]) { i = i + 1 }
+                        if letter(source[i]) { fail("invalid number") }
+                    } else {
+                        if c == 34 {
+                            while source[i] != 34 {
+                                if source[i] < 32 { fail("unterminated string") }
+                                if source[i] == 92 { fail("string escapes are unavailable") }
+                                i = i + 1
+                            }
+                            i = i + 1
+                        } else {
+                            if pair(c, source[i]) { i = i + 1 }
+                        }
+                    }
+                }
+                last[pos] = i
+            }
+        }
+    }
+    first[tokens + 1] = n
+    last[tokens + 1] = n
+    line_of[tokens + 1] = row
+    pos = 1
+}
+
+fn matches(t: i32, text: str) -> bool {
+    let i = 0
+    let n = str_len(text)
+    if n != last[t] - first[t] { return false }
+    while i < n {
+        if source[first[t] + i] != code_at(text, i) { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn at(text: str) -> bool { return matches(pos, text) }
+
+fn eat(text: str) -> bool {
+    if at(text) {
+        pos = pos + 1
+        return true
+    }
+    return false
+}
+
+fn expect(text: str) {
+    if eat(text) == false { fail("unexpected token or end of file") }
+}
+
+fn end_line() {
+    if pos > tokens { return }
+    if at("}") { return }
+    if line_of[pos - 1] == line_of[pos] { fail("expected a newline") }
+}
+
+fn number(negative: bool) -> i32 {
+    let i = first[pos]
+    if digit(source[i]) == false { fail("expected a decimal integer") }
+    // Accumulate in the negative range to include -2147483648.
+    let value = 0
+    while i < last[pos] {
+        let d = source[i] - 48
+        if value < -214748364 { fail("i32 overflow") }
+        if value == -214748364 {
+            if d > 8 { fail("i32 overflow") }
+            if d == 8 {
+                if negative == false { fail("i32 overflow") }
+            }
+        }
+        value = value * 10 - d
+        i = i + 1
+    }
+    pos = pos + 1
+    if negative { return value }
+    return -value
+}
+
+// ELF writer. Keep the image private until parsing and relocation both succeed.
+fn reserve(count: i32) {
+    if count > 1048576 - pc { fail("executable exceeds 1 MiB") }
+    pc = pc + count
+}
+
+fn byte(value: i32) {
+    reserve(1)
+    image[pc - 1] = value
+}
+
+fn patch(index: i32, value: i32) {
+    let i = 0
+    while i < 4 {
+        let low = value % 256
+        if low < 0 { low = low + 256 }
+        image[index + i] = low
+        value = (value - low) / 256
+        i = i + 1
+    }
+}
+
+fn word(value: i32) {
+    reserve(4)
+    patch(pc - 4, value)
+}
+
+fn hole() -> i32 {
+    reserve(4)
+    return pc - 4
+}
+
+fn resolve(site: i32) { patch(site, pc - site - 4) }
+
+fn segment(index: i32, flags: i32, address: i32, size: i32, memory: i32) {
+    patch(index, 1)
+    patch(index + 4, flags)
+    patch(index + 16, address)
+    patch(index + 24, address)
+    patch(index + 32, size)
+    patch(index + 40, memory)
+    patch(index + 48, 4096)
+}
+
+fn finish() {
+    // ELF64, little endian, ET_EXEC, EM_X86_64. Code begins after both headers.
+    patch(0, 1179403647)
+    patch(4, 65794)
+    patch(16, 4063234)
+    patch(20, 1)
+    patch(24, 4194304 + 176)
+    patch(32, 64)
+    patch(52, 3670080)
+    patch(56, 2)
+    segment(64, 5, 4194304, pc, pc)
+    segment(120, 6, 268435456, 0, global_bytes + 4096)
+    let i = 0
+    while i < calls {
+        let site = call_sites[i]
+        patch(site, locations[callees[i]] - site - 4)
+        i = i + 1
+    }
+    i = 0
+    while i < pc {
+        write_byte(image[i])
+        i = i + 1
+    }
+}
+
+// Encode fixed instruction bytes from hexadecimal pairs. Only compiler
+// constants go through this routine. Literals use dedicated data encodings.
+fn nibble(c: i32) -> i32 {
+    if digit(c) { return c - 48 }
+    if c < 97 { fail("invalid instruction digit") }
+    if c > 102 { fail("invalid instruction digit") }
+    return c - 87
+}
+
+fn ins(hex: str) {
+    let i = 0
+    while i < str_len(hex) {
+        byte(nibble(code_at(hex, i)) * 16 + nibble(code_at(hex, i + 1)))
+        i = i + 2
+    }
+}
+
+fn constant(value: i32) {
+    ins("b8")
+    word(value)
+}
+
+fn jump(op: i32, target: i32) {
+    byte(op)
+    word(target - pc - 4)
+}
+
+fn guard(condition: i32, target: i32) {
+    ins("0f")
+    jump(condition, target)
+}
+
+fn check_range(size: i32, target: i32) {
+    ins("3d")
+    word(size)
+    guard(131, target)
+}
+
+fn terminate() {
+    constant(60)
+    ins("0f05")
+}
+
+fn trap(code: str) -> i32 {
+    let start = pc
+    let i = 0
+    while i < str_len(code) {
+        byte(code_at(code, i))
+        i = i + 1
+    }
+    byte(10)
+    let handler = pc
+    constant(1)
+    ins("bf")
+    word(2)
+    ins("be")
+    word(4194304 + start)
+    ins("ba")
+    word(handler - start)
+    ins("0f05bf")
+    word(1)
+    terminate()
+    return handler
+}
+
+// Shared print(i32) routine. Fill a 16-byte stack buffer from the end.
+// Unsigned division keeps the magnitude of the minimum signed integer valid.
+fn emit_printer() {
+    printer = pc
+    ins("4883ec10")          // sub rsp,16
+    ins("488d74240f")        // lea rsi,[rsp+15]
+    ins("c6060a")            // newline
+    ins("4189c0")            // save sign in r8d
+    ins("85c07902f7d8")      // negate negative input
+    ins("b9")
+    word(10)
+    let again = pc
+    ins("31d2f7f1")          // edx:eax / ecx
+    ins("80c23048ffce8816")  // prepend a digit
+    ins("85c0")
+    guard(133, again)
+    ins("4585c07906")
+    ins("48ffcec6062d")      // prepend a minus if needed
+    ins("488d5424104829f2")  // compute length
+    constant(1)
+    ins("89c70f0539d0")      // write(1,rsi,rdx)
+    guard(133, stream)
+    ins("4883c410c3")        // release buffer and return
+}
+
+fn begin_image() {
+    reserve(176)
+    ins("e9")
+    let start = hole()
+    overflow = trap("E0201")
+    zero_divisor = trap("E0202")
+    bounds = trap("E0204")
+    stream = trap("E0304")
+    emit_printer()
+    resolve(start)
+}
+
+fn emit_input() {
+    ins("6a0031c031ff")      // push zero, read from stdin
+    ins("4889e6ba")
+    word(1)
+    ins("0f055985c0")        // syscall, pop rcx, test eax
+    guard(136, stream)
+    ins("7505")
+    constant(-1)            // EOF
+    ins("0f45c1")           // cmovne eax,ecx
+}
+
+fn emit_output(fd: i32) {
+    check_range(256, overflow)
+    if fd == 0 {
+        ins("89c7")
+        terminate()
+    } else {
+        ins("50")           // save the byte on the stack
+        constant(1)
+        ins("bf")
+        word(fd)
+        ins("4889e6ba")
+        word(1)
+        ins("0f055983f801")  // syscall, pop rcx, cmp eax,1
+        guard(133, stream)
+    }
+}
+
+fn emit_call(id: i32) {
+    if calls >= 65536 { fail("call limit") }
+    ins("e8")
+    call_sites[calls] = hole()
+    callees[calls] = id
+    calls = calls + 1
+    if arity[id] > 0 {
+        ins("4881c4")
+        word(arity[id] * 8)
+    }
+}
+
+// Globals use fixed addresses, locals and parameters are relative to rbp.
+// A checked buffer index is in eax on a read and in ecx on a write.
+fn access(id: i32, store: bool) {
+    if store { ins("89") } else { ins("8b") }
+    if lengths[id] > 0 {
+        if store { ins("048d") } else { ins("0485") }
+    } else {
+        if locations[id] >= 268435456 { ins("0425") } else { ins("85") }
+    }
+    word(locations[id])
+}
+
+fn emit_string(t: i32) {
+    let n = last[t] - first[t] - 2
+    constant(4194304 + pc + 10)
+    ins("e9")
+    word(4 + 4 * n)
+    word(n)
+    let i = 0
+    while i < n {
+        word(source[first[t] + 1 + i])
+        i = i + 1
+    }
+}
+
+fn emit_division(remainder: bool) {
+    ins("85c9")
+    guard(132, zero_divisor)
+    // Sign extend both operands and divide in 64 bits.
+    ins("48984863c9")
+    ins("489948f7f9")
+    if remainder {
+        ins("89d0")
+    } else {
+        ins("4863c84839c1")
+        guard(133, overflow)
+    }
+}
+
+// Symbol table. Compare complete names, including length.
+fn same(a: i32, b: i32) -> bool {
+    let n = last[a] - first[a]
+    if n != last[b] - first[b] { return false }
+    let i = 0
+    while i < n {
+        if source[first[a] + i] != source[first[b] + i] { return false }
+        i = i + 1
+    }
+    return true
+}
+
+fn find(t: i32) -> i32 {
+    let id = symbols
+    while id > 0 {
+        if same(t, names[id]) { return id }
+        id = id - 1
+    }
+    return 0
+}
+
+fn lookup(t: i32) -> i32 {
+    let id = find(t)
+    if id == 0 { fail("unknown name") }
+    return id
+}
+
+fn bind(t: i32, kind: i32) -> i32 {
+    if find(t) != 0 { fail("duplicate name") }
+    if symbols >= 4096 { fail("symbol limit") }
+    symbols = symbols + 1
+    names[symbols] = t
+    types[symbols] = kind
+    return symbols
+}
+
+fn require_standard() {
+    if standard == 0 { fail("missing standard import") }
+}
+
+fn read_type() -> i32 {
+    if eat("i32") { return 1 }
+    require_standard()
+    if eat("bool") { return 2 }
+    if eat("str") { return 3 }
+    fail("unknown type")
+    return 0
+}
+
+fn require_type(actual: i32, wanted: i32) {
+    if actual != wanted { fail("type mismatch") }
+}
+
+fn builtin(t: i32) -> i32 {
+    if matches(t, "read_byte") { return 1 }
+    if matches(t, "write_byte") { return 2 }
+    if matches(t, "write_error_byte") { return 3 }
+    if matches(t, "exit_process") { return 4 }
+    if matches(t, "str_len") { return 5 }
+    if matches(t, "code_at") { return 6 }
+    if matches(t, "print") { return 7 }
+    return 0
+}
+
+fn reserved() -> bool {
+    if at("true") { return true }
+    if at("false") { return true }
+    if at("let") { return true }
+    if at("var") { return true }
+    if at("const") { return true }
+    if at("fn") { return true }
+    if at("return") { return true }
+    if at("while") { return true }
+    if at("if") { return true }
+    if at("else") { return true }
+    if at("i32") { return true }
+    if at("bool") { return true }
+    if at("str") { return true }
+    if at("null") { return true }
+    if at("object") { return true }
+    if at("operator") { return true }
+    if at("convert") { return true }
+    if at("storage") { return true }
+    return builtin(pos) != 0
+}
+
+fn identifier() -> i32 {
+    if letter(source[first[pos]]) == false { fail("expected name") }
+    if reserved() { fail("reserved name") }
+    pos = pos + 1
+    return pos - 1
+}
+
+// First pass. Record signatures for mutual recursion, skip balanced bodies,
+// allocate global storage and emit initializers in declaration order.
+fn global_binding() {
+    let t = identifier()
+    expect(":")
+    expect("i32")
+    let id = bind(t, 1)
+    let size = 4
+    if eat("[") {
+        let n = number(false)
+        if n < 1 { fail("empty buffer") }
+        if n > 1048576 { fail("buffer length limit") }
+        lengths[id] = n
+        size = n * 4
+        expect("]")
+    }
+    if size > 268435456 - global_bytes { fail("global storage limit") }
+    locations[id] = 268435456 + global_bytes
+    global_bytes = global_bytes + size
+    expect("=")
+    if lengths[id] > 0 {
+        expect("0")
+    } else {
+        constant(number(eat("-")))
+        access(id, true)
+    }
+    end_line()
+}
+
+fn signature() {
+    let t = identifier()
+    let id = bind(t, 0)
+    expect("(")
+    arg_start[id] = arguments
+    if at(")") == false {
+        let more = true
+        while more {
+            if arguments >= 8192 { fail("parameter limit") }
+            arg_names[arguments] = identifier()
+            expect(":")
+            arg_types[arguments] = read_type()
+            arguments = arguments + 1
+            more = eat(",")
+        }
+    }
+    expect(")")
+    arity[id] = arguments - arg_start[id]
+    if eat("->") { types[id] = read_type() }
+    if matches(t, "main") {
+        if types[id] != 0 { fail("main must return void") }
+        if arity[id] != 0 { fail("main cannot take arguments") }
+        entry = id
+    }
+    bodies[id] = pos
+    expect("{")
+    let nesting = 1
+    while nesting != 0 {
+        if pos > tokens { fail("missing closing brace") }
+        if at("{") { nesting = nesting + 1 }
+        if at("}") { nesting = nesting - 1 }
+        pos = pos + 1
+    }
+}
+
+fn declarations() {
+    if eat("#") {
+        if last[pos - 1] != first[pos] { fail("invalid import") }
+        expect("import")
+        expect("from")
+        expect("[")
+        expect("standard")
+        expect("]")
+        expect("*")
+        end_line()
+        standard = 1
+    }
+    while pos <= tokens {
+        if eat("fn") {
+            signature()
+        } else {
+            expect("var")
+            global_binding()
+        }
+    }
+    if entry == 0 { fail("missing main") }
+    globals = symbols
+    emit_call(entry)
+    ins("31ff")
+    terminate()
+}
+
+// Second pass. Expressions produce a typed value in eax. Arguments and
+// intermediate operands are pushed in source order using eight-byte slots.
+fn builtin_call(kind: i32) -> i32 {
+    require_standard()
+    if kind == 1 {
+        expect(")")
+        emit_input()
+        return 1
+    }
+    let value = expression(1)
+    if kind == 5 {
+        require_type(value, 3)
+        expect(")")
+        ins("8b00")
+        return 1
+    }
+    if kind == 6 {
+        require_type(value, 3)
+        expect(",")
+        ins("50")
+        require_type(expression(1), 1)
+        expect(")")
+        ins("593b01")
+        guard(131, bounds)
+        ins("8b448104")
+        return 1
+    }
+    require_type(value, 1)
+    expect(")")
+    if kind == 7 {
+        jump(232, printer)
+    } else {
+        if kind == 4 { emit_output(0) } else { emit_output(kind - 1) }
+    }
+    return 0
+}
+
+fn call(t: i32) -> i32 {
+    let kind = builtin(t)
+    if kind != 0 { return builtin_call(kind) }
+    let id = lookup(t)
+    if bodies[id] == 0 { fail("name is not callable") }
+    let i = 0
+    while i < arity[id] {
+        if i > 0 { expect(",") }
+        require_type(expression(1), arg_types[arg_start[id] + i])
+        ins("50")
+        i = i + 1
+    }
+    expect(")")
+    emit_call(id)
+    return types[id]
+}
+
+fn subscript(id: i32) {
+    if bodies[id] != 0 { fail("function requires a call") }
+    if lengths[id] == 0 {
+        if at("[") { fail("expected a buffer") }
+    } else {
+        expect("[")
+        require_type(expression(1), 1)
+        expect("]")
+        check_range(lengths[id], bounds)
+    }
+}
+
+fn primary() -> i32 {
+    if eat("(") {
+        let kind = expression(1)
+        expect(")")
+        return kind
+    }
+    if eat("-") {
+        if digit(source[first[pos]]) {
+            constant(number(true))
+        } else {
+            enter()
+            require_type(primary(), 1)
+            depth = depth - 1
+            ins("f7d8")
+            guard(128, overflow)
+        }
+        return 1
+    }
+    let t = pos
+    let c = source[first[pos]]
+    if digit(c) {
+        constant(number(false))
+        return 1
+    }
+    if c == 34 {
+        require_standard()
+        emit_string(t)
+        pos = pos + 1
+        return 3
+    }
+    if eat("true") {
+        require_standard()
+        constant(1)
+        return 2
+    }
+    if eat("false") {
+        require_standard()
+        constant(0)
+        return 2
+    }
+    if letter(c) == false { fail("expected expression") }
+    pos = pos + 1
+    if eat("(") { return call(t) }
+    let id = lookup(t)
+    subscript(id)
+    access(id, false)
+    return types[id]
+}
+
+fn precedence() -> i32 {
+    if at("==") { return 1 }
+    if at("!=") { return 1 }
+    if at("<") { return 2 }
+    if at(">") { return 2 }
+    if at("<=") { return 2 }
+    if at(">=") { return 2 }
+    if at("+") { return 3 }
+    if at("-") { return 3 }
+    if at("*") { return 4 }
+    if at("/") { return 4 }
+    if at("%") { return 4 }
+    return 0
+}
+
+fn comparison(t: i32) -> i32 {
+    if matches(t, "==") { return 148 }
+    if matches(t, "!=") { return 149 }
+    if matches(t, "<") { return 156 }
+    if matches(t, ">=") { return 157 }
+    if matches(t, "<=") { return 158 }
+    return 159
+}
+
+fn binary(t: i32, order: i32, kind: i32) -> i32 {
+    ins("89c158")          // right in ecx, left in eax
+    if order <= 2 {
+        require_standard()
+        if kind == 2 { require_type(order, 1) } else { require_type(kind, 1) }
+        ins("39c80f")
+        byte(comparison(t))
+        ins("c00fb6c0")    // setcc al, movzx eax,al
+        return 2
+    }
+    require_type(kind, 1)
+    if matches(t, "/") {
+        emit_division(false)
+        return 1
+    }
+    if matches(t, "%") {
+        emit_division(true)
+        return 1
+    }
+    if matches(t, "+") { ins("01c8") }
+    if matches(t, "-") { ins("29c8") }
+    if matches(t, "*") { ins("0fafc1") }
+    guard(128, overflow)
+    return 1
+}
+
+fn expression(min_order: i32) -> i32 {
+    enter()
+    let kind = primary()
+    let order = precedence()
+    while order >= min_order {
+        let t = pos
+        pos = pos + 1
+        ins("50")
+        require_type(expression(order + 1), kind)
+        kind = binary(t, order, kind)
+        order = precedence()
+    }
+    depth = depth - 1
+    return kind
+}
+
+fn local_binding() {
+    let t = identifier()
+    let annotation = 0
+    if eat(":") { annotation = read_type() }
+    expect("=")
+    let kind = expression(1)
+    if kind == 0 { fail("initializer has no value") }
+    if annotation != 0 { require_type(kind, annotation) }
+    let id = bind(t, kind)
+    frame = frame + 8
+    locations[id] = -frame
+    access(id, true)
+}
+
+fn assign_or_call() {
+    if letter(source[first[pos]]) == false { fail("expected statement") }
+    let t = pos
+    pos = pos + 1
+    if eat("(") {
+        require_type(call(t), 0)
+    } else {
+        let id = lookup(t)
+        subscript(id)
+        if lengths[id] != 0 { ins("50") }
+        expect("=")
+        require_type(expression(1), types[id])
+        if lengths[id] != 0 { ins("59") }
+        access(id, true)
+    }
+}
+
+// A block returns true only if all paths execute a return. Names leave
+// scope at the closing brace. Frame slots remain reserved for the function.
+fn control(loop: bool) -> bool {
+    let start = pc
+    require_type(expression(1), 2)
+    ins("85c00f84")
+    let no = hole()
+    let yes_returns = block()
+    if loop {
+        jump(233, start)
+    } else {
+        if eat("else") {
+            ins("e9")
+            let end = hole()
+            resolve(no)
+            let no_returns = block()
+            resolve(end)
+            if yes_returns { return no_returns }
+            return false
+        }
+    }
+    resolve(no)
+    return false
+}
+
+fn statement() -> bool {
+    if eat("let") {
+        local_binding()
+        end_line()
+        return false
+    }
+    if eat("return") {
+        if types[current] != 0 {
+            if line_of[pos - 1] != line_of[pos] { fail("expected return value") }
+            require_type(expression(1), types[current])
+        }
+        end_line()
+        ins("c9c3")
+        return true
+    }
+    if eat("if") { return control(false) }
+    if eat("while") { return control(true) }
+    assign_or_call()
+    end_line()
+    return false
+}
+
+fn block() -> bool {
+    enter()
+    expect("{")
+    let outer = symbols
+    let returns = false
+    while at("}") == false {
+        if pos > tokens { fail("missing closing brace") }
+        if returns { fail("unreachable statement") }
+        returns = statement()
+    }
+    pos = pos + 1
+    symbols = outer
+    depth = depth - 1
+    return returns
+}
+
+fn compile_function(id: i32) {
+    pos = bodies[id]
+    locations[id] = pc
+    current = id
+    frame = 0
+    let i = 0
+    while i < arity[id] {
+        let a = arg_start[id] + i
+        let param = bind(arg_names[a], arg_types[a])
+        locations[param] = 8 + 8 * (arity[id] - i)
+        i = i + 1
+    }
+    ins("554889e54881ec")  // push rbp, mov rbp,rsp, sub rsp,frame
+    let size = hole()
+    let returns = block()
+    if types[id] != 0 {
+        if returns == false { fail("missing return") }
+    }
+    patch(size, frame)
+    ins("c9c3")
+    symbols = globals
+}
+
+fn main() {
+    scan()
+    begin_image()
+    declarations()
+    let id = 1
+    while id <= globals {
+        if bodies[id] != 0 { compile_function(id) }
+        id = id + 1
+    }
+    finish()
+}
