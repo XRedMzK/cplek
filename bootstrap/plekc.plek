@@ -18,6 +18,7 @@ var depth: i32 = 0
 var names: i32[4097] = 0
 var types: i32[4097] = 0
 var lengths: i32[4097] = 0
+var immutable: i32[4097] = 0
 var locations: i32[4097] = 0
 var bodies: i32[4097] = 0
 var arg_start: i32[4097] = 0
@@ -96,12 +97,19 @@ fn space(c: i32) -> bool {
 }
 
 fn pair(c: i32, d: i32) -> bool {
-    if c == 45 { return d == 62 }
+    if c == 45 {
+        if d == 62 { return true }
+    }
     if d != 61 { return false }
     if c == 33 { return true }
     if c == 60 { return true }
     if c == 62 { return true }
-    return c == 61
+    if c == 61 { return true }
+    if c == 43 { return true }
+    if c == 45 { return true }
+    if c == 42 { return true }
+    if c == 47 { return true }
+    return c == 37
 }
 
 fn comment(c: i32, d: i32) -> bool {
@@ -150,7 +158,16 @@ fn scan() {
                     while name_byte(source[i]) { i = i + 1 }
                 } else {
                     if digit(c) {
-                        while digit(source[i]) { i = i + 1 }
+                        i = first[pos]
+                        let more = true
+                        while more {
+                            i = i + 1
+                            if source[i] == 95 {
+                                if digit(source[i + 1]) == false { fail("invalid number") }
+                                i = i + 1
+                            }
+                            more = digit(source[i])
+                        }
                         if letter(source[i]) { fail("invalid number") }
                     } else {
                         if c == 34 {
@@ -212,15 +229,17 @@ fn number(negative: bool) -> i32 {
     // Accumulate in the negative range to include -2147483648.
     let value = 0
     while i < last[pos] {
-        let d = source[i] - 48
-        if value < -214748364 { fail("i32 overflow") }
-        if value == -214748364 {
-            if d > 8 { fail("i32 overflow") }
-            if d == 8 {
-                if negative == false { fail("i32 overflow") }
+        if source[i] != 95 {
+            let d = source[i] - 48
+            if value < -214748364 { fail("i32 overflow") }
+            if value == -214748364 {
+                if d > 8 { fail("i32 overflow") }
+                if d == 8 {
+                    if negative == false { fail("i32 overflow") }
+                }
             }
+            value = value * 10 - d
         }
-        value = value * 10 - d
         i = i + 1
     }
     pos = pos + 1
@@ -511,6 +530,7 @@ fn bind(t: i32, kind: i32) -> i32 {
     symbols = symbols + 1
     names[symbols] = t
     types[symbols] = kind
+    immutable[symbols] = 0
     return symbols
 }
 
@@ -574,12 +594,15 @@ fn identifier() -> i32 {
 // First pass. Record signatures for mutual recursion, skip balanced bodies,
 // allocate global storage and emit initializers in declaration order.
 fn global_binding() {
+    let is_const = eat("const")
     let t = identifier()
     expect(":")
     expect("i32")
     let id = bind(t, 1)
+    if is_const { immutable[id] = 1 }
     let size = 4
     if eat("[") {
+        if is_const { fail("const buffer is unavailable") }
         let n = number(false)
         if n < 1 { fail("empty buffer") }
         if n > 1048576 { fail("buffer length limit") }
@@ -844,6 +867,7 @@ fn expression(min_order: i32) -> i32 {
 }
 
 fn local_binding() {
+    let is_const = eat("const")
     let t = identifier()
     let annotation = 0
     if eat(":") { annotation = read_type() }
@@ -852,9 +876,35 @@ fn local_binding() {
     if kind == 0 { fail("initializer has no value") }
     if annotation != 0 { require_type(kind, annotation) }
     let id = bind(t, kind)
+    if is_const { immutable[id] = 1 }
     frame = frame + 8
     locations[id] = -frame
     access(id, true)
+}
+
+fn compound_token() -> bool {
+    if at("+=") { return true }
+    if at("-=") { return true }
+    if at("*=") { return true }
+    if at("/=") { return true }
+    return at("%=")
+}
+
+fn compound_binary(op: i32) {
+    ins("89c158")
+    let c = source[first[op]]
+    if c == 47 {
+        emit_division(false)
+    } else {
+        if c == 37 {
+            emit_division(true)
+        } else {
+            if c == 43 { ins("01c8") }
+            if c == 45 { ins("29c8") }
+            if c == 42 { ins("0fafc1") }
+            guard(128, overflow)
+        }
+    }
 }
 
 fn assign_or_call() {
@@ -866,11 +916,29 @@ fn assign_or_call() {
     } else {
         let id = lookup(t)
         subscript(id)
-        if lengths[id] != 0 { ins("50") }
-        expect("=")
-        require_type(expression(1), types[id])
-        if lengths[id] != 0 { ins("59") }
-        access(id, true)
+        if lengths[id] != 0 {
+            ins("50")
+            expect("=")
+            require_type(expression(1), types[id])
+            ins("59")
+            access(id, true)
+        } else {
+            if immutable[id] != 0 { fail("assignment to const") }
+            if eat("=") {
+                require_type(expression(1), types[id])
+                access(id, true)
+            } else {
+                if compound_token() == false { fail("expected assignment") }
+                if types[id] != 1 { fail("type mismatch") }
+                let op = pos
+                pos = pos + 1
+                access(id, false)
+                ins("50")
+                require_type(expression(1), 1)
+                compound_binary(op)
+                access(id, true)
+            }
+        }
     }
 }
 

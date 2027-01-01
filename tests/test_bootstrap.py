@@ -102,6 +102,9 @@ class BootstrapTests(unittest.TestCase):
             ("print(x * x)", "E0201"), ("print(1 % 0)", "E0202"),
             ("a[-1] = side()", "E0204"), ("print(a[2])", "E0204"),
             ('print(code_at("x", 1))', "E0204"), ("write_byte(256)", "E0201"),
+            ("x += -1", "E0201"), ("x -= 1", "E0201"),
+            ("x *= 2", "E0201"), ("x /= 0", "E0202"),
+            ("x %= 0", "E0202"), ("x /= -1", "E0201"),
         ]:
             with self.subTest(stmt=stmt):
                 src = IMPORT + f"""
@@ -116,6 +119,41 @@ class BootstrapTests(unittest.TestCase):
                 p = self.execute(self.compile_program(self.stage3, src.encode()))
                 self.assertEqual((p.returncode, p.stdout, p.stderr), (1, b"", (code+"\n").encode()))
 
+    def test_separators_const_and_compound_assignment(self):
+        src = """
+            var const limit: i32 = 1_000
+            var total: i32 = 10
+            var data: i32[1_0] = 0
+            fn bump(a: i32) -> i32 {
+                a += 3
+                a -= 1
+                a *= 4
+                a /= 2
+                a %= 7
+                return a
+            }
+            fn side() -> i32 {
+                total = 100
+                return 5
+            }
+            fn main() {
+                total += side()
+                print(total)
+                print(limit + bump(3))
+                data[0] = 2_147_483_647
+                data[0] = data[0] - 2_147_483_640
+                print(data[0])
+                if true { let const tmp = 40_0 }
+                if true {
+                    let tmp = -2147_483_648
+                    tmp += 1_0
+                    print(tmp)
+                }
+            }
+        """
+        p = self.execute(self.compile_program(self.stage3, (IMPORT + src).encode()))
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (0, b"15\n1003\n7\n-2147483638\n", b""))
+
     def test_invalid_input_never_emits_an_image(self):
         for src in [
             "", "fn main(", "fn main() {", "fn main(x:i32) {}", "fn main() {}\nfn main() {}",
@@ -126,6 +164,13 @@ class BootstrapTests(unittest.TestCase):
             "fn main() { let x = 2\nlet x = 5 }", "fn main() { let x = 1 print(x) }",
             "fn main() { if true { let x = 1 } print(x) }", 'fn main() { let s = "oops }',
             "fn f() -> i32 {}\nfn main() {}", "fn main() { let x: u32 = 0 }",
+            "fn main() { let x = 42_ }", "fn main() { let x = 1__2 }",
+            "fn main() { let x = 1_.0 }", "fn main() { let x = 2_147_483_648 }",
+            "fn main() { let const x = 1\nx = 2 }", "var const g: i32 = 1\nfn main() { g += 1 }",
+            "fn main() { let const x = 1\nif true { x -= 1 } }",
+            "var const a: i32[2] = 0\nfn main() {}", "var a: i32[2] = 0\nfn main() { a[0] += 1 }",
+            "fn main() { let b = true\nb += 1 }", "fn main() { let s = \"a\"\ns += 1 }",
+            "fn main() { missing += 1 }", "fn main() { let x = 1\nx && 1 }",
             "fn main() { let x = " + "(" * 150 + "1" + ")" * 150 + " }",
             "fn main() {}\x00", "// 🐱", " " * 262145,
         ]:

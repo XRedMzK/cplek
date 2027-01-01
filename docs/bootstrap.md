@@ -40,8 +40,8 @@ Make compares stages 2 and 3 byte for byte before copying the final compiler to 
 ## Standalone language subset
 
 - One ASCII source file with newline-separated statements and `//` comments. Use `#import from [standard] *` once at the top for booleans, comparisons, strings and I/O. The standalone compiler recognizes this import directly.
-- Globals use `var n: i32 = 0` with a signed decimal literal, or a zero-filled buffer such as `var data: i32[1024] = 0`. Use `let` for mutable locals with an optional type. Parameters and return types are explicit. Types are `i32`, `bool` and `str`. String literals contain unescaped ASCII text. Byte streams still carry all 256 byte values.
-- Use `fn main() {}`, functions, recursion, `return`, `if`, `else`, `while`, regular assignment, indexing, decimal integers without separators, arithmetic and comparisons. Available calls are listed below. The standalone parser does not implement packages, casts, contracts, type objects, compound assignments or the full compiler's diagnostic protocol.
+- Globals use `var n: i32 = 0` (or `var const n: i32 = 0`) with a signed decimal literal, or a zero-filled buffer such as `var data: i32[1024] = 0`. Use `let` (or `let const`) for locals with an optional type. Parameters and return types are explicit. Types are `i32`, `bool` and `str`. String literals contain unescaped ASCII text. Byte streams still carry all 256 byte values.
+- Use `fn main() {}`, functions, recursion, `return`, `if`, `else`, `while`, assignment, indexing, arithmetic and comparisons. Decimal integers accept `_` separators between digits, such as `1_000`. Scalars of type `i32` support `+=`, `-=`, `*=`, `/=` and `%=` on local and global variables and parameters; `const` bindings and buffer elements reject reassignment, including compound assignment. Available calls are listed below. The standalone parser does not implement packages, casts, contracts, type objects or the full compiler's diagnostic protocol.
 - The compiler checks types and scopes while generating code. Arithmetic and bounds checks execute at runtime, even for constant operands. A failed runtime check writes a short error code to stderr and exits with status 1.
 - Limits are 256 KiB of input, 65,536 tokens, 4,096 simultaneously visible symbols, 8,192 parameter declarations, 128 nested parser levels, 65,536 call sites and 1,048,576 elements per buffer. The image and global storage limits below apply to both emitters.
 
@@ -60,7 +60,7 @@ Both runs print `42`. The [native emitter](../src/native.c) writes ELF64 headers
 ## Supported by the native seed
 
 - Values of type `i32`, `bool` and `str`, global `i32` buffers, local variables and parameters.
-- Checked arithmetic, comparisons, assignment, `if`, `else`, `while`, forward and recursive calls, and `return`.
+- Checked arithmetic, comparisons, assignment (including compound assignment on `i32` scalars), `const` bindings, decimal `_` separators, `if`, `else`, `while`, forward and recursive calls, and `return`.
 - `print(i32)`, `read_byte()`, `write_byte(n)`, `write_error_byte(n)`, `exit_process(n)`, `str_len(s)` and `code_at(s, i)`.
 - A maximum 1 MiB executable and 256 MiB of global variables. Recursion uses the process stack.
 
