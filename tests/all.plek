@@ -1,6 +1,7 @@
 fn main() {
     save("empty", "")
     init_schema()
+    rejected_programs()
     driver_tests()
     buffer_tests()
     language_tests()

@@ -5,7 +5,8 @@ Record a small example and its impact when a language feature makes the compiler
 ## Writing the compiler
 
 - [x] **Runaway recursion.** [The infinite recursion example](tests/programs/endless.plek) used to exit with signal 11 on all three paths. E0205 now reports the function at the call depth limit. Track unusually large stack frames separately from call count.
-- [ ] **Agreement on invalid programs.** A constant zero divisor in a dead branch must fail during checking. Share negative fixtures across both front ends and keep separate execution tests for dynamic failures.
+- [x] **Agreement on constant arithmetic.** A zero divisor in a dead branch used to pass the standalone compiler. [Shared rejections](tests/rejections.plek) now run under both front ends. Dynamic failures are tested with genuinely unknown operands.
+- [ ] **Checking arithmetic in the compiler.** The seed only understands i32. Checking a u32 expression like `4294967295 / 2` requires hand-written unsigned arithmetic. A checked result API that returns either a value or an error would let the compiler reuse the language's integer operations without terminating itself.
 - [ ] **Language of diagnostics.** The reference compiler mixes Russian messages with English documentation. Keep identifiers stable and use English as the default in all tools.
 - [x] **Native boolean operators.** A range check now fits in `index >= 0 && index < length`. [The regression program](tests/programs/logic.plek) uses the left operand to guard buffer access. The C seed still needs the older syntax.
 - [ ] **Names and scope.** Adding a function called `condition` broke an existing parameter of `guard` in a different function. I renamed the new function to `contract_check`. Consider separate namespaces for calls and local values, or at least show both declarations in E0103.
