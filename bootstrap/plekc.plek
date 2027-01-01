@@ -127,6 +127,9 @@ var global_bytes: i32 = 0
 var entry: i32 = 0
 var current: i32 = 0
 var frame: i32 = 0
+var const storage_limit: i32 = 268435456
+var oversized_count: i32 = 0
+var oversized_stride: i32 = 0
 var break_sites: i32[65536] = 0
 var break_count: i32 = 0
 var loop_next: i32 = 0
@@ -897,6 +900,16 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             if same_text(code, "E0201") || same_text(code, "E0202") { arithmetic_details() }
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
             if failed_owner != 0 { static_memory_details() }
+            if oversized_count != 0 {
+                next_key("requested_elements")
+                decimal(oversized_count)
+                next_key("element_bytes")
+                decimal(oversized_stride)
+                next_key("max_elements")
+                decimal(storage_limit / oversized_stride)
+                next_key("byte_limit")
+                decimal(storage_limit)
+            }
             if bad_buffer != 0 {
                 next_key("index")
                 if bad_index < 0 {
@@ -2421,10 +2434,18 @@ fn identifier() -> i32 {
 }
 
 fn array_length(kind: i32) -> i32 {
-    if !integer(kind) && kind != 2 { problem(pos - 1, "E0121", "INVALID_BUFFER", "expected integer or bool elements") }
+    if !integer(kind) && kind != 2 && kind <= record_base {
+        problem(pos - 1, "E0121", "INVALID_BUFFER", "expected integer, bool or record elements")
+    }
     let n = literal(1, false).lo
     if n < 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "empty buffer") }
-    if n > 1048576 { problem(pos - 1, "E0121", "INVALID_BUFFER", "buffer length limit") }
+    // Check before multiplying. The stride includes all record padding.
+    let stride = element_bytes(kind)
+    if n > storage_limit / stride {
+        oversized_count = n
+        oversized_stride = stride
+        problem(pos - 1, "E0121", "INVALID_BUFFER", "array exceeds the 256 MiB storage limit")
+    }
     expect("]")
     return n
 }
@@ -2536,7 +2557,7 @@ fn global_field(kind: i32) {
 // function's stack guard. An expression produces an address in rax.
 fn reserve_cells(cells: i32) -> i32 {
     frame += (cells + 1) / 2 * 8
-    if frame > 268435456 { limit("local storage limit") }
+    if frame > storage_limit { limit("local storage limit") }
     return -frame
 }
 
@@ -2649,16 +2670,15 @@ fn assign_record(kind: i32, copies: i32) {
 fn record_binding(t: i32, kind: i32, immutable: bool, global: bool) {
     let n = 1
     let array = eat("[")
-    if array { n = array_length(1) }
+    if array { n = array_length(kind) }
     expect("=")
     let layout = kind - record_base
     let stride = record_bytes[layout]
-    if n > 268435456 / stride { limit("record storage limit") }
     let size = n * stride
     let location = 0
     if global {
         global_bytes = align_up(global_bytes, record_alignment[layout])
-        if size > 268435456 - global_bytes { limit("global storage limit") }
+        if size > storage_limit - global_bytes { limit("global storage limit") }
         location = 268435456 + global_bytes
         global_bytes += size
         construct(layout, location)
@@ -2704,7 +2724,7 @@ fn global_binding() {
         lengths[id] = array_length(kind)
         size = (lengths[id] * element_bytes(kind) + 3) / 4 * 4
     }
-    if size > 268435456 - global_bytes { limit("global storage limit") }
+    if size > storage_limit - global_bytes { limit("global storage limit") }
     locations[id] = 268435456 + global_bytes
     global_bytes = global_bytes + size
     expect("=")
@@ -5042,8 +5062,7 @@ fn local_binding() {
         return
     }
     remember(id)
-    frame = frame + 8
-    locations[id] = -frame
+    locations[id] = reserve_cells(2)
     access(id, kind, true)
 }
 
@@ -5129,9 +5148,8 @@ fn counted_loop() {
     let outer = symbols
     let index = bind(t, 1)
     fixed[index] = 1
-    frame = frame + 16
-    locations[index] = -frame
-    let upper = 8 - frame
+    locations[index] = reserve_cells(4)
+    let upper = locations[index] + 8
     ins("8985")
     word(upper)
     ins("58")
@@ -5566,8 +5584,7 @@ fn compile_function(id: i32) {
             } else {
                 if lengths[param] == 0 {
                     access(param, types[param], false)
-                    frame = frame + 8
-                    locations[param] = -frame
+                    locations[param] = reserve_cells(2)
                     access(param, types[param], true)
                 }
             }

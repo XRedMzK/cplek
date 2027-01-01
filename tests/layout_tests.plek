@@ -71,7 +71,63 @@ private fn layout_matrix() {
     }
 }
 
+private fn array_budget() {
+    begin("large fixed arrays use their declared byte stride")
+    save("array.plek", "#import from [standard] *\nrecord Pixel repr(C){r:u8,g:u8,b:u8}\nvar pixels:Pixel[1048577]=Pixel{r:1,g:2,b:3}\nvar image:u8[4194304]=0\nfn main(){image[4194303]=255\npixels[1048576].b=42\nprint(len(image))\nprint(image[4194303])\nprint(pixels[1048575].b)\nprint(pixels[1048576].b)}")
+    detailed_flags()
+    argument("run")
+    argument("array.plek")
+    run("empty", 0)
+    expect_file("out", "4194304\n255\n3\n42\n")
+    expect_file("err", "")
+    for i in 0..4 {
+        let stride = 1
+        for bit in 0..i { stride *= 2 }
+        for extra in 0..2 {
+            let fd = writer("capacity.plek")
+            write_text(fd, "var storageBytes:")
+            write_text(fd, scalar(stride))
+            write_to(fd, 91)
+            let elements = 268435456 / stride + extra
+            write_u32(fd, u32(elements))
+            write_text(fd, "]=0\nfn main(){}")
+            close_file(fd)
+            detailed_flags()
+            argument("check")
+            argument("capacity.plek")
+            run("empty", extra)
+            if extra == 0 {
+                expect_file("out", "{\"ok\":true}\n")
+                expect_file("err", "")
+            } else {
+                expect_file("out", "")
+                check_report("D2")
+                expect("code", "E0121")
+                expect("byte_limit", "268435456")
+            }
+        }
+    }
+    save("many.plek", "record Big repr(C){x:u8,y:u64,z:u8}\nvar many:Big[2147483647]=Big{x:0,y:0,z:0}\nfn main(){}")
+    detailed_flags()
+    argument("check")
+    argument("many.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0121")
+    expect("requested_elements", "2147483647")
+    expect("element_bytes", "24")
+    expect("max_elements", "11184810")
+    expect("byte_limit", "268435456")
+    must_reject("var data:u8[268435456]=0\nvar n:i32=0\nfn main(){}", "E0305")
+    must_reject("fn main(){let a:u8[268435456]=0\nlet b=0}", "E0305")
+    must_reject("fn main(){let a:u8[268435456]=0\nfor i in 0..1{}}", "E0305")
+    must_reject("fn main(){let big:i64[2147483647]=0}", "E0121")
+    must_reject("fn main(){let a:u8[0]=0}", "E0121")
+}
+
 fn layout_tests() {
+    array_budget()
     begin("native layout stability, short records, copy, resize and padding")
     let answer = "12\n4\n8\n3\n1\n2\n24\n8\n2\n4\n8\n16\n1\n2\n8\n255\n0\n255\n12345678901234567890\ntrue\ntrue\ntrue\ntrue\n-128\n-32767\n-2147483647\n18446744073709551614\ntrue\n"
     for level in 0..2 {
