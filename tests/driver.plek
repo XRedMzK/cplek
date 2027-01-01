@@ -22,7 +22,51 @@ fn build_args(path: str, dest: str) {
     argument(dest)
 }
 
+// Append a real function so that D2 produces an image larger than 1 MiB.
+// Rebuild the unmodified source from that image and compare every byte.
+private fn large_compiler() {
+    begin("packed native image beyond one MiB and checked capacity failure")
+    let fd = writer("extended.plek")
+    let src = reader("bootstrap/plekc.plek")
+    let b = read_from(src)
+    while b >= 0 {
+        write_to(fd, b)
+        b = read_from(src)
+    }
+    close_file(src)
+    write_text(fd, "\nfn extended_probe(n:i32)->i32{\n")
+    for i in 0..400 { write_text(fd, "n+=1\n") }
+    write_text(fd, "return n\n}\n")
+    close_file(fd)
+    detailed_flags()
+    build_args("extended.plek", "extended")
+    run("empty", 0)
+    expect_file("err", "")
+    elf("extended")
+    check(little(96) > 1048576 && little(96) <= 4194304, "large D2 compiler")
+    argument("./extended")
+    child("bootstrap/plekc.plek", "roundtrip", true, 0)
+    expect_file("err", "")
+    check(same_file("roundtrip", "plekc"), "large image rebuild")
+
+    fd = writer("over-limit.plek")
+    write_text(fd, "fn larger(n:i32)->i32{\n")
+    for i in 0..9000 { write_text(fd, "n+=1\n") }
+    write_text(fd, "return n\n}\nfn main(){}\n")
+    close_file(fd)
+    save("kept", "keep me")
+    detailed_flags()
+    build_args("over-limit.plek", "kept")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("kept", "keep me")
+    check_report("D2")
+    expect("code", "E0305")
+    expect("message", "executable exceeds 4 MiB")
+}
+
 fn driver_tests() {
+    large_compiler()
     begin("native file commands and a self-rebuild with D2 enabled")
     argument("./plekc")
     argument("--version")

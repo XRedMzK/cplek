@@ -134,7 +134,8 @@ var break_sites: i32[65536] = 0
 var break_count: i32 = 0
 var loop_next: i32 = 0
 
-var image: i32[1048576] = 0
+// Four MiB of program data occupy four MiB of zero-filled storage.
+var image: u8[4194304] = 0
 var pc: i32 = 0
 var call_sites: i32[65536] = 0
 var callees: i32[65536] = 0
@@ -369,7 +370,7 @@ fn protect_source() {
 // Keep staging files on the destination filesystem for atomic replacement.
 fn deliver() {
     if command_mode == 0 {
-        for i in 0..pc { write_byte(image[i]) }
+        for i in 0..pc { write_byte(i32(image[i])) }
         return
     }
     if command_mode == 2 { protect_source() }
@@ -390,7 +391,7 @@ fn deliver() {
         }
         let fd = create_executable(temp)
         if fd < 0 { output_error(temp, "cannot create temporary executable") }
-        for i in 0..pc { write_to(fd, image[i]) }
+        for i in 0..pc { write_to(fd, i32(image[i])) }
         close_file(fd)
         if command_mode == 3 {
             let status = execute(0, 1, 2)
@@ -1229,13 +1230,14 @@ fn end_line() {
 
 // ELF writer. Keep the image private until parsing and relocation both succeed.
 fn reserve(count: i32) {
-    if count > 1048576 - pc { limit("executable exceeds 1 MiB") }
+    // Code loads at 0x400000. The first possible linkage page is 0x800000.
+    if count > len(image) - pc { limit("executable exceeds 4 MiB") }
     pc = pc + count
 }
 
 fn byte(value: i32) {
     reserve(1)
-    image[pc - 1] = value
+    image[pc - 1] = u8(value)
 }
 
 fn patch(index: i32, value: i32) {
@@ -1243,7 +1245,7 @@ fn patch(index: i32, value: i32) {
     while i < 4 {
         let low = value % 256
         if low < 0 { low = low + 256 }
-        image[index + i] = low
+        image[index + i] = u8(low)
         value = (value - low) / 256
         i = i + 1
     }
