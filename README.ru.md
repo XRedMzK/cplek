@@ -43,11 +43,12 @@ make test
 - [Типизированный результат](docs/results.md) `T or E` требует разобрать `Ok` и `Err` или вернуть обе возможности вызывающему коду. Пример деления с обработкой ошибок — `./plekc run examples/results.plek`.
 - [Записи и массивы записей](docs/reviewable-code.md#records-by-value) поддерживают [вложенные записи и объединения с тегом](examples/nested.plek). Функции принимают и возвращают записи по значению. Для размещения полей по правилам System V есть [`repr(C)`](docs/layout.md). Команда `./plekc api examples/layout.plek --format=json` показывает смещения полей.
 - [Указатели на функции](docs/functions.md) можно хранить в записях, передавать и возвращать. В примере `./plekc run examples/functions.plek` функция из записи обрабатывает срез.
+- [Библиотека сортировок](docs/sort.md) включает восемь алгоритмов для `mut view i32`. Попробуйте `printf '8\n-3\n2\n' | ./plekc run tools/number-sort.plek`.
 - [Внешние функции](docs/ffi.md) объявляются через `extern` и вызываются в `unsafe`. На системе с glibc попробуйте [возврат записи](examples/ffi-records.plek) или `./plekc run examples/ffi-sort.plek` для сортировки через `qsort` с компаратором на C|. Сам компилятор остаётся статическим.
 - [Ввод с обработкой ошибок](docs/input.md) возвращает `i32 or ParseError`. Попробуйте `printf '1\nbad\n42\n' | ./plekc run examples/checked-input.plek`. После ошибочной строки программа прочитает число 42.
 - [Библиотека для работы с текстом](docs/text.md) читает строки, собирает текст и разбирает целые числа. Попробуйте `printf '42\n' | ./plekc run examples/input.plek`.
 - Пакеты [для работы с байтовыми строками](packages/text/) и [коллекциями](packages/collections/) подключаются через обычные импорты. Их примеры и контракты проверяет `make test-packages`.
-- [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает модули `text`, `decimal` и `input` с эталонами.
+- [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает модули `text`, `decimal`, `input` и `sort` с эталонами.
 - [Контракты функций](docs/contracts.md), [операции с файлами и процессами](docs/bootstrap.md#linux-file-and-process-operations) и [тесты на самом C|](tests/README.md).
 
 Ряд возможностей старых версий ещё предстоит перенести. [Примеры для переноса](docs/proposals/) и [заметки о разработке](TODO.md) отделены от исполняемых примеров.

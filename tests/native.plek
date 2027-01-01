@@ -21,6 +21,7 @@
 #import from [layout_tests] *
 #import from [nested] *
 #import from [functions] *
+#import from [sort_cli] *
 #import from [ffi] *
 #import from [rejections] *
 
@@ -678,6 +679,7 @@ fn main() {
     layout_tests()
     nested_tests()
     function_tests()
+    sort_cli_tests()
     ffi_tests()
     example("examples/heap.plek", "21\n")
     heap_tests()

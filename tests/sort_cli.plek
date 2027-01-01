@@ -1,0 +1,71 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+
+private fn run_numbers(input: str, status: i32, out: str, err: str) {
+    save("numbers", input)
+    argument("./number-sort")
+    run("numbers", status)
+    expect_file("out", out)
+    expect_file("err", err)
+}
+
+fn sort_cli_tests() {
+    begin("native sorting example and decimal stream tool")
+    detailed_flags()
+    argument("run")
+    argument("examples/sort.plek")
+    run("empty", 0)
+    expect_file("out", "9\n4\n42\n-3\n-3\n5\n9\n99\n")
+    expect_file("err", "")
+    argument("./plekc")
+    argument("build")
+    argument("tools/number-sort.plek")
+    argument("-o")
+    argument("number-sort")
+    run("empty", 0)
+    elf("number-sort")
+    run_numbers("", 0, "", "")
+    run_numbers("+42\r\n-1\n-1\n0\n2147483647\n-2147483648", 0, "-2147483648\n-1\n-1\n0\n42\n2147483647\n", "")
+    run_numbers("1\n2\n-7x\n", 1, "", "{\"error\":\"Digit\",\"line\":3,\"offset\":2}\n")
+    run_numbers("1\n2147483648\n", 1, "", "{\"error\":\"Overflow\",\"line\":2,\"offset\":9}\n")
+    run_numbers("\n", 1, "", "{\"error\":\"Empty\",\"line\":1,\"offset\":0}\n")
+    let fd = writer("numbers")
+    write_to(fd, 255)
+    close_file(fd)
+    argument("./number-sort")
+    run("numbers", 1)
+    expect_file("out", "")
+    expect_file("err", "{\"error\":\"InvalidUtf8\",\"line\":1,\"offset\":0}\n")
+    argument("./number-sort")
+    argument("--reverse-invalid")
+    run("empty", 2)
+    expect_file("out", "")
+    expect_file("err", "Usage: number-sort [--reverse]\n")
+
+    // Grow the heap repeatedly and preserve the final unterminated line.
+    fd = writer("numbers")
+    let expected = writer("descending")
+    for i in 0..1025 {
+        write_u32(fd, u32(i))
+        if i < 1024 { write_to(fd, 10) }
+        write_u32(expected, 1024 - u32(i))
+        write_to(expected, 10)
+    }
+    close_file(fd)
+    close_file(expected)
+    argument("./number-sort")
+    argument("--reverse")
+    run("numbers", 0)
+    expect_file("err", "")
+    check(same_file("out", "descending"), "complete reverse output after growth")
+
+    save("invalid-sort.plek", "#import from \"lib/sort.plek\" *\nfn main(){let a:i32[2]=0\nswitch merge_sort(mut a,mut a){case Ok(_){} case Err(_){}}}")
+    argument("./plekc")
+    argument("check")
+    argument("invalid-sort.plek")
+    run("empty", 1)
+    load("err")
+    contains("E0123")
+}
