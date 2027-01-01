@@ -1,0 +1,25 @@
+#import from [standard] *
+#import from "../lib/sort.plek" *
+
+fn descending(a: i32, b: i32) -> bool { return a > b }
+
+fn main() {
+    let numbers: i32[6] = 0
+    numbers[0] = 42
+    numbers[1] = 9
+    numbers[2] = -3
+    numbers[3] = 5
+    numbers[4] = -3
+    numbers[5] = 99
+    sort_by(mut numbers[1..5], &descending)
+    print(numbers[1])
+
+    let work: i32[4] = 0
+    switch merge_sort(mut numbers[1..5], mut work) {
+        case Ok(n) {
+            print(n)
+            for i in 0..len(numbers) { print(numbers[i]) }
+        }
+        case Err(e) { print(e.required) }
+    }
+}

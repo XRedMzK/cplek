@@ -1,0 +1,99 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+#import from "../lib/input.plek" *
+#import from "../lib/sort.plek" *
+
+private fn error_text(text: str) {
+    for i in 0..str_len(text) { write_error_byte(code_at(text, i)) }
+}
+
+private fn error_number(n: i32) {
+    if n >= 10 { error_number(n / 10) }
+    write_error_byte(48 + n % 10)
+}
+
+private fn error_name(reason: InputError) -> str {
+    switch reason {
+        case InputError.Empty { return "Empty" }
+        case InputError.Digit { return "Digit" }
+        case InputError.Overflow { return "Overflow" }
+        case InputError.BufferFull { return "BufferFull" }
+        case InputError.InvalidUtf8 { return "InvalidUtf8" }
+        case InputError.TruncatedUtf8 { return "TruncatedUtf8" }
+        case InputError.EndOfFile { return "EndOfFile" }
+    }
+}
+
+private fn invalid(line: i32, e: ParseError) {
+    error_text("{\"error\":\"")
+    error_text(error_name(e.kind))
+    error_text("\",\"line\":")
+    error_number(line)
+    error_text(",\"offset\":")
+    error_number(e.offset)
+    error_text("}\n")
+    exit_process(1)
+}
+
+private fn no_space() {
+    error_text("{\"error\":\"Capacity\"}\n")
+    exit_process(1)
+}
+
+private fn reverse_flag() -> bool {
+    if arg_count() != 2 { return false }
+    let bytes: i32[9] = 0
+    let flag = "--reverse"
+    if arg_bytes(1, mut bytes) != str_len(flag) { return false }
+    for i in 0..str_len(flag) {
+        if bytes[i] != code_at(flag, i) { return false }
+    }
+    return true
+}
+
+private fn increasing(a: i32, b: i32) -> bool { return a < b }
+private fn decreasing(a: i32, b: i32) -> bool { return a > b }
+
+private fn output(data: mut view i32, less: fn(i32, i32) -> bool) {
+    sort_by(mut data, less)
+    for i in 0..len(data) { print(data[i]) }
+}
+
+fn main() {
+    let order = &increasing
+    if arg_count() != 1 {
+        if !reverse_flag() {
+            error_text("Usage: number-sort [--reverse]\n")
+            exit_process(2)
+        }
+        order = &decreasing
+    }
+
+    let line: i32[4096] = 0
+    let numbers: ptr<i32> = malloc(64 * sizeof(i32))
+    if is_null(numbers) { no_space() }
+    let limit = 2147483647 / sizeof(i32)
+    let n = 0
+    while true {
+        switch read_i32(0, mut line) {
+            case Ok(value) {
+                unsafe {
+                    if n == len(numbers) {
+                        if n == limit { no_space() }
+                        let capacity = limit
+                        if n <= limit / 2 { capacity = n * 2 }
+                        if !realloc(mut numbers, capacity * sizeof(i32)) { no_space() }
+                    }
+                    numbers[n] = value
+                }
+                n += 1
+            }
+            case Err(e) {
+                if e.kind != InputError.EndOfFile { invalid(n + 1, e) }
+                output(mut numbers[0..n], order)
+                return
+            }
+        }
+    }
+}

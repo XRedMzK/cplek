@@ -6,13 +6,18 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 | --- | --- |
 | `make bootstrap` | Verify the seed and compare stages 1, 2 and 3. |
 | `make test-native` | Compile and run independent programs, malformed inputs, JSON reports and a changed compiler. |
+| `make test-sort` | Check all eight sorts with default diagnostics and D2 under a 1 MiB stack. Also runs under `make test-native`. |
 | `make test-packages` | Run both contributed [package suites](packages.plek), demos, invalid input checks and a postcondition mutation. Also runs under `make test-native`. |
 | `make test-limits` | Test recursion under a 1 MiB stack limit and [allocation failures and cleanup](small-heap.plek) under a 32 MiB address-space limit. |
 | `make test SEED=/path/to/plekc` | Repeat with another trusted native seed. |
 | `make update-diagnostics` | Regenerate six native JSON reports and validate them. |
-| `make check-api` | Compare the public text library snapshot with the reviewed baseline using [the native checker](../tools/api-check.plek). |
+| `make check-api` | Compare the text, decimal, input and sorting snapshots with their reviewed baselines using [the native checker](../tools/api-check.plek). |
 
 The runners [native.plek](native.plek), [small-stack.plek](small-stack.plek), [small-heap.plek](small-heap.plek) and [update.plek](update.plek) import their own dependencies. Make builds each entry file directly. [Module tests](modules.plek) cover nested imports, aliasing, independent file scopes, cycles, deterministic builds and cross-file diagnostic positions.
+
+The [sorting tests](sort_tests.plek) use a rank calculation independent of every implementation. They cover all 3,280 arrays of up to seven ternary values, tagged equal keys, signed limits, pseudorandom data, short scratch, slice sentinels and two 65,536-item stress cases. The [tool tests](sort_cli.plek) check invalid input, exact error offsets, stream termination, growth and reversed output.
+
+The [nested record tests](nested.plek) exercise deep projections, checked size limits and by-value contracts. The [function value tests](functions.plek) cover nested signatures, target selection, cross-module dispatch, argument snapshots, transitive borrows and mandatory result handling.
 
 The [foreign call tests](ffi.plek) require glibc and `/lib64/ld-linux-x86-64.so.2` on the test host. The runner writes its own independent test library in the private directory and passes the search path only to that child. It checks all six integer registers, stack slots, alignment, narrow returns, by-value record spills and hidden result pointers. It also checks callbacks with deliberately changed register values, nested calls, depth limits, cross-module diagnostics and a real `qsort` call. The small-stack suite verifies that callback frames share the original budget. Bootstrap and ordinary programs keep the two-segment static ELF check.
 

@@ -68,11 +68,12 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - [Function values](docs/functions.md) let you store, return and call a typed function. Run `./plekc run examples/functions.plek` to transform a slice with a function from a record.
 - [Records](docs/reviewable-code.md#records-by-value) can contain [nested records and tagged unions](examples/nested.plek). Functions accept and return records by value. Choose [`repr(C)`](docs/layout.md) for a System V layout and inspect field offsets with `./plekc api examples/layout.plek --format=json`.
 - [Foreign calls](docs/ffi.md) use explicit `extern` signatures and `unsafe` blocks. On glibc, try [returning a record](examples/ffi-records.plek) or `./plekc run examples/ffi-sort.plek` for a C Plek callback passed to `qsort`. The compiler itself stays static.
+- [Native sorting](docs/sort.md) provides eight algorithms over `mut view i32`, custom order and stable key sorting. Try `printf '8\n-3\n2\n' | ./plekc run tools/number-sort.plek`.
 - [Checked input](docs/input.md) parses byte slices, strings and UTF-8 lines with `i32 or ParseError`. Try `printf '1\nbad\n42\n' | ./plekc run examples/checked-input.plek` to see recovery.
 - [Text and decimal input](docs/text.md) use caller-owned buffers and return a status with each result. Try `printf '42\n' | ./plekc run examples/input.plek`.
 - [Contracts](docs/contracts.md) check `requires` at entry and `ensures` on return. [Diagnostics](docs/diagnostics/README.md) have stable codes and source ranges.
 - [Arena-backed text](packages/text/) and [bounded collections](packages/collections/) are native source modules. Run their demos and contract tests with `make test-packages`.
-- [API snapshots](docs/api.md) show public signatures and contracts. Run `./plekc api lib/text.plek --format=json` for machine-readable output or `make check-api` to compare the text, decimal and input modules to their reviewed baselines.
+- [API snapshots](docs/api.md) show public signatures and contracts. Run `./plekc api lib/text.plek --format=json` for machine-readable output or `make check-api` to compare the text, decimal, input and sort modules to their reviewed baselines.
 - The [Linux system module](docs/bootstrap.md#linux-file-and-process-operations) provides file and process operations. [Tests](tests/README.md) run in C Plek.
 
 ## Migration

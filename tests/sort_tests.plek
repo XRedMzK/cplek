@@ -1,0 +1,250 @@
+#import from [standard] *
+#import from [support] *
+#import from "../lib/sort.plek" *
+
+// An independent oracle. Count every item that belongs before this one.
+// The source index breaks ties, so equal keys also test stability.
+private fn rank_order(src: view i32, out: mut view i32, key: fn(i32) -> i32) {
+    for i in 0..len(src) {
+        let rank = 0
+        let x = key(src[i])
+        for j in 0..len(src) {
+            let y = key(src[j])
+            if y < x || (y == x && j < i) { rank += 1 }
+        }
+        out[rank] = src[i]
+    }
+}
+
+private fn natural(x: i32) -> i32 { return x }
+private fn descending(x: i32, y: i32) -> bool { return x > y }
+
+private fn same_order(actual: view i32, expected: view i32) {
+    check(len(actual) == len(expected), "wrong output length")
+    for i in 0..len(actual) { check(actual[i] == expected[i], "rank or multiplicity") }
+}
+
+private fn all_algorithms(src: view i32) {
+    let n = len(src)
+    let expected: i32[96] = 0
+    rank_order(src, mut expected, &natural)
+    let in_place: fn(mut view i32)[6] = &sort
+    in_place[1] = &insertion_sort
+    in_place[2] = &selection_sort
+    in_place[3] = &bubble_sort
+    in_place[4] = &heap_sort
+    in_place[5] = &quick_sort
+    let with_work: fn(mut view i32, mut view i32) -> i32 or SortError[3] = &merge_sort
+    with_work[1] = &radix_sort
+    with_work[2] = &counting_sort
+    let data: i32[98] = 0
+    let work: i32[2050] = 0
+    for algo in 0..9 {
+        data[0] = 71
+        data[n + 1] = -88
+        for i in 0..n { data[i + 1] = src[i] }
+        let fits = true
+        if algo < 6 {
+            in_place[algo](mut data[1..n + 1])
+        } else {
+            let required = i64(n)
+            if n < 2 { required = 0 }
+            if algo == 8 && n >= 2 { required += i64(expected[n - 1]) - i64(expected[0]) + 1 }
+            let capacity = 2048
+            if required <= 2048 { capacity = i32(required) } else { fits = false }
+            work[0] = 125
+            work[capacity + 1] = -702
+            switch with_work[algo - 6](mut data[1..n + 1], mut work[1..capacity + 1]) {
+                case Ok(count) { check(fits && count == n, "success with exact capacity") }
+                case Err(e) {
+                    check(!fits && e.required == required && e.available == capacity, "wide key range")
+                    same_order(data[1..n + 1], src)
+                }
+            }
+            check(work[0] == 125 && work[capacity + 1] == -702, "scratch slice guard")
+        }
+        check(data[0] == 71 && data[n + 1] == -88, "input slice guard")
+        if fits { same_order(data[1..n + 1], expected[0..n]) }
+    }
+}
+
+private fn exhaustive() {
+    let input: i32[7] = 0
+    let cases = 1
+    for n in 0..8 {
+        for pattern in 0..cases {
+            let value = pattern
+            for i in 0..n {
+                input[i] = value % 3 - 1
+                value = value / 3
+            }
+            all_algorithms(input[0..n])
+        }
+        cases *= 3
+    }
+}
+
+private var seed: i64 = 317
+private fn random_i32() -> i32 {
+    seed = (seed * 1664525 + 1013904223) % 4294967296
+    return i32(seed - 2147483648)
+}
+
+private fn patterns() {
+    let input: i32[96] = 0
+    for i in 0..96 { input[i] = i - 48 }
+    all_algorithms(input)
+    for i in 0..96 { input[i] = 90 - i }
+    all_algorithms(input)
+    for i in 0..96 { input[i] = -2147483648 + (i % 5) }
+    all_algorithms(input)
+    for i in 0..96 { input[i] = 2147483647 - (i % 7) }
+    all_algorithms(input)
+    input[1] = -2147483648
+    input[2] = 2147483647
+    input[3] = 0
+    all_algorithms(input)
+    for trial in 0..200 {
+        let n = trial % 96
+        for i in 0..n {
+            let x = random_i32()
+            if trial % 2 == 0 { x = x % 501 }
+            input[i] = x
+        }
+        all_algorithms(input[0..n])
+    }
+}
+
+private var projections: i32 = 0
+private fn group_of(item: i32) -> i32 { return item % 7 - 3 }
+private fn counted_key(item: i32) -> i32 {
+    projections += 1
+    return group_of(item)
+}
+private fn smaller_group(x: i32, y: i32) -> bool { return group_of(x) < group_of(y) }
+private fn extreme_key(item: i32) -> i32 {
+    if item % 3 == 0 { return -2147483648 }
+    if item % 3 == 1 { return 2147483647 }
+    return -1
+}
+
+private fn tagged_keys() {
+    let input: i32[93] = 0
+    let expected: i32[93] = 0
+    let data: i32[93] = 0
+    let work: i32[190] = 0
+    for i in 0..93 { input[i] = (i * 43) % 93 }
+    rank_order(input, mut expected, &group_of)
+    for algo in 0..5 {
+        for i in 0..93 { data[i] = input[i] }
+        projections = 0
+        switch algo {
+            case 0 { insertion_sort_by(mut data, &smaller_group) }
+            case 1 { bubble_sort_by(mut data, &smaller_group) }
+            case 2 {
+                switch merge_sort_by(mut data, mut work, &smaller_group) {
+                    case Ok(n) { check(n == 93, "merge count") }
+                    case Err(_) { fail("unexpected merge rejection") }
+                }
+            }
+            case 3 {
+                switch counting_sort_by_key(mut data, mut work[0..100], &counted_key) {
+                    case Ok(n) { check(n == 93 && projections == n, "one counting key per item") }
+                    case Err(_) { fail("unexpected counting rejection") }
+                }
+            }
+            default {
+                switch radix_sort_by_key(mut data, mut work[0..186], &counted_key) {
+                    case Ok(n) { check(n == 93 && projections == n, "one radix key per item") }
+                    case Err(_) { fail("unexpected radix rejection") }
+                }
+            }
+        }
+        same_order(data, expected)
+    }
+    rank_order(input, mut expected, &extreme_key)
+    switch radix_sort_by_key(mut input, mut work, &extreme_key) {
+        case Ok(_) { same_order(input, expected) }
+        case Err(_) { fail("extreme key range") }
+    }
+
+    let compare: fn(mut view i32, fn(i32, i32) -> bool)[6] = &sort_by
+    compare[1] = &insertion_sort_by
+    compare[2] = &selection_sort_by
+    compare[3] = &bubble_sort_by
+    compare[4] = &heap_sort_by
+    compare[5] = &quick_sort_by
+    for algo in 0..6 {
+        for i in 0..93 { data[i] = input[i] }
+        compare[algo](mut data, &descending)
+        for i in 0..93 { check(data[i] == 92 - i, "descending order") }
+    }
+}
+
+private fn shortages() {
+    let data: i32[3] = 0
+    data[0] = 1
+    data[1] = -1
+    let work: i32[5] = 0
+    switch merge_sort(mut data, mut work[0..2]) {
+        case Ok(_) { fail("short merge scratch") }
+        case Err(e) { check(e.required == 3 && e.available == 2, "merge capacity") }
+    }
+    switch radix_sort(mut data, mut work[0..2]) {
+        case Ok(_) { fail("short radix scratch") }
+        case Err(e) { check(e.required == 3 && e.available == 2, "radix capacity") }
+    }
+    switch radix_sort_by_key(mut data, mut work, &natural) {
+        case Ok(_) { fail("short keyed radix scratch") }
+        case Err(e) { check(e.required == 6 && e.available == 5, "keyed radix capacity") }
+    }
+    switch counting_sort(mut data, mut work) {
+        case Ok(_) { fail("short counting scratch") }
+        case Err(e) { check(e.required == 6 && e.available == 5, "counting capacity") }
+    }
+    check(data[0] == 1 && data[1] == -1 && data[2] == 0, "no mutation on failure")
+    data[0] = 2147483647
+    data[2] = -2147483648
+    switch counting_sort(mut data, mut work[0..0]) {
+        case Ok(_) { fail("impossible histogram") }
+        case Err(e) { check(e.required == 4294967299 && e.available == 0, "exact full range") }
+    }
+    check(data[0] == 2147483647 && data[1] == -1 && data[2] == -2147483648, "wide failure preserves data")
+}
+
+private var large: i32[65536] = 0
+private var comparisons: i32 = 0
+private fn tracked(a: i32, b: i32) -> bool {
+    comparisons += 1
+    return a < b
+}
+
+private fn adversarial() {
+    for i in 0..65536 {
+        if i < 32768 { large[i] = 2 * i } else { large[i] = 2 * (65535 - i) + 1 }
+    }
+    quick_sort_by(mut large, &tracked)
+    check(comparisons < 8 * 16 * 65536, "bounded partition work")
+    for i in 0..65536 {
+        check(large[i] == i, "adversarial permutation")
+        large[i] = 17
+    }
+    comparisons = 0
+    quick_sort_by(mut large, &tracked)
+    check(comparisons == 2 * len(large), "one partition for equal keys")
+    for i in 0..65536 { check(large[i] == 17, "all equal") }
+}
+
+fn main() {
+    begin("all 3280 ternary arrays of length 0 through 7")
+    exhaustive()
+    begin("extreme values, duplicate keys and deterministic random data")
+    patterns()
+    begin("stable tagged permutations and custom order")
+    tagged_keys()
+    begin("short scratch and unchanged inputs")
+    shortages()
+    begin("bounded quicksort and equal-key path")
+    adversarial()
+    done()
+}

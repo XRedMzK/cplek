@@ -1,0 +1,23 @@
+record SortError { required: i64, available: i32 }
+fn bubble_sort(data: mut view i32)
+fn bubble_sort_by(data: mut view i32, less: fn(i32, i32) -> bool)
+fn counting_sort(data: mut view i32, scratch: mut view i32) -> i32 or SortError
+fn counting_sort_by_key(data: mut view i32, scratch: mut view i32, key: fn(i32) -> i32) -> i32 or SortError
+    ensures len(data) >= 2 || is_variant(result, Ok)
+fn heap_sort(data: mut view i32)
+fn heap_sort_by(data: mut view i32, less: fn(i32, i32) -> bool)
+fn insertion_sort(data: mut view i32)
+fn insertion_sort_by(data: mut view i32, less: fn(i32, i32) -> bool)
+fn merge_sort(data: mut view i32, scratch: mut view i32) -> i32 or SortError
+fn merge_sort_by(data: mut view i32, scratch: mut view i32, less: fn(i32, i32) -> bool) -> i32 or SortError
+    ensures is_variant(result, Ok) == (len(data) < 2 || len(scratch) >= len(data))
+fn quick_sort(data: mut view i32)
+fn quick_sort_by(data: mut view i32, less: fn(i32, i32) -> bool)
+fn radix_sort(data: mut view i32, scratch: mut view i32) -> i32 or SortError
+    ensures is_variant(result, Ok) == (len(data) < 2 || len(scratch) >= len(data))
+fn radix_sort_by_key(data: mut view i32, scratch: mut view i32, key: fn(i32) -> i32) -> i32 or SortError
+    ensures is_variant(result, Ok) == (len(data) < 2 || len(scratch) >= 2 * len(data))
+fn selection_sort(data: mut view i32)
+fn selection_sort_by(data: mut view i32, less: fn(i32, i32) -> bool)
+fn sort(data: mut view i32)
+fn sort_by(data: mut view i32, less: fn(i32, i32) -> bool)

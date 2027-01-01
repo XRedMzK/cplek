@@ -2,7 +2,7 @@
 DEFAULT_SEED := bootstrap/seed/linux-x86_64
 SEED ?= ./$(DEFAULT_SEED)
 SOURCE := bootstrap/plekc.plek
-.PHONY: all bootstrap verify-seed test test-native test-packages test-limits check-api update-diagnostics clean
+.PHONY: all bootstrap verify-seed test test-native test-packages test-sort test-limits check-api update-diagnostics clean
 .DELETE_ON_ERROR:
 
 all: bootstrap
@@ -47,7 +47,7 @@ build/api-check: bootstrap tools/api-check.plek lib/text.plek lib/decimal.plek l
 	PATH=/nonexistent ./plekc build tools/api-check.plek -o $@
 
 check-api: build/api-check
-	@set -eu; for module in text decimal input; do \
+	@set -eu; for module in text decimal input sort; do \
 	    PATH=/nonexistent ./plekc api "lib/$$module.plek" > "build/$$module.api"; \
 	    PATH=/nonexistent ./build/api-check "api/$$module.api" "build/$$module.api"; \
 	    cmp "api/$$module.api" "build/$$module.api"; \
@@ -55,10 +55,20 @@ check-api: build/api-check
 
 test: test-native test-limits check-api
 
-test-native: build/test-native build/api-check test-packages
+build/test-sort: bootstrap tests/sort_tests.plek tests/support.plek lib/sort.plek
+	PATH=/nonexistent ./plekc build tests/sort_tests.plek -o $@
+
+build/test-sort-d2: bootstrap tests/sort_tests.plek tests/support.plek lib/sort.plek
+	PATH=/nonexistent ./plekc build tests/sort_tests.plek --format=json --diagnostics=D2 -o $@
+
+test-sort: build/test-sort build/test-sort-d2
+	@ulimit -s 1024 && timeout 30 env PATH=/nonexistent ./build/test-sort
+	@ulimit -s 1024 && timeout 30 env PATH=/nonexistent ./build/test-sort-d2
+
+test-native: build/test-native build/api-check test-packages test-sort
 	@set -eu; work=$$(mktemp -d build/native.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
-	cp -R plekc build/stage[123] build/api-check bootstrap tests/programs examples docs lib api "$$work/"; \
+	cp -R plekc build/stage[123] build/api-check bootstrap tests/programs examples docs lib api tools "$$work/"; \
 	(cd "$$work" && timeout 120 env PATH=/nonexistent ../test-native)
 
 test-packages: build/test-packages
@@ -88,4 +98,5 @@ clean:
 	$(RM) build/test-stack
 	$(RM) build/test-heap
 	$(RM) build/fixtures
-	$(RM) build/api-check build/text.api
+	$(RM) build/test-sort build/test-sort-d2
+	$(RM) build/api-check build/text.api build/decimal.api build/input.api build/sort.api

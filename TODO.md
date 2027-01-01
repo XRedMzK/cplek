@@ -233,11 +233,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Standard library
 
-- [ ] **Native sorting library.** Implement the algorithms in C Plek, starting with ascending in-place sorts over `mut view i32`. Support whole arrays and slices. Use the same calling convention for every algorithm and document stability, worst-case time and extra storage.
-  - [ ] Start with insertion sort, selection sort and bubble sort as small, readable reference implementations.
-  - [ ] Add quicksort, merge sort and heapsort. Bound recursion on adversarial inputs and make scratch space explicit for merge sort.
-  - [ ] Cover counting sort and radix sort for integer keys, including negative values. Document when the key range or scratch capacity is unsuitable.
-  - [ ] Test empty and single-element slices, duplicates, sorted and reverse-sorted input, signed limits and randomized data. Check ordering, preservation of every element and unchanged data outside the slice. Verify stability with tagged equal keys for algorithms that promise it.
+- [x] **Native sorting library.** [Eight algorithms](docs/sort.md) handle mutable `i32` views. The [native tests](tests/sort_tests.plek) check permutations, stability, bounded recursion and scratch requirements.
+- [ ] **Sort typed data directly.** The keyed variants can reorder integer row indices. Sorting the actual records still needs a generic mutable view, a checked comparator and a policy for copying large values.
+- [ ] **Standard error output.** [number-sort](tools/number-sort.plek) needed its own decimal encoder and enum-to-string mapping for JSON on stderr. Add reusable checked output to an arbitrary descriptor.
 
 ## Writing the compiler
 
@@ -254,6 +252,8 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Reserved names.** A numeric helper named `convert` in the union tests failed even though the old type-object syntax is gone. Audit unused reserved words and include the actual keyword and a rename hint in diagnostics.
 
 - [x] **Post-test loops.** The [digit counter](examples/do-while.plek) counts zero without a special branch. A `continue` reaches the trailing condition and drops any owners that leave scope.
+- [ ] **Make loop exits clear.** In the first stream sorter, `break` inside an EOF switch arm exited only the switch. The outer loop read EOF forever. Diagnose a redundant final `break` inside a loop and consider a named loop exit.
+- [ ] **Literal context in casts.** In the sorter tests, `u32(1024 - i)` with `i: i32` pushed the cast's target type into the left operand, causing a mismatch before conversion. Separate expression typing from the final checked conversion and test both operand orders.
 - [ ] **Typed control-flow state in the compiler.** `loop_next` currently encodes three states in an integer. Zero means no loop, a negative value means a pending test and a positive value is a code offset. When the seed accepts enums, replace these sentinels with a named state and test the transition on nested loops and switches.
 - [x] **Exhaustive selection.** [Switch statements](docs/reviewable-code.md#exhaustive-switch) check every label. The [byte tests](tests/selection.plek) exercise each of 256 destinations per type.
 - [ ] **Inspect dispatch costs.** The generated 256-way test emits a linear chain of comparisons. Measure sparse and dense inputs before choosing jump tables or balanced comparisons. Expose the choice and preserve the single evaluation rule in [`plekc explain`](https://github.com/XRedMzK/cplek/issues/63).
