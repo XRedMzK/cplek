@@ -2,6 +2,7 @@
 
 fn divide(a: u32, b: u32) -> u32
     requires b != 0
+    ensures result <= a
 {
     return a / b
 }

@@ -19,7 +19,7 @@ fn main() {
 }
 ```
 
-This program prints `4`. For unsigned integer division, a nonzero divisor guarantees that the quotient is at most the dividend.
+Run [this program](../examples/contracts.plek) with `./plekc run examples/contracts.plek` to print `4`. For unsigned integer division, a nonzero divisor guarantees that the quotient is at most the dividend.
 
 ## Syntax and scope
 
@@ -37,6 +37,8 @@ This program prints `4`. For unsigned integer division, a nonzero divisor guaran
 4. Stop at the first failure. A checked arithmetic error inside a predicate retains its usual arithmetic diagnostic. A well-typed predicate that evaluates to false produces a contract failure.
 
 The compiler rejects a known violation during `check`, `build` or `run`. It can substitute known arguments at a call for a precondition and a known return value at a `return` for a postcondition. For example, `requires b != 0` fails for a known zero even if `a` is unknown. A function with `ensures result > 0` and `return 0` fails during checking. The compiler does not execute user functions to prove predicates. When it lacks a value, generated code checks the contract at runtime. Runtime checks are enabled in native, C and LLVM output.
+
+Static checking covers known integers, checked integer operations, direct comparisons of decimal or character literals and boolean literals. Floating-point calculations and postconditions that depend on the caller's arguments are checked at runtime. When a clause needs a runtime value, later clauses also run in order at runtime. This lets `requires b != 0` guard a later predicate containing `a / b`.
 
 ## Diagnostics
 

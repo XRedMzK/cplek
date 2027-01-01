@@ -101,8 +101,8 @@ struct Contract {
 
 struct Function {
     Token name, returns;
-    Variable *params, *scope;
-    Contract *pre;
+    Variable *params, *scope, *returned;
+    Contract *pre, *post;
     Type *result, *owner;
     Stmt *body;
     unsigned id;
@@ -120,6 +120,7 @@ typedef struct {
 void parse(Program *program, const char *file, const char *source);
 void check(Program *program, const char *file, bool trace);
 void check_preconditions(const Function *fn, const Expr *args, Site call);
+void check_postconditions(const Function *fn, const Expr *result, Site returned_at);
 void emit(FILE *out, Program *program);
 
 static inline IntType int_type(const Type *t) {

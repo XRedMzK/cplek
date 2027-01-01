@@ -1,7 +1,7 @@
 #include "plekc.h"
 
-// Substitute known arguments into the typed predicate without modifying the
-// function's AST. A later call can have different values for the same names.
+// Substitute known arguments or a return value into a typed predicate without
+// modifying its AST. A later call or return path may supply different values.
 typedef union {
     Wide integer;
     double real;
@@ -68,5 +68,14 @@ void check_preconditions(const Function *fn, const Expr *args, Site call) {
         // An earlier dynamic predicate might guard a later division.
         if (!evaluate(clause->predicate, fn->params, args, &value)) return;
         if (!value.integer) p_precondition(clause->at, fn->name.text, clause->text, call);
+    }
+}
+
+void check_postconditions(const Function *fn, const Expr *result, Site returned_at) {
+    for (const Contract *clause = fn->post; clause; clause = clause->next) {
+        Value value;
+        // The return expression is known here only when it needs no caller state.
+        if (!evaluate(clause->predicate, fn->returned, result, &value)) return;
+        if (!value.integer) p_postcondition(clause->at, fn->name.text, clause->text, returned_at);
     }
 }

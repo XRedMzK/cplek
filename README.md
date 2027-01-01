@@ -99,7 +99,18 @@ The [error schema](docs/diagnostics/error.schema.json) covers all three levels. 
 
 ### Function contracts
 
-The [division example](examples/contracts.plek) places `requires b != 0` between the function signature and the opening brace. Import `<st-bool>` or `[standard]` for the predicate. The compiler rejects a known zero during checking. For a dynamic divisor, the generated program checks the condition before entering the body. A violation reports `E0401 PRECONDITION_FAILED`. Use D2 to locate both the clause and the call.
+The [division example](examples/contracts.plek) checks the divisor on entry and the quotient on return. Import `<st-bool>` or `[standard]` for the predicates.
+
+```c
+fn divide(a: u32, b: u32) -> u32
+    requires b != 0
+    ensures result <= a
+{
+    return a / b
+}
+```
+
+The compiler rejects a known violation during checking. Generated code checks dynamic arguments before entering the body and checks the converted `result` on every return path. Postconditions see the original parameter values. D2 reports both the clause and the offending call (`E0401`) or return (`E0402`).
 
 ```sh
 ./plekc run examples/contracts.plek
