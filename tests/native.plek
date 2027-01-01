@@ -651,6 +651,7 @@ fn main() {
     pointer_tests()
     example("examples/heap.plek", "21\n")
     heap_tests()
+    resize_tests()
     runtime_arithmetic()
     bounds_reports()
     errors()

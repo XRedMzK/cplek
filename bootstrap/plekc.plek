@@ -245,7 +245,7 @@ fn options() {
         i += 1
         if str_len(opt) == 0 { usage_error("empty argument") }
         if same_text(opt, "--version") {
-            print("plekc 0.7.0 (Linux x86-64)")
+            print("plekc 0.8.0 (Linux x86-64)")
             exit_process(0)
         }
         if same_text(opt, "--help") || same_text(opt, "-h") {
@@ -3215,6 +3215,9 @@ fn buffer_base(id: i32) {
 // is a count of elements, zero for a null result and -1 after release.
 // A borrowed parameter never receives the right to free the mapping.
 var released: i32[4097] = 0
+// Address computation, assignment and resizing hold the owner's base
+// stable until all nested argument and initializer expressions finish.
+var locked: i32[4097] = 0
 var has_owners: bool = false
 var loop_symbols: i32 = 0
 var failed_owner: i32 = 0
@@ -3228,6 +3231,7 @@ fn memory_name(t: i32) -> i32 {
     if matches(t, "is_null") { return 26 }
     if matches(t, "sizeof") { return 27 }
     if matches(t, "is_aligned") { return 28 }
+    if matches(t, "realloc") { return 29 }
     return 0
 }
 
@@ -3353,6 +3357,7 @@ fn check_owner(id: i32, t: i32, freeing: bool, access_memory: bool) {
 
 fn check_exclusive(id: i32, t: i32) {
     if lengths[id] != -3 { memory_error(t, "expected the owner of a heap allocation") }
+    if locked[id] != 0 { conflict(t) }
     for i in id + 1..symbols + 1 {
         if pointed[i] == id { conflict(t) }
     }
@@ -3388,15 +3393,38 @@ fn allocation_size(owner: i32, kind: i32) {
     }
 }
 
+// The size and optional initializer are evaluated while the old mapping
+// is still live. Keep a record value in the caller's checked frame before
+// mremap can move the source. Both allocation paths use the same fill rule.
+fn allocation_arguments(op: i32, owner: i32, kind: i32, resizing: bool) -> bool {
+    allocation_size(owner, kind)
+    ins("50")               // element count survives evaluation and syscall
+    let fill = eat(",")
+    if fill {
+        let start = pos
+        require_at(start, typed(1, kind), kind)
+        if resizing && kind > 10 { let temp = local_copy(kind) }
+        ins("50")
+    } else {
+        if kind == 3 || kind == 9 || kind > 10 {
+            memory_error(op, "supply an initial value for every record, str or char element")
+        }
+        ins("6a00")
+    }
+    expect(")")
+    return fill
+}
+
 fn initialize_mapping(kind: i32) {
-    // rdi = new storage, rcx = count, r8 = evaluated initializer.
+    // rax = first new element, ecx = positive count, r8 = initializer.
     ins("4889c74c89c0")
     if kind > 10 {
-        ins("4889c6b9")   // copy the first fully initialized record
+        // Copy one complete record, then repeat it into adjacent elements.
+        ins("4989f989caffca69d2")     // r9 = start, edx = (count - 1) * cells
         word(field_count[kind - 10])
-        ins("f3a58b4c2408ffc969c9")
+        ins("4889c6b9")
         word(field_count[kind - 10])
-        ins("488b3424f3a5")
+        ins("f3a54c89ce89d1f3a5")
         return
     }
     let stride = element_bytes(kind)
@@ -3405,33 +3433,23 @@ fn initialize_mapping(kind: i32) {
     if stride == 4 { ins("f3ab") }
 }
 
+fn map_bytes() {
+    // mmap(NULL, esi, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
+    ins("31ffba0300000041ba2200000049c7c0ffffffff4531c9")
+    constant(9)
+    ins("0f05")
+}
+
 fn allocate(t: i32, kind: i32, readonly: bool) {
     let op = pos
     pos += 1
     expect("(")
     if diagnostic_level == 2 { push_location(t) }
-    allocation_size(t, kind)
-    ins("50")               // element count survives evaluation and syscall
-    let fill = eat(",")
-    if fill {
-        let start = pos
-        require_at(start, typed(1, kind), kind)
-        ins("50")
-    } else {
-        if kind == 3 || kind == 9 || kind > 10 {
-            memory_error(op, "supply an initial value for every record, str or char element")
-        }
-    }
-    expect(")")
-    if fill { ins("8b742408") } else { ins("8b3424") }
-    ins("69f6")
+    let fill = allocation_arguments(op, t, kind, false)
+    ins("69742408")
     word(element_bytes(kind))
-    // mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
-    ins("31ffba0300000041ba2200000049c7c0ffffffff4531c9")
-    constant(9)
-    ins("0f05")
-    if fill { ins("4158") }
-    ins("594885c00f8f")     // Linux returns a positive address or -errno
+    map_bytes()
+    ins("4158594885c00f8f") // Linux returns a positive address or -errno
     let success = hole()
     ins("31c031c9")         // failure, including zero bytes, is a null owner
     resolve(success)
@@ -3447,6 +3465,72 @@ fn allocate(t: i32, kind: i32, readonly: bool) {
     store_pointer(id)
     lengths[id] = -3
     has_owners = true
+}
+
+// Resize the owner in place at the language level. No address or length
+// is published until the kernel has accepted the request. Return bool.
+fn resize_owner(op: i32) {
+    need_bool()
+    need_unsafe(op)
+    if !eat("mut") { memory_error(pos, "pass the owner with mut") }
+    let t = identifier()
+    let id = lookup(t)
+    check_exclusive(id, t)
+    if fixed[id] != 0 { memory_error(t, "cannot resize read-only storage") }
+    check_owner(id, t, false, false)
+    expect(",")
+    let kind = types[id]
+    let stride = element_bytes(kind)
+    locked[id] += 1
+    let fill = allocation_arguments(op, names[id], kind, true)
+    locked[id] -= 1
+    ins("8b54240885d20f85")
+    let positive = hole()
+    unmap(id, t)                   // zero bytes reset to a live null owner
+    ins("31c0e9")
+    let cleared = hole()
+    resolve(positive)
+    ins("69d2")
+    word(stride)
+    ins("488bbd")
+    word(locations[id])
+    ins("4885ff0f85")
+    let existing = hole()
+    ins("89d6")
+    map_bytes()                    // a null owner has no old mapping
+    ins("e9")
+    let mapped = hole()
+    resolve(existing)
+    ins("69b5")
+    word(locations[id] + 8)
+    word(stride)
+    ins("41ba01000000")
+    constant(25)                   // mremap(base, old_bytes, edx, MREMAP_MAYMOVE)
+    ins("0f05")
+    resolve(mapped)
+    ins("4885c00f8e")
+    let failed = hole()
+    resolve(cleared)
+    ins("4158598b95")             // pop initializer and count, edx = old length
+    word(locations[id] + 8)
+    ins("488985")
+    word(locations[id])
+    ins("898d")
+    word(locations[id] + 8)
+    ins("29d10f86")               // count -= old length, skip if shrinking
+    let done = hole()
+    ins("69d2")
+    word(stride)
+    ins("4801d0")                 // new base + old bytes
+    // Reinitialization also covers shrink and regrowth in the same page.
+    initialize_mapping(kind)
+    resolve(done)
+    constant(1)
+    ins("e9")
+    let end = hole()
+    resolve(failed)
+    ins("4883c41031c0")           // discard saved operands, false
+    resolve(end)
 }
 
 fn unmap(id: i32, t: i32) {
@@ -3498,6 +3582,10 @@ fn release_scope(outer: i32) {
 }
 
 fn memory_call(kind: i32, t: i32) -> i32 {
+    if kind == 29 {
+        resize_owner(t)
+        return 2
+    }
     if kind == 24 { memory_error(t, "malloc requires a typed pointer declaration") }
     if kind == 27 {
         let element = layout_type()
@@ -3783,6 +3871,7 @@ fn view_argument(target: i32, mode: i32) {
     }
     if diagnostic_level >= 2 { push_origin(id) }
     if eat("[") {
+        locked[id] += 1
         let start = pos
         require_type(expression(1), 1)
         slice_limit(start, id)
@@ -3793,6 +3882,7 @@ fn view_argument(target: i32, mode: i32) {
         let end = pos
         require_type(expression(1), 1)
         slice_limit(end, id)
+        locked[id] -= 1
         if known == 1 {
             if low_known == 1 {
                 if fact < low { problem(end, "E0204", "INDEX_OUT_OF_BOUNDS", "slice end precedes start") }
@@ -3916,7 +4006,9 @@ fn checked_index(t: i32, id: i32, star: bool) {
         constant(0)
     } else {
         expect("[")
+        locked[id] += 1
         require_type(expression(1), 1)
+        locked[id] -= 1
         expect("]")
         if known != 0 {
             if fact < 0 { bad_subscript(t, id) }
@@ -4526,10 +4618,12 @@ fn assign_or_call() {
     } else {
         let id = lookup(t)
         let kind = subscript(id, 2, star)
+        locked[id] += 1
         if fixed[id] != 0 { problem(t, "E0106", "CONST_ASSIGNMENT", "assignment to const") }
         if kind > 10 {
             expect("=")
             assign_record(kind, 1)
+            locked[id] -= 1
             return
         }
         if indexed(id) { ins("50") }
@@ -4551,6 +4645,7 @@ fn assign_or_call() {
         }
         if indexed(id) { ins("59") } else { remember(id) }
         access(id, true)
+        locked[id] -= 1
     }
 }
 

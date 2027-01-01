@@ -45,5 +45,45 @@ fn main() {
         }
     }
     unsafe { check(keep[1] == 42, "outer mapping survived inner cleanup") }
+    begin("failed resize leaves the owner usable")
+    let data: ptr<i32> = malloc(8192, 37)
+    check(!is_null(data), "initial mapping")
+    unsafe {
+        check(!realloc(mut data, 67108864), "growth must fail under RLIMIT_AS")
+        check(len(data) == 2048 && data[0] == 37 && data[2047] == 37, "original mapping and data")
+        data[4] = 100
+        check(realloc(mut data, 16384, -1), "retry after allocation failure")
+        check(len(data) == 4096 && data[4] == 100 && data[2048] == -1, "preserve prefix on retry")
+        for i in 0..32 {
+            check(realloc(mut data, 1048576), "grow across page boundary")
+            check(data[4] == 100 && data[262143] == 0, "fresh tail")
+            data[262143] = i + 1
+            check(realloc(mut data, 20), "shrink to five elements")
+        }
+        free(data)
+    }
+    begin("compare changing extents and every visible value against a fixed array")
+    let expected: i32[2053] = 0
+    let actual: ptr<i32> = malloc(0)
+    let seed = 41
+    let old = 0
+    for iteration in 0..96 {
+        seed = (seed * 25173 + 13849) % 65536
+        let n = seed % len(expected)
+        let fill = iteration - 48
+        unsafe {
+            check(realloc(mut actual, n * sizeof(i32), fill), "resize with explicit fill")
+            check(len(actual) == n, "visible extent")
+            let agrees = true
+            for i in 0..n {
+                if i >= old { expected[i] = fill }
+                if actual[i] != expected[i] { agrees = false }
+                expected[i] = i + iteration
+                actual[i] = expected[i]
+            }
+            check(agrees, "prefix and new elements")
+        }
+        old = n
+    }
     done()
 }
