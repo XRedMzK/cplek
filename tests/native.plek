@@ -210,6 +210,31 @@ fn depth_trap(path: str) {
     expect_file("err", "E0205 CALL_DEPTH_EXCEEDED at line 2, column 4\n")
 }
 
+fn record_value_tests() {
+    begin("record arguments, returns, copies, evaluation order and field expressions")
+    let path = "programs/record-values.plek"
+    let answer = "105\n99\nα\n1\n12\ntrue\nfalse\n12\n7\n1007\n7\n15\n💡\n9\n💡\n3\n100003\n"
+    example(path, answer)
+    detailed_program(path)
+    argument("./program")
+    run("empty", 0)
+    expect_file("out", answer)
+    expect_file("err", "")
+    program("record R { x:i32 }\nfn id(a:R) -> R { a = R { x:a.x+1 }\nreturn a }\nfn main(){ let const a = R { x:3 }\nlet b:R = id(a) }", "")
+    trap("#import from [standard] *\nrecord S { x:i32 }\nfn f(a:S) requires a.x > 0 {}\nfn main() { f(S { x:0 }) }", "E0401\n")
+    trap("#import from [standard] *\nrecord S { x:i32 }\nfn f(a:S) -> S ensures result.x == a.x { a.x = 2\nreturn a }\nfn main() { let z = f(S { x:1 }) }", "E0402\n")
+    must_reject("record S { x:i32 }\nfn f() -> S { return 1 }\nfn main() {}", "E0102")
+    must_reject("record S { x:i32 }\nfn f() -> S { return S{x:1} }\nfn main() { let z = f().bad }", "E0125")
+    must_reject("record S { x:i32 }\nfn f() -> S { return S{x:1} }\nfn main() { let const z = f()\nz = f() }", "E0106")
+    must_reject("record S { x:i32 }\nfn f(s:S) {}\nfn main() { let a:S[1] = S{x:1}\nf(a) }", "E0122")
+    must_reject("record S { x:i32 }\nfn f(a:view i32) -> S { return S{x:a} }\nfn main() {}", "E0122")
+    must_reject("record S { x:i32 }\nfn f(a:view S) {}\nfn main() {}", "E0122")
+    must_reject("#import from [standard] *\nrecord S { x:i32 }\nfn main() { print(S{x:0}) }", "E0113")
+    must_reject("record S { x:i32, y:i32 }\nfn main() { let a = S{x:S{x:1,y:0}.x,x:2,y:1} }", "E0103")
+    must_reject("record S { x:i32, y:i32 }\nfn main() { let a = S{x:S{x:1,y:0}.x} }", "E0126")
+    contains("missing record field y")
+}
+
 fn record_tests() {
     begin("record construction, replacement and checked table access")
     example("examples/records.plek", "true\n202\n5\nfalse\n")
@@ -387,6 +412,9 @@ fn ranges() {
     located("record S { x:i32, y:i32 }\nfn main() { let s = S { x:1 } }", "E0126", "2", "29", "30")
     expect("field", "y")
     position(field(report, "previous_declaration"), "1", "19")
+    located("record A { x:i32 }\nrecord B { x:i32 }\nfn use(a:A) {}\nfn main() { let b = B{x:1}\nuse(b) }", "E0102", "5", "5", "6")
+    expect("expected", "A")
+    expect("received", "B")
     located("fn main() {\nlet n = 1__2\n}", "E0004", "2", "10", "11")
     located("fn main() {\nlet n = \"a\\q\"\n}", "E0003", "2", "11", "12")
     located("fn main() {\nlet n = 1 / 0\n}", "E0202", "2", "11", "12")
@@ -609,6 +637,7 @@ fn main() {
     iteration_tests()
     view_tests()
     record_tests()
+    record_value_tests()
     ranges()
     cli_tests()
     driver_tests()
