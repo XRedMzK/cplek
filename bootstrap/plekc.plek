@@ -41,6 +41,22 @@ var arg_start: i32[4097] = 0
 var arity: i32[4097] = 0
 var arg_names: i32[8192] = 0
 var arg_types: i32[8192] = 0
+// Parameter modes: 0 value, 1 read-only view, 2 mutable view.
+var arg_mode: i32[8192] = 0
+var arg_slot: i32[8192] = 0
+var arg_slots: i32[4097] = 0
+var loans: i32 = 0
+var loan_id: i32[65536] = 0
+var loan_mode: i32[65536] = 0
+var loan_target: i32[65538] = 0
+var first_use: i32[4097] = 0
+var use_id: i32[65538] = 0
+var use_mode: i32[65538] = 0
+var next_use: i32[65538] = 0
+var first_edge: i32[4097] = 0
+var next_edge: i32[65536] = 0
+var visited: i32[4097] = 0
+var pending: i32[4097] = 0
 var arguments: i32 = 0
 var symbols: i32 = 0
 var globals: i32 = 0
@@ -63,17 +79,26 @@ var bounds: i32 = 0
 var stream: i32 = 0
 var printer: i32 = 0
 
+var embedding: i32 = 0
+var bad_buffer: i32 = 0
+var bad_index: i32 = 0
+var error_printer: i32 = 0
+
+fn diagnostic_byte(value: i32) {
+    if embedding == 1 { byte(value) } else { write_error_byte(value) }
+}
+
 fn message(text: str) {
     let i = 0
     while i < str_len(text) {
-        write_error_byte(code_at(text, i))
+        diagnostic_byte(code_at(text, i))
         i = i + 1
     }
 }
 
 fn decimal(n: i32) {
     if n >= 10 { decimal(n / 10) }
-    write_error_byte(n % 10 + 48)
+    diagnostic_byte(n % 10 + 48)
 }
 
 // The stream adapter uses text. The file driver selects D0 or D1 JSON.
@@ -99,13 +124,13 @@ fn type_name(kind: i32) -> str {
 // JSON strings are ASCII with escapes. Supplementary scalars require a
 // UTF-16 surrogate pair in this representation, but count as one column.
 fn escaped_unit(c: i32) {
-    write_error_byte(92)
-    write_error_byte(117)
+    diagnostic_byte(92)
+    diagnostic_byte(117)
     let hex = "0123456789abcdef"
-    write_error_byte(code_at(hex, c / 4096))
-    write_error_byte(code_at(hex, c / 256 % 16))
-    write_error_byte(code_at(hex, c / 16 % 16))
-    write_error_byte(code_at(hex, c % 16))
+    diagnostic_byte(code_at(hex, c / 4096))
+    diagnostic_byte(code_at(hex, c / 256 % 16))
+    diagnostic_byte(code_at(hex, c / 16 % 16))
+    diagnostic_byte(code_at(hex, c % 16))
 }
 
 fn json_scalar(c: i32) {
@@ -122,19 +147,19 @@ fn json_scalar(c: i32) {
         escaped_unit(c)
         return
     }
-    if c == 34 { write_error_byte(92) }
-    if c == 92 { write_error_byte(92) }
-    write_error_byte(c)
+    if c == 34 { diagnostic_byte(92) }
+    if c == 92 { diagnostic_byte(92) }
+    diagnostic_byte(c)
 }
 
 fn json_string(text: str) {
-    write_error_byte(34)
+    diagnostic_byte(34)
     let i = 0
     while i < str_len(text) {
         json_scalar(code_at(text, i))
         i = i + 1
     }
-    write_error_byte(34)
+    diagnostic_byte(34)
 }
 
 fn key(text: str) {
@@ -165,16 +190,36 @@ fn token_text(t: i32) {
         json_string("<eof>")
         return
     }
-    write_error_byte(34)
+    diagnostic_byte(34)
     let i = first[t]
     while i < last[t] {
         json_scalar(source[i])
         i = i + 1
     }
-    write_error_byte(34)
+    diagnostic_byte(34)
+}
+
+fn error_prefix(t: i32, code: str, tag: str, reason: str) {
+    message("{")
+    json_position(t)
+    next_key("code")
+    json_string(code)
+    next_key("error")
+    json_string(tag)
+    if diagnostic_level > 0 {
+        next_key("message")
+        json_string(reason)
+    }
+}
+
+fn declaration_json(id: i32) {
+    message("{")
+    json_position(names[id])
+    message("}")
 }
 
 fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str) {
+    embedding = 0
     if diagnostic_level < 0 {
         message("plekc-native line ")
         decimal(line_of[t])
@@ -201,15 +246,8 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             decimal(column_of[previous_name])
         }
     } else {
-        message("{")
-        json_position(t)
-        next_key("code")
-        json_string(code)
-        next_key("error")
-        json_string(tag)
+        error_prefix(t, code, tag, reason)
         if diagnostic_level > 0 {
-            next_key("message")
-            json_string(reason)
             if str_len(expected) > 0 {
                 next_key("expected")
                 json_string(expected)
@@ -223,9 +261,24 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 message("}")
             }
         }
+        if diagnostic_level >= 2 {
+            if bad_buffer != 0 {
+                next_key("index")
+                if bad_index < 0 {
+                    message("-")
+                    if bad_index == -2147483648 { message("2147483648") } else { decimal(-bad_index) }
+                } else {
+                    decimal(bad_index)
+                }
+                next_key("length")
+                decimal(lengths[bad_buffer])
+                next_key("declaration")
+                declaration_json(bad_buffer)
+            }
+        }
         message("}")
     }
-    write_error_byte(10)
+    diagnostic_byte(10)
     exit_process(1)
 }
 
@@ -735,10 +788,14 @@ fn leave_function() {
 
 // Shared print(i32) routine. Fill a 16-byte stack buffer from the end.
 // Unsigned division keeps the magnitude of the minimum signed integer valid.
-fn emit_printer(signed_value: bool) {
+fn emit_printer(signed_value: bool, error_output: bool) {
     ins("4883ec10")          // sub rsp,16
-    ins("488d74240f")        // lea rsi,[rsp+15]
-    ins("c6060a")            // newline
+    if error_output {
+        ins("488d742410")    // no newline inside a JSON object
+    } else {
+        ins("488d74240f")    // lea rsi,[rsp+15]
+        ins("c6060a")        // newline
+    }
     if signed_value {
         ins("4189c0")        // save sign in r8d
         ins("85c07902f7d8")  // negate negative input
@@ -756,7 +813,13 @@ fn emit_printer(signed_value: bool) {
     ins("48ffcec6062d")      // prepend a minus if needed
     ins("488d5424104829f2")  // compute length
     constant(1)
-    ins("89c70f0539d0")      // write(1,rsi,rdx)
+    if error_output {
+        ins("bf")
+        word(2)
+    } else {
+        ins("89c7")
+    }
+    ins("0f0539d0")
     guard(133, stream)
     ins("4883c410c3")        // release buffer and return
 }
@@ -770,10 +833,14 @@ fn begin_image() {
     bounds = trap("E0204")
     stream = trap("E0304")
     printer = pc
-    emit_printer(true)
+    emit_printer(true, false)
+    if diagnostic_level >= 2 {
+        error_printer = pc
+        emit_printer(true, true)
+    }
     if unsigned_output != 0 {
         unsigned_printer = pc
-        emit_printer(false)
+        emit_printer(false, false)
     }
     resolve(start)
     stack_budget()
@@ -973,16 +1040,24 @@ fn emit_call(id: i32) {
     ins("e8")
     call_sites[calls] = hole()
     callees[calls] = id
+    next_edge[calls] = first_edge[current]
+    first_edge[current] = calls + 1
     calls = calls + 1
     if arity[id] > 0 {
         ins("4881c4")
-        word(arity[id] * 8)
+        word(arg_slots[id] * 8)
     }
 }
 
 // Globals use fixed addresses, locals and parameters are relative to rbp.
 // A checked buffer index is in eax on a read and in ecx on a write.
 fn access(id: i32, store: bool) {
+    if lengths[id] < 0 {
+        ins("488b95")
+        word(locations[id])
+        if store { ins("89048a") } else { ins("8b0482") }
+        return
+    }
     if store { ins("89") } else { ins("8b") }
     if lengths[id] > 0 {
         if locations[id] < 0 {
@@ -1290,6 +1365,8 @@ fn reserved() -> bool {
     if at("break") { return true }
     if at("continue") { return true }
     if at("len") { return true }
+    if at("mut") { return true }
+    if at("view") { return true }
     if at("if") { return true }
     if at("else") { return true }
     if number_type(pos) != 0 { return true }
@@ -1382,7 +1459,20 @@ fn signature() {
             if arguments >= 8192 { limit("parameter limit") }
             arg_names[arguments] = identifier()
             expect(":")
+            if eat("mut") {
+                expect("view")
+                arg_mode[arguments] = 2
+            } else {
+                if eat("view") { arg_mode[arguments] = 1 }
+            }
             arg_types[arguments] = read_type()
+            if arg_mode[arguments] != 0 {
+                if arg_types[arguments] != 1 { invalid_view(pos - 1, "expected i32 elements") }
+                arg_slots[id] = arg_slots[id] + 1
+                if diagnostic_level >= 2 { arg_slots[id] = arg_slots[id] + 1 }
+            }
+            arg_slots[id] = arg_slots[id] + 1
+            arg_slot[arguments] = arg_slots[id]
             arguments = arguments + 1
             more = eat(",")
         }
@@ -1515,14 +1605,271 @@ fn builtin_call(kind: i32) -> i32 {
     return 0
 }
 
+// Embed a constant JSON fragment in the image and write it to stderr
+// only on a failing branch. Reuse the compiler's own string escaping.
+fn fragment() -> i32 {
+    ins("e9")
+    embedding = 1
+    return hole()
+}
+
+fn write_fragment(site: i32) {
+    embedding = 0
+    resolve(site)
+    let n = pc - site - 4
+    ins("be")
+    word(4194304 + site + 4)
+    ins("ba")
+    word(n)
+    emit_stderr()
+}
+
+fn emit_stderr() {
+    constant(1)
+    ins("bf")
+    word(2)
+    ins("0f05")
+}
+
+// Only D2 needs an origin slot. Carry the original declaration through
+// nested views, even when the visible length and base have changed.
+fn push_origin(id: i32) {
+    if lengths[id] < 0 {
+        ins("ffb5")
+        word(locations[id] + 16)
+    } else {
+        let site = fragment()
+        let size = hole()
+        declaration_json(id)
+        embedding = 0
+        patch(size, pc - size - 4)
+        resolve(site)
+        ins("68")
+        word(4194304 + size)
+    }
+}
+
+fn bad_subscript(t: i32, id: i32) {
+    if lengths[id] > 0 {
+        bad_buffer = id
+        bad_index = fact
+    }
+    problem(t, "E0204", "INDEX_OUT_OF_BOUNDS", "index outside buffer bounds")
+}
+
+fn bounds_guard(t: i32, id: i32, condition: i32, low: bool) {
+    if diagnostic_level < 0 {
+        guard(condition, bounds)
+        return
+    }
+    if condition == 131 { ins("0f82") } else { ins("0f86") }
+    let ok = hole()
+    if low { ins("51") } else { ins("50") }
+    let site = fragment()
+    error_prefix(t, "E0204", "INDEX_OUT_OF_BOUNDS", "index outside buffer bounds")
+    if diagnostic_level >= 2 {
+        next_key("index")
+        write_fragment(site)
+        ins("58")
+        jump(232, error_printer)
+        site = fragment()
+        next_key("length")
+        write_fragment(site)
+        buffer_length(id)
+        jump(232, error_printer)
+        site = fragment()
+        next_key("declaration")
+        if lengths[id] > 0 {
+            declaration_json(id)
+        } else {
+            write_fragment(site)
+            ins("488bb5")
+            word(locations[id] + 16)
+            ins("8b164883c604")       // length prefix followed by JSON
+            emit_stderr()
+            site = fragment()
+        }
+    }
+    message("}")
+    diagnostic_byte(10)
+    write_fragment(site)
+    ins("bf")
+    word(1)
+    terminate()
+    resolve(ok)
+}
+
+// A view parameter occupies two argument slots. The pointer is closest
+// to the return address. The adjacent slot holds its checked i32 length.
+fn buffer_length(id: i32) {
+    if lengths[id] > 0 {
+        constant(lengths[id])
+    } else {
+        ins("8b85")
+        word(locations[id] + 8)
+    }
+}
+
+fn buffer_base(id: i32) {
+    if lengths[id] < 0 {
+        ins("488b85")
+        word(locations[id])
+    } else {
+        if locations[id] < 0 {
+            ins("488d85")
+            word(locations[id])
+        } else {
+            constant(locations[id])
+        }
+    }
+}
+
+fn invalid_view(t: i32, reason: str) {
+    problem(t, "E0122", "INVALID_VIEW", reason)
+}
+
+fn conflict(t: i32) {
+    problem(t, "E0123", "CONFLICTING_BORROW", "a mutable view requires exclusive access to its array")
+}
+
+// Distinct parameters cannot alias a writable one. Enforce that invariant
+// at each call, including calls forwarding a subrange to another function.
+fn record_loan(t: i32, buffer: i32, mode: i32) {
+    let i = loans
+    while i > 0 {
+        i = i - 1
+        if loan_id[i] == buffer {
+            if mode + loan_mode[i] > 2 { conflict(t) }
+        }
+    }
+    loan_id[loans] = buffer
+    loan_mode[loans] = mode
+    loans = loans + 1
+}
+
+fn global_use(t: i32, id: i32, mode: i32) {
+    if id > globals { return }
+    use_id[t] = id
+    use_mode[t] = mode
+    next_use[t] = first_use[current]
+    first_use[current] = t
+}
+
+// A callee might access a global by name, even through mutual recursion.
+// Walk the completed call graph once per global loan. Stamp each visited
+// function with the loan token. This bounds the work list by symbol count.
+fn check_global_loan(t: i32) {
+    let root = loan_target[t]
+    visited[root] = t
+    pending[0] = root
+    let n = 1
+    while n > 0 {
+        n = n - 1
+        let id = pending[n]
+        let u = first_use[id]
+        while u != 0 {
+            if use_id[u] == use_id[t] {
+                if use_mode[t] + use_mode[u] > 2 { conflict(t) }
+            }
+            u = next_use[u]
+        }
+        let edge = first_edge[id]
+        while edge != 0 {
+            let dest = callees[edge - 1]
+            if visited[dest] != t {
+                visited[dest] = t
+                pending[n] = dest
+                n = n + 1
+            }
+            edge = next_edge[edge - 1]
+        }
+    }
+}
+
+fn check_loans() {
+    let i = 1
+    while i <= tokens {
+        if loan_target[i] != 0 { check_global_loan(i) }
+        i = i + 1
+    }
+}
+
+fn slice_limit(t: i32, id: i32) {
+    if known != 0 {
+        if fact < 0 { bad_subscript(t, id) }
+        if lengths[id] > 0 {
+            if fact > lengths[id] { bad_subscript(t, id) }
+        }
+    }
+}
+
+fn view_argument(target: i32, mode: i32) {
+    if eat("mut") {
+        if mode != 2 { invalid_view(pos - 1, "read-only view does not take mut") }
+    } else {
+        if mode == 2 { invalid_view(pos, "pass a mutable view with mut") }
+    }
+    let t = identifier()
+    let id = lookup(t)
+    if lengths[id] == 0 { invalid_view(t, "expected an array or view") }
+    if mode == 2 {
+        if fixed[id] != 0 { invalid_view(t, "cannot borrow read-only storage for writing") }
+    }
+    if diagnostic_level >= 2 { push_origin(id) }
+    if eat("[") {
+        let start = pos
+        require_type(expression(1), 1)
+        slice_limit(start, id)
+        let low = fact
+        let low_known = known
+        ins("50")
+        expect("..")
+        let end = pos
+        require_type(expression(1), 1)
+        slice_limit(end, id)
+        if known == 1 {
+            if low_known == 1 {
+                if fact < low { problem(end, "E0204", "INDEX_OUT_OF_BOUNDS", "slice end precedes start") }
+            }
+        }
+        expect("]")
+        // Unsigned comparisons enforce 0 <= low <= high <= length.
+        if lengths[id] > 0 {
+            ins("3d")
+            word(lengths[id])
+        } else {
+            ins("3b85")
+            word(locations[id] + 8)
+        }
+        bounds_guard(end, id, 135, false)
+        ins("5939c1")           // pop rcx, cmp ecx,eax
+        bounds_guard(start, id, 135, true)
+        ins("29c850")           // push length = high - low
+        buffer_base(id)
+        ins("488d0488")         // base + 4 * low
+    } else {
+        buffer_length(id)
+        ins("50")
+        buffer_base(id)
+    }
+    ins("50")
+    record_loan(t, id, mode)
+    if id <= globals {
+        global_use(t, id, mode)
+        loan_target[t] = target
+    }
+}
+
 fn call(t: i32) -> i32 {
     if matches(t, "len") {
         let name = identifier()
         let buffer = lookup(name)
         if lengths[buffer] == 0 { problem(name, "E0121", "INVALID_BUFFER", "len expects an array") }
-        if predicate != 0 { problem(name, "E0120", "INVALID_CONTRACT", "expected a parameter") }
+        if predicate != 0 {
+            if lengths[buffer] > 0 { problem(name, "E0120", "INVALID_CONTRACT", "expected a parameter") }
+        }
         expect(")")
-        constant(lengths[buffer])
+        buffer_length(buffer)
         return 1
     }
     let cast = number_type(t)
@@ -1552,33 +1899,51 @@ fn call(t: i32) -> i32 {
     if kind != 0 { return builtin_call(kind) }
     let id = find(t)
     if bodies[id] == 0 { problem(t, "E0105", "UNKNOWN_FUNCTION", "unknown function") }
+    let saved = loans
     let i = 0
     while i < arity[id] {
         if i > 0 { expect(",") }
-        let wanted = arg_types[arg_start[id] + i]
-        require_type(typed(1, wanted), wanted)
-        ins("50")
+        let a = arg_start[id] + i
+        if arg_mode[a] == 0 {
+            let wanted = arg_types[a]
+            require_type(typed(1, wanted), wanted)
+            ins("50")
+        } else {
+            view_argument(id, arg_mode[a])
+        }
         i = i + 1
     }
     expect(")")
+    loans = saved
     emit_call(id)
     return types[id]
 }
 
-fn subscript(id: i32) {
+fn subscript(id: i32, mode: i32) {
     let t = pos - 1
     if bodies[id] != 0 { problem(pos - 1, "E0104", "UNKNOWN_VARIABLE", "function requires a call") }
     if lengths[id] == 0 {
         if at("[") { problem(pos - 1, "E0121", "INVALID_BUFFER", "expected a buffer") }
     } else {
+        if at("[") == false { invalid_view(t, "an array or view can only be indexed or borrowed") }
+        global_use(t, id, mode)
         expect("[")
         require_type(expression(1), 1)
         expect("]")
         if known != 0 {
-            if fact < 0 { problem(t, "E0204", "INDEX_OUT_OF_BOUNDS", "negative buffer index") }
-            if fact >= lengths[id] { problem(t, "E0204", "INDEX_OUT_OF_BOUNDS", "index exceeds buffer length") }
+            if fact < 0 { bad_subscript(t, id) }
+            if lengths[id] > 0 {
+                if fact >= lengths[id] { bad_subscript(t, id) }
+            }
         }
-        check_range(lengths[id], bounds)
+        if lengths[id] > 0 {
+            ins("3d")
+            word(lengths[id])
+        } else {
+            ins("3b85")
+            word(locations[id] + 8)
+        }
+        bounds_guard(t, id, 131, false)
     }
 }
 
@@ -1678,13 +2043,20 @@ fn primary(hint: i32) -> i32 {
         if id <= globals { problem(t, "E0120", "INVALID_CONTRACT", "global in contract") }
         if id > globals + arity[current] { problem(t, "E0120", "INVALID_CONTRACT", "local in contract") }
     }
-    subscript(id)
+    subscript(id, 1)
     known = has_fact[id]
     fact = facts[id]
     if predicate == 2 { known = 0 }
+    if lengths[id] < 0 {
+        if predicate == 2 {
+            if fixed[id] == 0 { problem(t, "E0120", "INVALID_CONTRACT", "mutable view contents have no entry snapshot") }
+        }
+        access(id, false)
+        return types[id]
+    }
     if predicate == 2 {
         ins("8b85")
-        word(16 + 8 * (globals + arity[current] - id))
+        word(16 + 8 * (arg_slots[current] - arg_slot[arg_start[current] + id - globals - 1]))
     } else {
         access(id, false)
     }
@@ -2033,7 +2405,7 @@ fn assign_or_call() {
         require_type(call(t), 0)
     } else {
         let id = lookup(t)
-        subscript(id)
+        subscript(id, 2)
         if fixed[id] != 0 { problem(t, "E0106", "CONST_ASSIGNMENT", "assignment to const") }
         if lengths[id] != 0 { ins("50") }
         if compound() {
@@ -2224,7 +2596,11 @@ fn compile_function(id: i32) {
     while i < arity[id] {
         let a = arg_start[id] + i
         let param = bind(arg_names[a], arg_types[a])
-        locations[param] = 8 + 8 * (arity[id] - i)
+        locations[param] = 16 + 8 * (arg_slots[id] - arg_slot[a])
+        if arg_mode[a] != 0 {
+            lengths[param] = -1
+            if arg_mode[a] == 1 { fixed[param] = 1 }
+        }
         i = i + 1
     }
     ins("41ffcf")          // dec r15d
@@ -2244,10 +2620,12 @@ fn compile_function(id: i32) {
         while i <= arity[id] {
             let param = globals + i
             if matches(names[param], "result") { problem(names[param], "E0120", "INVALID_CONTRACT", "result is reserved in ensures") }
-            access(param, false)
-            frame = frame + 8
-            locations[param] = -frame
-            access(param, true)
+            if lengths[param] == 0 {
+                access(param, false)
+                frame = frame + 8
+                locations[param] = -frame
+                access(param, true)
+            }
             i = i + 1
         }
     }
@@ -2269,5 +2647,6 @@ fn main() {
         if bodies[id] != 0 { compile_function(id) }
         id = id + 1
     }
+    check_loans()
     finish()
 }

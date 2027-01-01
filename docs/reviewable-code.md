@@ -19,7 +19,7 @@ fn main() {
 
 Local arrays have fixed size and zero-initialize every time execution reaches the declaration. Each call owns its own storage. `len` counts elements. A range evaluates its two i32 bounds once, from left to right, before introducing the read-only index. The end is exclusive. An equal or smaller upper bound yields zero iterations. A `continue` in a counted loop advances the index. In a `while` loop it rechecks the condition. Both jumps target the innermost loop. [Executable cases](../tests/programs/iteration.plek) include the last representable upper bound and a side-effecting compound assignment.
 
-## Proposed checked views
+## Checked views in the standalone compiler
 
 ```c
 fn fill(out: mut view i32, value: i32) {
@@ -34,7 +34,13 @@ fn main() {
 }
 ```
 
-[Checked views](https://github.com/XRedMzK/cplek/issues/55) carry a length. Read-only access is the default. Mutation must be explicit in both the parameter and argument. A view can be forwarded to another call but cannot be stored, returned or captured. Reject a call that borrows one array more than once if any loan allows writes, even for apparently disjoint ranges. Check indirect global access through callees as well. A D2 bounds report should include the attempted index, visible length and the backing declaration.
+[Checked views](https://github.com/XRedMzK/cplek/issues/55) carry a length. Read-only access is the default. Mutation must be explicit in both the parameter and argument. A view can be forwarded to another call but cannot be stored, returned or captured. Only i32 elements are currently supported. The [sorting example](../examples/views.plek) mutates a subrange without copying it.
+
+- A whole array or view can be passed by name. A slice requires both bounds and checks `0 <= start <= end <= len(array)`. Empty slices are valid, including at the end of the array.
+- A call that borrows the same array multiple times can only read it. This applies even to disjoint slices. E0122 identifies invalid views. E0123 identifies conflicting access.
+- For a global array, the compiler follows direct and transitive calls, including recursive cycles. A function receiving an exclusive borrow cannot access the backing array by its global name. A read-only borrow allows other reads.
+- Contracts can use `len` on a view. An `ensures` clause cannot inspect a mutable view's elements because their original contents have no saved snapshot.
+- A detailed E0204 report on a dynamic array index includes the attempted index, visible length and original backing declaration. The native tests also check forwarding and an empty slice.
 
 ## Proposed records
 

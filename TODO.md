@@ -4,7 +4,8 @@ Record a small example and its impact when a language feature makes the compiler
 
 ## Writing the compiler
 
-- [ ] **Borrowed buffers and sorting.** A sorting function needs to operate on an arbitrary local array or a subrange without copying it. Keep the length with the view, check indexes and prevent a local borrow from escaping. See [#55](https://github.com/XRedMzK/cplek/issues/55).
+- [x] **Native borrowed buffers and sorting.** [The sorting example](examples/views.plek) operates on a checked mutable view of a local array. The compiler rejects escaping views and conflicting borrows, including indirect access to globals.
+- [ ] **Record the origin of a view.** The compiler carries an extra argument slot for D2 so diagnostics can point through nested views to the original declaration. A typed descriptor would keep the base, length and optional origin together.
 - [x] **Native loop control.** Counted ranges, `break` and `continue` are available in the standalone compiler. The [review guide](docs/reviewable-code.md) covers iteration and proposed contracts for the next features.
 - [ ] **Input and text construction.** Reporting a token requires writing individual bytes. Provide bounded text construction and input parsing with explicit failures. See [#57](https://github.com/XRedMzK/cplek/issues/57).
 - [x] **Native source ranges.** Duplicate declarations now report both names. A regression caught the difference between a symbol index and its token index. Escaped text retains its source width.
