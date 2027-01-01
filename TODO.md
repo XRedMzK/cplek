@@ -250,7 +250,8 @@ def process(data, limit=100, *, strict=True):
 - [x] **Narrow elements and layout.** [Record layout](docs/layout.md) specifies native slots and an explicit System V scalar representation. `alignof` and `offsetof` report byte units. Tests cover signed extension, short array strides, address alignment and field snapshots.
 - [x] **Native foreign imports.** [System V calls](docs/ffi.md) support explicit library names, integer registers, stack arguments and borrowed pointers. [Independent tests](tests/ffi.plek) also check alignment and narrow returns.
 - [ ] **Argument units in foreign calls.** In `bzero(&mut data[1], 2)` the length is a count of bytes. The pointer carries an element count that disappears at the boundary. Give wrappers a checked way to connect counts, strides and the remaining extent in both diagnostics and API snapshots.
-- [ ] **Foreign records and callbacks.** Test by-value record classification and callback register preservation with independent callers.
+- [x] **Foreign records.** [The ABI tests](tests/ffi.plek) exercise single and paired registers, spills, a hidden result pointer and by-value snapshots. `div` and `ldiv` provide independent results.
+- [ ] **Synchronous callbacks.** Check register preservation, stack limits and storage access with independent foreign callers.
 - [ ] **Layout in declarations.** `sizeof(Header)` is a known value inside functions, but a fixed array length still requires a decimal literal. Support checked compile-time expressions in lengths and global initializers. Diagnose cycles and retain source ranges.
 
 - [x] **Stale integer facts through aliases.** After `let p = &x` a write through `*p` can change the divisor `x`. The compiler now drops the old fact and retains runtime checks. [Regression](tests/programs/pointers.plek)

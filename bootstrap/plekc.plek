@@ -2549,6 +2549,13 @@ fn reserve_record(kind: i32) -> i32 {
 
 fn local_copy(kind: i32) -> i32 {
     let offset = reserve_record(kind)
+    let size = element_bytes(kind)
+    if size % 8 != 0 {
+        // Clear unused bytes of the final ABI slot before copying the value.
+        ins("48c785")
+        word(offset + size / 8 * 8)
+        word(0)
+    }
     ins("488dbd")
     word(offset)
     copy_record(kind, 1)
@@ -2739,8 +2746,8 @@ fn read_library() -> i32 {
 fn foreign_type(t: i32, kind: i32, mode: i32) {
     if mode == 1 || mode == 2 { foreign_error(t, "pass a pointer and a separate length instead of a view") }
     if kind == 0 || integer(kind) || kind == 2 { return }
-    if kind > record_base && c_layout[kind - record_base] != 0 && mode >= 3 { return }
-    foreign_error(t, "expected an integer, bool or pointer to compatible storage")
+    if kind > record_base && c_layout[kind - record_base] != 0 { return }
+    foreign_error(t, "expected an integer, bool, repr(C) record or pointer to compatible storage")
 }
 
 fn import_function(id: i32, library: i32) {
@@ -5201,30 +5208,103 @@ fn abi_scalar(kind: i32) {
     if kind == 1 || kind == 4 { ins("89c0") }
 }
 
+// Locations 0..5 denote registers. Negative locations encode a stack
+// offset as -1-offset. Classify a whole record before consuming registers.
+// A spilled pair leaves the last register available for a later scalar.
+var abi_place: i32[8192] = 0
+
+fn abi_size(kind: i32, mode: i32) -> i32 {
+    if mode != 0 || kind <= record_base { return 8 }
+    return align_up(element_bytes(kind), 8)
+}
+
+fn abi_result(id: i32) -> i32 { return 16 + 8 * arg_slots[id] }
+
+fn abi_classify(id: i32) -> i32 {
+    let reg = 0
+    if abi_size(types[id], 0) > 16 { reg = 1 }
+    let used = 0
+    for a in arg_start[id]..arg_start[id] + arity[id] {
+        let span = abi_size(arg_types[a], arg_mode[a])
+        if span <= 16 && reg + span / 8 <= 6 {
+            abi_place[a] = reg
+            reg += span / 8
+        } else {
+            abi_place[a] = -1 - used
+            used += span
+        }
+    }
+    return align_up(used, 16)
+}
+
+fn foreign_argument(id: i32, a: i32) {
+    let location = abi_place[a]
+    let kind = arg_types[a]
+    ins("488b85")
+    word(abi_result(id) - 8 * arg_slot[a])
+    if arg_mode[a] == 0 && kind > record_base {
+        // The caller already took a private, eight-byte-rounded snapshot.
+        let span = abi_size(kind, 0)
+        if location < 0 {
+            ins("4889c6488dbc24")
+            word(-1 - location)
+            ins("b9")
+            word(span)
+            ins("f3a4")
+        } else {
+            ins("4989c2498b02") // r10 = snapshot, rax = first eightbyte
+            abi_register(location)
+            if span == 16 {
+                ins("498b4208")
+                abi_register(location + 1)
+            }
+        }
+        return
+    }
+    if arg_mode[a] == 0 { abi_scalar(kind) }
+    if location < 0 {
+        ins("48898424")
+        word(-1 - location)
+    } else {
+        abi_register(location)
+    }
+}
+
 fn foreign_adapter(id: i32) {
     locations[id] = pc
+    let stack_bytes = abi_classify(id)
+    let result_size = abi_size(types[id], 0)
     ins("554889e54883e4f0") // push rbp, mov rbp,rsp, and rsp,-16
-    if arity[id] > 6 {
+    if stack_bytes > 0 {
         ins("4881ec")
-        word(align_up((arity[id] - 6) * 8, 16))
+        word(stack_bytes)
     }
     ins("4c39f4")
     stack_guard(names[id], 131, "E0206 STACK_LIMIT_EXCEEDED")
-    for i in 0..arity[id] {
-        let a = arg_start[id] + i
-        ins("488b85")
-        word(16 + 8 * (arg_slots[id] - arg_slot[a]))
-        if arg_mode[a] == 0 { abi_scalar(arg_types[a]) }
-        if i < 6 {
-            abi_register(i)
-        } else {
-            ins("48898424")
-            word(8 * (i - 6))
-        }
+    // Stack copies use rsi, rdi and rcx. Finish them before loading registers.
+    for a in arg_start[id]..arg_start[id] + arity[id] {
+        if abi_place[a] < 0 { foreign_argument(id, a) }
+    }
+    if result_size > 16 {
+        ins("488bbd") // hidden destination in rdi
+        word(abi_result(id))
+    }
+    for a in arg_start[id]..arg_start[id] + arity[id] {
+        if abi_place[a] >= 0 { foreign_argument(id, a) }
     }
     ins("ff1425") // call qword ptr [GOT slot]
     word(got_slot[id])
-    abi_scalar(types[id])
+    if types[id] > record_base {
+        ins("488bbd")
+        word(abi_result(id))
+        if result_size <= 16 {
+            ins("488907")
+            if result_size == 16 { ins("48895708") }
+        }
+        ins("4889f8") // C Plek returns the address of the result slot
+    } else {
+        abi_scalar(types[id])
+    }
     ins("c9c3")
 }
 
