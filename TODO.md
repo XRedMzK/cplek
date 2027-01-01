@@ -86,6 +86,64 @@ This group has no assigned priorities. The [view rules](docs/reviewable-code.md#
 | `no_std` | Partial in spirit. Programs can omit the standard import. There is no separate build profile. | Medium |
 | Cross-compilation | Missing | High |
 
+## Python feature backlog
+
+Use [C Plek v0.6.0](https://github.com/XRedMzK/cplek/releases/tag/v0.6.0) as the baseline. The Python examples describe behavior to consider for native C Plek. Keep static checking, explicit effects and precise source diagnostics as design constraints.
+
+### Expressions and calls
+
+| Python capability | C Plek in v0.6.0 | Priority |
+| --- | --- | --- |
+| List comprehensions | Missing | High |
+| Dictionary comprehensions | Missing | Medium |
+| Slicing | Partial through `view` with explicit start and end bounds | High |
+| Multiple assignment | Missing | Medium |
+| Tuple unpacking | Missing | High |
+| Keyword arguments | Missing | Medium |
+| Default arguments | Missing | Medium |
+| Named arguments | Missing | Medium |
+| Variadic arguments | Missing | Medium |
+| Decorators | Missing | Low |
+| Generators | Missing | High |
+| `with` context managers | Missing | High |
+| F-strings | Missing | High |
+| Pattern matching | Missing | High |
+
+### Collections and numeric types
+
+This group has no assigned priorities.
+
+| Capability | C Plek in v0.6.0 |
+| --- | --- |
+| Dynamic lists | Missing |
+| Dictionaries / hash maps | Experimental bounded `i32` map in [PR #49](https://github.com/XRedMzK/cplek/pull/49), outside the release |
+| Sets | Missing |
+| Tuples | Missing |
+| Dynamic arrays | Missing |
+| Deques | Missing |
+| Arbitrary-precision integers | Missing |
+| Complex numbers | Missing |
+| Decimal arithmetic | Missing |
+| Immutable collections | Missing |
+| Dynamic objects | Missing |
+
+### Function model
+
+Use this Python signature as a design and testing example.
+
+```python
+def process(data, limit=100, *, strict=True):
+    ...
+```
+
+- [ ] **Default arguments.** Allow `process(data)` to use both defaults. Define when default expressions are evaluated and how their types are checked.
+- [ ] **Named and keyword arguments.** Allow `process(data, limit=10)`. Diagnose unknown names, missing values and duplicate arguments at the call site.
+- [ ] **Keyword-only parameters.** Accept `process(data, strict=False)` and reject `process(data, 100, False)` because `strict` requires a name.
+- [ ] **Higher-order functions.** Support checked function parameters and return types, including callbacks passed to collection algorithms.
+- [ ] **Closures.** Specify capture, mutation and lifetime rules. Reject a capture that would outlive borrowed storage.
+- [ ] **Decorators.** Preserve signatures, source locations and contracts through checked wrappers.
+- [ ] **Generators.** Define suspension, resumption, early termination and cleanup of captured resources.
+
 ## Standard library
 
 - [ ] **Native sorting library.** Implement the algorithms in C Plek, starting with ascending in-place sorts over `mut view i32`. Support whole arrays and slices. Use the same calling convention for every algorithm and document stability, worst-case time and extra storage.
