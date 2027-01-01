@@ -1,0 +1,32 @@
+// Direct conversions only. Each object owns the rules for its operands.
+object @int {
+    storage: i32
+    convert i8 -> implicit
+    convert i16 -> implicit
+    convert u8 -> implicit
+    convert u16 -> implicit
+    convert i32 -> implicit
+    convert i64 -> checked
+}
+
+object @float {
+    storage: fp32
+    convert i8 -> implicit
+    convert i16 -> implicit
+    convert i32 -> implicit
+    convert u8 -> implicit
+    convert u16 -> implicit
+    convert u32 -> implicit
+    convert fp32 -> implicit
+    convert @int -> implicit
+}
+
+object @double {
+    storage: fp64
+    convert i32 -> implicit
+    convert u32 -> implicit
+    convert fp32 -> implicit
+    convert fp64 -> implicit
+    convert @int -> implicit
+    convert @float -> implicit
+}

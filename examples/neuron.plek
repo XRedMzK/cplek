@@ -1,0 +1,19 @@
+#import from <st-io> *
+#import from <st-bool> *
+
+fn relu(x: fp32) -> fp32 {
+    if x > 0.0 {
+        return x
+    }
+    return 0.0
+}
+
+fn neuron(x: fp32, y: fp32) -> fp32 {
+    let const bias: fp32 = -0.5
+    return relu(x * 0.75 + y * 0.25 + bias)
+}
+
+fn main() {
+    print(neuron(2.0, 1.0))
+    print(neuron(-2.0, 1.0))
+}

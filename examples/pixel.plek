@@ -1,0 +1,17 @@
+#import from <st-io> *
+
+object @pixel {
+    storage: u8
+    convert u16 -> checked
+
+    operator +(a: @pixel, b: @pixel) -> @pixel {
+        return saturating_add(a, b)
+    }
+}
+
+fn main() {
+    let a: @pixel = 250
+    let b: u16 = 10
+    let c: @pixel = a + b
+    print(c)
+}

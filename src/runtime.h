@@ -1,0 +1,247 @@
+// Shared by the compiler's constant evaluator and the generated program.
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+
+// 128 x 128 unsigned bits plus a sign. No intermediate can overflow here.
+typedef signed _BitInt(257) Wide;
+
+typedef struct {
+    const char *file;
+    unsigned line, column;
+} Site;
+
+typedef struct {
+    const char *name, *type;
+    Site declaration;
+} Origin;
+
+typedef struct {
+    Origin operand[2];
+} Sources;
+
+typedef struct {
+    const char *name;
+    int bits;
+    bool sign;
+} IntType;
+
+typedef struct {
+    IntType type;
+    char op;
+    Wide a, b, result;
+    bool zero;
+} Arithmetic;
+
+typedef struct {
+    Site at;
+    const char *code, *error, *message, *suggestion;
+    const char *expected, *received;
+    const Arithmetic *math;
+    Sources sources;
+} Diagnostic;
+
+#ifdef PLEKC_DRIVER
+extern bool p_json;
+extern unsigned p_level;
+#else
+static bool p_json;
+static unsigned p_level = 1;
+#endif
+
+static inline Wide p_min(IntType t) {
+    return t.sign ? -((Wide)1 << (t.bits - 1)) : 0;
+}
+
+static inline Wide p_max(IntType t) {
+    return ((Wide)1 << (t.bits - t.sign)) - 1;
+}
+
+// Requires space for 78 decimal digits, a sign and a terminator.
+static inline char *p_decimal(char buf[80], Wide n) {
+    char *end = buf + 79;
+    *end = 0;
+    bool negative = n < 0;
+    if (negative) n = -n;
+    do {
+        *--end = (char)('0' + n % 10);
+        n /= 10;
+    } while (n);
+    if (negative) *--end = '-';
+    return end;
+}
+
+static inline void p_quote(FILE *out, const char *s) {
+    fputc('"', out);
+    for (; *s; ++s) {
+        unsigned char c = (unsigned char)*s;
+        if (c == '"' || c == '\\') fprintf(out, "\\%c", c);
+        else if (c < 32) fprintf(out, "\\u%04x", c);
+        else fputc(c, out);
+    }
+    fputc('"', out);
+}
+
+static inline void p_detail(const char *key, const char *value) {
+    if (!value) return;
+    if (p_json) {
+        fprintf(stderr, ",\"%s\":", key);
+        p_quote(stderr, value);
+    } else {
+        fprintf(stderr, "  %s: %s\n", key, value);
+    }
+}
+
+static inline void p_sources(const Sources *sources) {
+    bool first = true;
+    for (unsigned i = 0; i < 2; ++i) {
+        const Origin *o = &sources->operand[i];
+        if (!o->name) continue;
+        Site at = o->declaration;
+        if (p_json) {
+            fputs(first ? ",\"sources\":[" : ",", stderr);
+            fprintf(stderr, "{\"operand\":%u,\"name\":\"%s\",\"type\":\"%s\",\"file\":",
+                    i, o->name, o->type);
+            p_quote(stderr, at.file);
+            fprintf(stderr, ",\"line\":%u,\"column\":%u}", at.line, at.column);
+        } else {
+            fprintf(stderr, "  %s: %s (%s:%u:%u)\n", o->name, o->type, at.file, at.line, at.column);
+        }
+        first = false;
+    }
+    if (p_json && !first) fputc(']', stderr);
+}
+
+static inline void p_math_details(const Arithmetic *m) {
+    char buf[5][80];
+    const char *lo = p_decimal(buf[0], p_min(m->type));
+    const char *hi = p_decimal(buf[1], p_max(m->type));
+    const char *a = p_decimal(buf[2], m->a);
+    const char *b = p_decimal(buf[3], m->b);
+    const char *result = p_decimal(buf[4], m->result);
+    Wide n = m->result < 0 ? ~m->result : m->result;
+    int bits = m->type.sign || m->result < 0;
+    while (n) {
+        n >>= 1;
+        ++bits;
+    }
+    if (!bits) bits = 1;
+    p_detail("target", m->type.name);
+    if (p_json) {
+        fprintf(stderr, ",\"operator\":\"%c\",\"operands\":[%s", m->op, a);
+        if (m->op != '=') fprintf(stderr, ",%s", b);
+        fprintf(stderr, "],\"min\":%s,\"max\":%s,\"write_blocked\":true", lo, hi);
+        if (!m->zero)
+            fprintf(stderr, ",\"result\":%s,\"required_bits\":%d", result, bits);
+    } else {
+        if (m->op == '=') fprintf(stderr, "  value: %s\n", a);
+        else fprintf(stderr, "  expression: %s %c %s\n", a, m->op, b);
+        if (!m->zero) fprintf(stderr, "  result: %s (%d bits)\n", result, bits);
+        fprintf(stderr, "  range: [%s, %s]\n  write_blocked: true\n", lo, hi);
+    }
+}
+
+[[noreturn]] static inline void p_fail(Diagnostic d) {
+    if (p_json) {
+        fprintf(stderr, "{\"code\":\"%s\",\"error\":\"%s\",\"file\":", d.code, d.error);
+        p_quote(stderr, d.at.file);
+        fprintf(stderr, ",\"line\":%u,\"column\":%u", d.at.line, d.at.column);
+    } else {
+        fprintf(stderr, "%s:%u:%u: %s %s\n", d.at.file, d.at.line, d.at.column, d.code, d.error);
+    }
+    if (p_level >= 1) {
+        p_detail("message", d.message);
+        p_detail("expected", d.expected);
+        p_detail("received", d.received);
+        p_detail("suggestion", d.suggestion);
+    }
+    if (p_level >= 2) {
+        p_sources(&d.sources);
+        if (d.math) p_math_details(d.math);
+    }
+    if (p_json) fputs("}\n", stderr);
+    exit(1);
+}
+
+enum { P_CHECKED, P_WRAP, P_SATURATE };
+
+static inline Wide p_math(Site at, IntType type, char op, int mode, Wide a, Wide b, Sources sources) {
+    Wide r = a;
+    bool zero = (op == '/' || op == '%') && !b;
+    if (!zero) {
+        switch (op) {
+        case '+': r = a + b; break;
+        case '-': r = a - b; break;
+        case '*': r = a * b; break;
+        case '/': r = a / b; break;
+        case '%': r = a % b; break;
+        case '=': break; // Range check on a literal or conversion
+        default: abort();
+        }
+        Wide lo = p_min(type), hi = p_max(type);
+        if (r >= lo && r <= hi) return r;
+        if (mode == P_SATURATE) return r < lo ? lo : hi;
+        if (mode == P_WRAP) {
+            Wide range = (Wide)1 << type.bits;
+            return r < lo ? r + range : r - range;
+        }
+    }
+
+    Arithmetic detail = {type, op, a, b, r, zero};
+    char message[256], buf[80];
+    if (zero)
+        snprintf(message, sizeof message, "Делитель равен нулю.");
+    else
+        snprintf(message, sizeof message, "Значение %s вне диапазона %.80s.", p_decimal(buf, r), type.name);
+    const char *fix = "Выберите тип с подходящим диапазоном и явно преобразуйте операнды до операции.";
+    if (zero) fix = "Проверьте делитель перед операцией.";
+    else if (!type.sign && r < 0) fix = "Для отрицательного результата используйте знаковый тип.";
+    else if (op == '+') fix = "Расширьте операнды до сложения или выберите wrapping_add либо saturating_add.";
+    p_fail((Diagnostic){.at = at, .code = zero ? "E0202" : "E0201",
+        .error = zero ? "DIVISION_BY_ZERO" : "INTEGER_OVERFLOW",
+        .message = message, .suggestion = fix, .math = &detail, .sources = sources});
+}
+
+typedef struct {
+    const uint32_t *chars;
+    size_t length;
+} PString;
+
+static inline void p_print_char(uint32_t c) {
+    if (c < 0x80) {
+        putchar((int)c);
+        return;
+    }
+    if (c < 0x800) putchar(0xc0 | (int)(c >> 6));
+    else {
+        if (c < 0x10000) putchar(0xe0 | (int)(c >> 12));
+        else {
+            putchar(0xf0 | (int)(c >> 18));
+            putchar(0x80 | (int)((c >> 12) & 63));
+        }
+        putchar(0x80 | (int)((c >> 6) & 63));
+    }
+    putchar(0x80 | (int)(c & 63));
+}
+
+static inline void p_print_str(PString s) {
+    for (size_t i = 0; i < s.length; ++i) p_print_char(s.chars[i]);
+    putchar('\n');
+}
+
+static inline void p_print_int(Wide value) {
+    char buf[80];
+    puts(p_decimal(buf, value));
+}
+
+static inline void p_print_float(double x, int bits) {
+    char text[64];
+    int digits = bits == 32 ? 7 : 15;
+    for (;;) {
+        snprintf(text, sizeof text, "%.*g", digits, x);
+        if (digits >= 17 || (bits == 32 ? strtof(text, NULL) : strtod(text, NULL)) == x)
+            break;
+        ++digits;
+    }
+    puts(text);
+}

@@ -1,0 +1,5 @@
+[package standard]
+#import from <st-io> *
+#import from <st-bool> *
+#import from <st-string> *
+#import from <st-numeric> *

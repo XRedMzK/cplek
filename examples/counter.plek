@@ -1,0 +1,10 @@
+#import from [standard] *
+
+var counter: u32 = 0
+
+fn main() {
+    while counter < 3 {
+        print(counter)
+        counter += 1
+    }
+}
