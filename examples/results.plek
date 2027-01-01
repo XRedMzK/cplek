@@ -1,0 +1,25 @@
+#import from [standard] *
+
+enum DivisionError { Zero, Overflow }
+
+fn divide(a: i32, b: i32) -> i32 or DivisionError
+    ensures b != 0 || is_variant(result, Err)
+{
+    if b == 0 { return Err(DivisionError.Zero) }
+    if a == -2147483648 && b == -1 { return Err(DivisionError.Overflow) }
+    return Ok(a / b)
+}
+
+fn show(a: i32, b: i32) {
+    let outcome = divide(a, b)
+    switch outcome {
+        case Ok(n) { print(n) }
+        case Err(reason) { print(reason) }
+    }
+}
+
+fn main() {
+    show(12, 0)
+    show(-2147483648, -1)
+    show(-3, 3)
+}

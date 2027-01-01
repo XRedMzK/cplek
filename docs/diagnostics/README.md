@@ -69,6 +69,10 @@ E0134 (`INVALID_SWITCH`) rejects an unsupported selector or a non-final default.
 
 E0137 (`INVALID_UNION`) rejects empty declarations, recursive payloads and invalid `is_variant` operands. E0138 (`UNION_ACCESS`) covers direct member access, unbound payloads and catch-all branches. E0139 (`UNKNOWN_ALTERNATIVE`) identifies an unknown name. At D2, E0138, E0139 and incomplete [union switches](../unions.md) include `union`, `union_declaration` and `alternatives` in declaration order. Each alternative gives its name and tag. An alternative with a payload also has a type, offset and size. An attempted member name appears in `variant`.
 
+## Checked results
+
+E0140 (`UNHANDLED_RESULT`) points to the local binding or operation that lost a [checked result](../results.md). At D2, `handling_context` distinguishes an ignored call (`discard`), a `tag_test`, `scope_end`, `return`, `break` or `continue`. `handling_site` locates that exit or use. `union` gives the type pair, `union_declaration` locates the `or` token in the producing signature and `alternatives` describes both payloads. Missing arms use E0135 with `Ok` or `Err` in `missing`.
+
 ## Foreign call diagnostics
 
 An [external call](../ffi.md) outside `unsafe` reports E0128. Unsupported declarations and callback mismatches report E0131 (`INVALID_FFI`). For incompatible callback signatures, D1 and D2 include `expected` and `received` in the same spelling used by `plekc api`. D2 also identifies the parameter of the foreign function in `expected_declaration` and the supplied C Plek function in `received_declaration`. When parameter types or mutability differ, `callback_parameter` is the zero-based index of the first mismatch. For a result type or arity mismatch there is no such index. A dynamic loader failure before entry is reported by the host.

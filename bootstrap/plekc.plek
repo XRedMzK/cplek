@@ -77,13 +77,13 @@ var depth: i32 = 0
 // Type IDs are 0 void, 1 i32, 2 bool, 3 str, 4 u32, 5 u8, 6 u16,
 // 7 i8, 8 i16, 9 char, 10 i64, 11 u64. Records have nominal IDs.
 var const record_base: i32 = 32
-var field_start: i32[4097] = 0
-var field_count: i32[4097] = 0
+var field_start: i32[8193] = 0
+var field_count: i32[8193] = 0
 var field_token: i32[4096] = 0
-var field_type: i32[4096] = 0
-var field_offset: i32[4096] = 0
-var record_bytes: i32[4097] = 0
-var record_alignment: i32[4097] = 0
+var field_type: i32[12288] = 0
+var field_offset: i32[12288] = 0
+var record_bytes: i32[8193] = 0
+var record_alignment: i32[8193] = 0
 var c_layout: i32[4097] = 0
 // Each active initializer stores its field tokens. Restore the outer
 // markers when a field expression constructs another value of this type.
@@ -408,6 +408,7 @@ fn deliver() {
 }
 
 fn type_name(kind: i32) -> str {
+    if checked_result(kind) { return result_spelling(result_token[kind - record_base - symbol_limit]) }
     if kind < 0 {
         let t = names[-kind]
         return text_from(source[first[t]..last[t]])
@@ -957,7 +958,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
         if uncovered_kind != 0 { missing_arms(false) }
         if failed_union != 0 {
             message(" ")
-            emit_name(names[failed_union])
+            message(type_name(record_base + failed_union))
             if failed_variant != 0 {
                 message(".")
                 emit_name(failed_variant)
@@ -1023,6 +1024,14 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             if uncovered_kind < 0 { enum_header(-uncovered_kind) }
             if tagged(uncovered_kind) { union_details(uncovered_kind - record_base) }
             if failed_union != 0 { union_details(failed_union) }
+            if result_exit != 0 {
+                next_key("handling_context")
+                json_string(result_context)
+                next_key("handling_site")
+                message("{")
+                json_position(result_exit)
+                message("}")
+            }
             if failed_enum != 0 {
                 enum_header(failed_enum)
                 if failed_variant != 0 {
@@ -2458,6 +2467,7 @@ fn bind(t: i32, kind: i32) -> i32 {
     if symbols >= 4096 { limit("symbol limit") }
     symbols = symbols + 1
     hidden[symbols] = 0
+    unhandled[symbols] = false
     fixed[symbols] = 0
     pointed[symbols] = 0
     addressed[symbols] = 0
@@ -2928,8 +2938,169 @@ fn enum_fill(kind: i32, destination: i32, n: i32) {
 
 // A tagged union has one 32-bit discriminator and one shared, aligned
 // payload. The layout table also drives copies, views and API reports.
-var tagged_layout: bool[4097] = false
+var tagged_layout: bool[8193] = false
 var failed_union: i32 = 0
+
+// A function with a checked result owns one synthetic layout beyond
+// the ordinary symbol namespace. Equal pairs can be forwarded across
+// functions, even when their return type declarations are in other files.
+var const symbol_limit: i32 = 4096
+var result_token: i32[4097] = 0
+var result_text: i32[262149] = 0
+var result_source: i32 = 0
+var has_results: bool = false
+
+fn checked_result(kind: i32) -> bool { return kind > record_base + symbol_limit }
+
+fn result_spelling(t: i32) -> str {
+    // Normalize whitespace and comments around the contextual 'or'.
+    let n = 0
+    for i in t - 1..t + 2 {
+        if i != t - 1 {
+            result_text[n] = 32
+            n += 1
+        }
+        for j in first[i]..last[i] {
+            result_text[n] = source[j]
+            n += 1
+        }
+    }
+    return text_from(result_text[0..n])
+}
+
+fn result_layout(id: i32) {
+    let layout = symbol_limit + id
+    let f = 4096 + (id - 1) * 2
+    field_start[layout] = f
+    field_count[layout] = 2
+    field_type[f] = types[id]
+    result_token[id] = pos - 1
+    field_type[f + 1] = layout_type()
+    union_layout(layout)
+    types[id] = record_base + layout
+    has_results = true
+}
+
+fn result_matches(kind: i32, success: i32, failure: i32) -> bool {
+    if !checked_result(kind) { return false }
+    let f = field_start[kind - record_base]
+    return field_type[f] == success && field_type[f + 1] == failure
+}
+
+var result_exit: i32 = 0
+var result_context: str = ""
+
+fn result_error(t: i32, kind: i32, site: i32, context: str) {
+    result_exit = site
+    result_context = context
+    failed_union = kind - record_base
+    problem(t, "E0140", "UNHANDLED_RESULT", "handle Ok and Err in a switch or forward the result")
+}
+
+fn result_alternative(layout: i32, t: i32) -> i32 {
+    if matches(t, "Ok") { return field_start[layout] }
+    if matches(t, "Err") { return field_start[layout] + 1 }
+    failed_union = layout
+    failed_variant = t
+    problem(t, "E0139", "UNKNOWN_ALTERNATIVE", "expected Ok or Err")
+    return 0
+}
+
+fn alternative_name(layout: i32, f: i32, qualified: bool) {
+    if layout > symbol_limit {
+        if f == field_start[layout] { message("Ok") } else { message("Err") }
+        return
+    }
+    if qualified {
+        emit_name(names[layout])
+        message(".")
+    }
+    emit_name(field_token[f])
+}
+
+// A pending local must be handled along every reachable path that
+// leaves its scope. At a join, keep the union of pending obligations
+// on paths that reach it. A return has no edge to the next statement.
+var unhandled: bool[4097] = false
+var path_count: i32 = 0
+var path_symbols: i32[129] = 0
+var path_before: bool[528513] = false
+var path_after: bool[528513] = false
+var break_path: i32 = 0
+var continue_path: i32 = 0
+
+fn check_results(outer: i32, site: i32, context: str) {
+    if !has_results { return }
+    for i in outer + 1..symbols + 1 {
+        if unhandled[i] { result_error(names[i], types[i], site, context) }
+    }
+}
+
+fn begin_paths() -> i32 {
+    if !has_results { return 0 }
+    path_count += 1
+    let level = path_count
+    path_symbols[level] = symbols
+    let base = level * 4097
+    for i in globals + 1..symbols + 1 {
+        path_before[base + i] = unhandled[i]
+        path_after[base + i] = false
+    }
+    return level
+}
+
+fn add_path(level: i32) {
+    if level == 0 { return }
+    let base = level * 4097
+    for i in globals + 1..path_symbols[level] + 1 {
+        if unhandled[i] { path_after[base + i] = true }
+    }
+}
+
+fn restart_path(level: i32) {
+    if level == 0 { return }
+    let base = level * 4097
+    for i in globals + 1..path_symbols[level] + 1 {
+        unhandled[i] = path_before[base + i]
+    }
+}
+
+fn finish_paths(level: i32) {
+    if level == 0 { return }
+    let base = level * 4097
+    for i in globals + 1..path_symbols[level] + 1 {
+        unhandled[i] = path_after[base + i]
+    }
+    path_count -= 1
+}
+
+fn result_binding(t: i32, kind: i32) {
+    let id = bind(t, kind)
+    unhandled[result_source] = false
+    unhandled[id] = true
+    fixed[id] = 1
+    locations[id] = local_copy(kind)
+}
+
+fn return_value(wanted: i32) {
+    if !checked_result(wanted) {
+        require_type(typed(1, wanted), wanted)
+        return
+    }
+    let layout = wanted - record_base
+    let t = pos
+    if (at("Ok") || at("Err")) && matches(pos + 1, "(") {
+        pos += 1
+        union_construct(layout, result_alternative(layout, t), reserve_record(wanted))
+        return
+    }
+    let actual = typed(1, wanted)
+    let f = field_start[layout]
+    if !result_matches(actual, field_type[f], field_type[f + 1]) {
+        require_at(t, actual, wanted)
+    }
+    unhandled[result_source] = false
+}
 
 fn tagged(kind: i32) -> bool {
     return kind > record_base && tagged_layout[kind - record_base]
@@ -2951,6 +3122,7 @@ fn union_field(layout: i32, t: i32) -> i32 {
 }
 
 fn union_label(layout: i32) -> i32 {
+    if layout > symbol_limit { return result_alternative(layout, identifier()) }
     let t = pos
     let id = find(t)
     if !tagged_layout[id] { union_problem(t, layout, "expected a qualified union alternative") }
@@ -3017,7 +3189,9 @@ fn union_alternatives(id: i32) {
         if f != field_start[id] { message(",") }
         message("{")
         key("name")
-        quoted_name(field_token[f])
+        diagnostic_byte(34)
+        alternative_name(id, f, false)
+        diagnostic_byte(34)
         next_key("tag")
         decimal(f - field_start[id])
         if field_type[f] != 0 {
@@ -3035,10 +3209,14 @@ fn union_alternatives(id: i32) {
 
 fn union_details(id: i32) {
     next_key("union")
-    quoted_name(names[id])
+    json_string(type_name(record_base + id))
     next_key("union_declaration")
     message("{")
-    json_position(names[id])
+    if id > symbol_limit {
+        json_position(result_token[id - symbol_limit])
+    } else {
+        json_position(names[id])
+    }
     message("}")
     if failed_variant != 0 {
         next_key("variant")
@@ -3070,6 +3248,7 @@ fn union_snapshot(id: i32) {
 fn variant_test(t: i32) -> i32 {
     need_bool()
     let kind = expression(1)
+    if checked_result(kind) && predicate == 0 { result_error(t, kind, t, "tag_test") }
     if !tagged(kind) { problem(t, "E0137", "INVALID_UNION", "is_variant expects a union") }
     let layout = kind - record_base
     expect(",")
@@ -3592,7 +3771,13 @@ fn signature(library: i32) {
     }
     expect(")")
     arity[id] = arguments - arg_start[id]
-    if eat("->") { types[id] = layout_type() }
+    if eat("->") {
+        types[id] = layout_type()
+        if eat("or") {
+            if library != 0 { foreign_error(pos - 1, "checked outcomes use the native calling convention") }
+            result_layout(id)
+        }
+    }
     if library != 0 {
         import_function(id, library)
         end_line()
@@ -4008,6 +4193,14 @@ fn api_snapshot() {
             if enums[id].count != 0 { enum_snapshot(id) } else { api_range(api_start[id], api_end[id]) }
         }
         if json && field_count[id] != 0 { api_layout(id) }
+        if json && checked_result(types[id]) {
+            next_key("outcome")
+            message("{")
+            key("must_handle")
+            message("true")
+            api_layout(types[id] - record_base)
+            message("}")
+        }
         if !json { message("\n") }
         if bodies[id] > 0 {
             let next = api_clauses(bodies[id], "requires")
@@ -4874,6 +5067,7 @@ fn pointer_origin(id: i32) -> i32 {
 }
 
 fn pointer_permission(t: i32, id: i32, mode: i32) {
+    if checked_result(types[id]) { pointer_error(t, "handle a result before borrowing its payload") }
     if enums[id].count != 0 || field_count[id] != 0 || bodies[id] != 0 {
         pointer_error(t, "expected the address of a stored value")
     }
@@ -5427,6 +5621,7 @@ fn primary(hint: i32) -> i32 {
     pos = pos + 1
     if !star && eat("(") {
         let kind = call(t)
+        if checked_result(kind) { result_source = 0 }
         operand_id = 0
         if number_type(t) == 0 && !layout_query(builtin(t)) && (kind >= 0 || enums[find(t)].count == 0) { known = 0 }
         return project(kind)
@@ -5465,6 +5660,7 @@ fn primary(hint: i32) -> i32 {
     let value_kind = subscript(id, 1, star)
     operand_id = 0
     if value_kind > record_base {
+        if checked_result(value_kind) { result_source = id }
         known = 0
         return value_kind
     }
@@ -5985,6 +6181,18 @@ fn local_binding() {
             return
         }
         annotation = layout_type()
+        if eat("or") {
+            let at_or = pos - 1
+            let failure = layout_type()
+            expect("=")
+            let start = pos
+            let actual = expression(1)
+            if !result_matches(actual, annotation, failure) {
+                report(start, "E0102", "TYPE_MISMATCH", "Types do not match.", result_spelling(at_or), type_name(actual))
+            }
+            result_binding(t, actual)
+            return
+        }
     }
     if annotation == 0 && at("=") && pos < tokens && matches(pos + 1, "&") {
         pos += 1
@@ -6022,6 +6230,10 @@ fn local_binding() {
     let kind = typed(1, annotation)
     if kind == 0 { problem(t, "E0116", "VALUE_REQUIRED", "initializer has no value") }
     if annotation != 0 { require_at(start, kind, annotation) }
+    if checked_result(kind) {
+        result_binding(t, kind)
+        return
+    }
     let id = bind(t, kind)
     if immutable { fixed[id] = 1 }
     if kind > record_base {
@@ -6046,7 +6258,9 @@ fn assign_or_call() {
     let t = pos
     pos = pos + 1
     if !star && eat("(") {
-        require_type(call(t), 0)
+        let result_kind = call(t)
+        if checked_result(result_kind) { result_error(t, result_kind, t, "discard") }
+        require_type(result_kind, 0)
     } else {
         let id = lookup(t)
         let kind = subscript(id, 2, star)
@@ -6152,9 +6366,7 @@ fn missing_arms(json: bool) {
             } else {
                 if tagged(kind) {
                     let layout = kind - record_base
-                    emit_name(names[layout])
-                    message(".")
-                    emit_name(field_token[field_start[layout] + i])
+                    alternative_name(layout, field_start[layout] + i, true)
                 } else {
                     if i == 0 { message("false") } else { message("true") }
                 }
@@ -6235,6 +6447,7 @@ fn end_breaks(outer: i32, saved: i32) {
 fn selection() -> bool {
     let t = pos - 1
     let kind = expression(1)
+    if checked_result(kind) { unhandled[result_source] = false }
     let selected = 0
     if tagged(kind) {
         // Keep the address for the matching arm. No user expressions run
@@ -6252,6 +6465,8 @@ fn selection() -> bool {
     let outer = label_count
     let exits = break_count
     let saved = break_symbols
+    let previous_path = break_path
+    break_path = begin_paths()
     break_symbols = symbols
     let fallback = false
     while !at("}") {
@@ -6280,7 +6495,11 @@ fn selection() -> bool {
             }
         }
         forget_mutable()
-        if !block() { exit_jump() }
+        if !block() {
+            add_path(break_path)
+            exit_jump()
+        }
+        restart_path(break_path)
         symbols = outer_symbols
         if no != 0 { resolve(no) }
     }
@@ -6296,21 +6515,31 @@ fn selection() -> bool {
     }
     // A normal arm exit and an explicit break both reach the next statement.
     let transfers = break_count == exits
+    finish_paths(break_path)
+    break_path = previous_path
     end_breaks(exits, saved)
     return transfers
 }
 
 // Breaks belong to the closest loop or switch. A continue belongs to
 // the closest loop and may need a forward jump to a do/while test.
-record OuterLoop { next: i32, locals: i32, break_scope: i32, exits: i32 }
+record OuterLoop {
+    next: i32, locals: i32, break_scope: i32, exits: i32,
+    on_break: i32, on_continue: i32
+}
 var advances: i32[65536] = 0
 var advance_count: i32 = 0
 
 fn begin_loop(repeat: i32) -> OuterLoop {
     let saved = OuterLoop {
         next: loop_next, locals: loop_symbols,
-        break_scope: break_symbols, exits: break_count
+        break_scope: break_symbols, exits: break_count,
+        on_break: break_path, on_continue: continue_path
     }
+    break_path = begin_paths()
+    continue_path = break_path
+    // A pre-test loop might run zero times.
+    if repeat >= 0 { add_path(break_path) }
     loop_symbols = symbols
     break_symbols = symbols
     loop_next = repeat
@@ -6318,6 +6547,9 @@ fn begin_loop(repeat: i32) -> OuterLoop {
 }
 
 fn end_loop(saved: OuterLoop) {
+    finish_paths(break_path)
+    break_path = saved.on_break
+    continue_path = saved.on_continue
     end_breaks(saved.exits, saved.break_scope)
     loop_next = saved.next
     loop_symbols = saved.locals
@@ -6340,6 +6572,7 @@ fn post_test_loop() -> bool {
     let transfers = block()
     // The test is still type-checked after an unconditional transfer.
     // Only a body that returns on every path can guarantee a return.
+    if !transfers { add_path(break_path) }
     let returns = transfers && break_count == saved.exits && advance_count == outer
     expect("while")
     if advance_count > outer { forget_mutable() }
@@ -6396,18 +6629,25 @@ fn control(loop: bool) -> bool {
     }
     ins("85c00f84")
     let no = hole()
+    let paths = begin_paths()
     let yes_returns = block()
+    if !yes_returns { add_path(paths) }
+    restart_path(paths)
     forget_mutable()
     if eat("else") {
         ins("e9")
         let end = hole()
         resolve(no)
         let no_returns = block()
+        if !no_returns { add_path(paths) }
+        finish_paths(paths)
         forget_mutable()
         resolve(end)
         if yes_returns { return no_returns }
         return false
     }
+    add_path(paths)
+    finish_paths(paths)
     resolve(no)
     return false
 }
@@ -6453,9 +6693,10 @@ fn statement() -> bool {
         return false
     }
     if eat("return") {
+        let site = pos - 1
         if types[current] != 0 {
             if line_of[pos - 1] != line_of[pos] { problem(pos - 1, "E0107", "INVALID_RETURN", "expected return value") }
-            require_type(typed(1, types[current]), types[current])
+            return_value(types[current])
             if types[current] > record_base {
                 ins("488bbd")
                 word(16 + 8 * arg_slots[current])
@@ -6464,6 +6705,7 @@ fn statement() -> bool {
             if post != 0 { postconditions() }
         }
         end_line()
+        check_results(globals + arity[current], site, "return")
         release_scope(globals + arity[current])
         leave_function()
         return true
@@ -6475,6 +6717,8 @@ fn statement() -> bool {
     if eat("switch") { return selection() }
     if eat("break") {
         if break_symbols < 0 { problem(pos - 1, "E0012", "INVALID_SCOPE", "break outside a loop or switch") }
+        check_results(break_symbols, pos - 1, "break")
+        add_path(break_path)
         release_scope(break_symbols)
         exit_jump()
         end_line()
@@ -6482,6 +6726,8 @@ fn statement() -> bool {
     }
     if eat("continue") {
         if loop_next == 0 { problem(pos - 1, "E0012", "INVALID_SCOPE", "continue outside a loop") }
+        check_results(loop_symbols, pos - 1, "continue")
+        add_path(continue_path)
         release_scope(loop_symbols)
         if loop_next < 0 {
             ins("e9")
@@ -6514,7 +6760,10 @@ fn block() -> bool {
         returns = statement()
     }
     pos = pos + 1
-    if !returns { release_scope(outer) }
+    if !returns {
+        check_results(outer, pos - 1, "scope_end")
+        release_scope(outer)
+    }
     symbols = outer
     depth = depth - 1
     return returns
