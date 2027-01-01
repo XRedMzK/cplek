@@ -63,11 +63,12 @@ struct Variable {
     Expr *init;
     bool constant, global, known;
     Wide value;
-    unsigned id;
+    unsigned id, length;
     Variable *next, *outer;
 };
 
-typedef enum { LITERAL, NAME, NEGATE, BINARY, CALL, CAST, PRINT } ExprKind;
+typedef enum { READ_BYTE, WRITE_BYTE, WRITE_ERROR_BYTE, EXIT_PROCESS, STR_LEN, CODE_AT } Builtin;
+typedef enum { LITERAL, NAME, NEGATE, BINARY, CALL, CAST, PRINT, INDEX, BUILTIN } ExprKind;
 struct Expr {
     ExprKind kind;
     Token token;
@@ -87,7 +88,7 @@ typedef enum { LET, ASSIGN, RETURN, EVAL, IF, WHILE } StmtKind;
 struct Stmt {
     StmtKind kind;
     Token token;
-    Expr *expr;
+    Expr *expr, *index;
     Variable *var;
     Stmt *body, *otherwise, *next;
 };

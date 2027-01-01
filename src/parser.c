@@ -95,7 +95,11 @@ static Expr *primary(Parser *p) {
     } else {
         if (p->token.kind != IDENT && p->token.kind != OBJECT_ID) expected(p, "выражение");
         type_name(p);
-        if (accept(p, "(")) {
+        if (accept(p, "[")) {
+            e->kind = INDEX;
+            e->left = expression(p, 0);
+            expect(p, "]");
+        } else if (accept(p, "(")) {
             e->kind = CALL;
             Expr **next = &e->left;
             if (!is(p, ")")) {
@@ -145,6 +149,17 @@ static Variable *binding(Parser *p, bool global) {
     if (global || is(p, ":")) {
         expect(p, ":");
         v->annotation = type_name(p);
+        if (accept(p, "[")) {
+            if (!global || v->constant || p->token.kind != NUMBER)
+                error(v->name.at, "E0121", "INVALID_BUFFER",
+                      "Буфер объявляется через var с постоянным размером.", NULL);
+            Token size = take(p);
+            unsigned long count = strtoul(size.text, NULL, 10);
+            if (!count || count > 1048576)
+                error(size.at, "E0121", "INVALID_BUFFER", "Размер буфера вне диапазона 1..1048576.", NULL);
+            v->length = (unsigned)count;
+            expect(p, "]");
+        }
     }
     expect(p, "=");
     v->init = expression(p, 0);
@@ -183,7 +198,10 @@ static Stmt *statement(Parser *p) {
         s->expr = lhs;
         if (is(p, "=") || is(p, "+=") || is(p, "-=") || is(p, "*=") ||
             is(p, "/=") || is(p, "%=")) {
-            if (lhs->kind != NAME) expected(p, "имя переменной слева от присваивания");
+            if (lhs->kind == INDEX) {
+                if (!is(p, "=")) expected(p, "=");
+                s->index = lhs->left;
+            } else if (lhs->kind != NAME) expected(p, "имя переменной слева от присваивания");
             s->kind = ASSIGN;
             s->token = lhs->token;
             Token op = take(p);

@@ -236,6 +236,36 @@ typedef struct {
     size_t length;
 } PString;
 
+static inline size_t p_index(Site at, int32_t index, size_t length) {
+    if (index >= 0 && (size_t)index < length) return (size_t)index;
+    char message[160];
+    snprintf(message, sizeof message, "Индекс %d вне диапазона при длине %zu.", index, length);
+    p_fail((Diagnostic){.at = at, .code = "E0204", .error = "INDEX_OUT_OF_BOUNDS",
+        .message = message, .suggestion = "Проверьте, что 0 <= индекс < длина."});
+}
+
+static inline int32_t p_read_byte(Site at) {
+    int byte = getchar();
+    if (byte != EOF) return byte;
+    if (feof(stdin)) return -1;
+    p_fail((Diagnostic){.at = at, .code = "E0304", .error = "STREAM_IO",
+        .message = "Не удалось прочитать байт."});
+}
+
+static inline unsigned p_byte(Site at, int32_t value) {
+    return (unsigned)p_math(at, (IntType){"u8", 8, false}, '=', P_CHECKED, value, 0, (Sources){0});
+}
+
+static inline void p_write_byte(Site at, FILE *out, int32_t value) {
+    if (fputc((int)p_byte(at, value), out) == EOF || fflush(out))
+        p_fail((Diagnostic){.at = at, .code = "E0304", .error = "STREAM_IO",
+            .message = "Не удалось записать байт."});
+}
+
+static inline int32_t p_code_at(Site at, PString s, int32_t index) {
+    return (int32_t)s.chars[p_index(at, index, s.length)];
+}
+
 static inline void p_print_char(uint32_t c) {
     if (c < 0x80) {
         putchar((int)c);

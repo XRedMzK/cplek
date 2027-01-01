@@ -99,6 +99,12 @@ The [error schema](docs/diagnostics/error.schema.json) covers all three levels. 
 - **Arithmetic** supports `+`, `-`, `*`, `/`, integer remainder `%`, comparisons and compound assignment. Integer division truncates toward zero. The compiler checks known integer values statically. Generated code checks dynamic operations for overflow, division by zero and out-of-range conversions.
 - **Conversions** such as `u16(a)` and `fp64(x)` work between integers, from integers to floating point and from `fp32` to `fp64`. Floating-point operations can round and do not use the integer overflow rules.
 
+### Buffers, strings and streams
+
+Use `var data: i32[1024] = 0` for a global buffer of 1024 zeroes. Its length must be an integer literal from 1 to 1,048,576. Reads (`data[i]`) and writes (`data[i] = value`) take a zero-based `i32` index. A write evaluates and bounds-checks the index once, before the value. Out-of-bounds access raises `E0204`. Only individual elements can be passed as values.
+
+In `st-string`, `str_len(s)` counts Unicode scalar values and `code_at(s, i)` returns one scalar value by zero-based index. Both return `i32`. In `st-io`, `read_byte()` returns an `i32` from stdin (0–255) or −1 at EOF. Use `write_byte(n)` for stdout and `write_error_byte(n)` for stderr. Neither adds a newline. Use `exit_process(n)` to terminate. Bytes and exit codes take an `i32` from 0 to 255. Stream errors raise `E0304`.
+
 ### Function contracts
 
 The [division example](examples/contracts.plek) checks the divisor on entry and the quotient on return. Import `<st-bool>` or `[standard]` for the predicates.
@@ -141,7 +147,7 @@ The core supports functions and numeric computation without imports. Select indi
 
 | Import | Provides |
 | --- | --- |
-| `#import from <st-io> *` | `print(value)` with a trailing newline |
+| `#import from <st-io> *` | `print(value)` with a trailing newline and byte I/O |
 | `#import from <st-bool> *` | `bool`, `true`, `false`, comparisons and conditions |
 | `#import from <st-string> *` | Unicode `char` and immutable strings of characters, `str` |
 | `#import from <st-numeric> *` | `@int` backed by `i32`, `@float` by `fp32`, and `@double` by `fp64` |

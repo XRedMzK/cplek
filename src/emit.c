@@ -88,14 +88,14 @@ static void expression(Emitter *gen, Expr *e) {
     FILE *out = gen->out;
     if (!e->known) {
         switch (e->kind) {
-        case CALL:
+        case CALL: case BUILTIN:
             for (Expr *arg = e->left; arg; arg = arg->next) expression(gen, arg);
             break;
         case BINARY:
             expression(gen, e->left);
             expression(gen, e->right);
             break;
-        case CAST: case NEGATE: case PRINT:
+        case CAST: case NEGATE: case PRINT: case INDEX:
             expression(gen, e->left);
             break;
         case NAME: case LITERAL: break;
@@ -114,6 +114,36 @@ static void expression(Emitter *gen, Expr *e) {
     } else switch (e->kind) {
     case LITERAL: emit_literal(out, e); break;
     case NAME: fprintf(out, "v%u", e->var->id); break;
+    case INDEX:
+        fprintf(out, "v%u[p_index(", e->var->id);
+        site(out, e->token.at);
+        fprintf(out, ",t%u,%u)]", e->left->id, e->var->length);
+        break;
+    case BUILTIN:
+        switch ((Builtin)e->mode) {
+        case READ_BYTE:
+            fputs("p_read_byte(", out);
+            site(out, e->token.at);
+            fputc(')', out);
+            break;
+        case WRITE_BYTE: case WRITE_ERROR_BYTE:
+            fputs("p_write_byte(", out);
+            site(out, e->token.at);
+            fprintf(out, ",%s,t%u)", e->mode == WRITE_BYTE ? "stdout" : "stderr", e->left->id);
+            break;
+        case EXIT_PROCESS:
+            fputs("exit((int)p_byte(", out);
+            site(out, e->token.at);
+            fprintf(out, ",t%u))", e->left->id);
+            break;
+        case STR_LEN: fprintf(out, "(int32_t)t%u.length", e->left->id); break;
+        case CODE_AT:
+            fputs("p_code_at(", out);
+            site(out, e->token.at);
+            fprintf(out, ",t%u,t%u)", e->left->id, e->left->next->id);
+            break;
+        }
+        break;
     case NEGATE:
         if (e->type->kind == INTEGER) math_call(out, e, '-');
         else fprintf(out, "-t%u", e->left->id);
@@ -143,6 +173,7 @@ static void expression(Emitter *gen, Expr *e) {
 }
 
 static void init(Emitter *gen, Variable *v) {
+    if (v->length) return; // Static storage is zero-initialized.
     expression(gen, v->init);
     if (!v->global) fprintf(gen->out, "%s ", ctype(v->type));
     fprintf(gen->out, "v%u = t%u;\n", v->id, v->init->id);
@@ -154,8 +185,16 @@ static void block(Emitter *gen, Stmt *s) {
         switch (s->kind) {
         case LET: init(gen, s->var); break;
         case ASSIGN:
+            if (s->index) {
+                expression(gen, s->index);
+                fprintf(out, "size_t i%u = p_index(", s->index->id);
+                site(out, s->token.at);
+                fprintf(out, ",t%u,%u);\n", s->index->id, s->var->length);
+            }
             expression(gen, s->expr);
-            fprintf(out, "v%u = t%u;\n", s->var->id, s->expr->id);
+            fprintf(out, "v%u", s->var->id);
+            if (s->index) fprintf(out, "[i%u]", s->index->id);
+            fprintf(out, " = t%u;\n", s->expr->id);
             break;
         case RETURN:
             if (s->expr) {
@@ -230,8 +269,11 @@ void emit(FILE *out, Program *program) {
     Emitter gen = {.out = out};
     fputs(runtime, out);
     fputs("\n// C Plek program\n", out);
-    for (Variable *v = program->globals; v; v = v->next)
-        fprintf(out, "static %s v%u;\n", ctype(v->type), v->id);
+    for (Variable *v = program->globals; v; v = v->next) {
+        fprintf(out, "static %s v%u", ctype(v->type), v->id);
+        if (v->length) fprintf(out, "[%u]", v->length);
+        fputs(";\n", out);
+    }
     for (Function *f = program->functions; f; f = f->next) {
         signature(out, f);
         fputs(";\n", out);

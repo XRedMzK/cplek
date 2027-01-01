@@ -38,7 +38,8 @@ static bool evaluate(const Expr *e, const Variable *param, const Expr *arg, Valu
     }
     // Leave calls, overloaded operators and floating-point calculations to
     // the generated program. Direct comparisons of finite literals are exact.
-    if (e->fn || e->type->kind == FLOAT || e->kind == PRINT) return false;
+    if (e->fn || e->type->kind == FLOAT || e->kind == PRINT ||
+        e->kind == INDEX || e->kind == BUILTIN) return false;
     Value a, b;
     if (!evaluate(e->left, param, arg, &a)) return false;
     if (e->kind == CAST) {

@@ -46,6 +46,78 @@ class CompilerTests(unittest.TestCase):
         for command in ("check", "build", "run"):
             self.assertRegex(text, rf"(?m)^[ \t]*plekc[ \t]+{command}\b")
 
+    def test_buffers_and_streams(self):
+        self.source("""
+            #import from [standard] *
+            var data: i32[256] = 0
+            fn main() {
+                let b = read_byte()
+                while b != -1 {
+                    data[b] = data[b] + b
+                    write_byte(data[b])
+                    b = read_byte()
+                }
+                write_error_byte(33)
+                exit_process(7)
+            }
+        """)
+        data = bytes(range(256))
+        p = subprocess.run([PLEKC, "run", self.file], input=data, capture_output=True, timeout=10)
+        self.assertEqual((p.returncode, p.stdout, p.stderr), (7, data, b"!"))
+
+    def test_unicode_access(self):
+        self.source("""
+            #import from [standard] *
+            fn main() {
+                let text = "aл🐱"
+                print(str_len(text))
+                print(code_at(text, 2))
+                print(str_len(""))
+            }
+        """)
+        self.assertEqual(self.invoke("run").stdout, "3\n128049\n0\n")
+        for index in ("-1", "1"):
+            self.source(f'#import from [standard] *\nfn main() {{ print(code_at("x", {index})) }}')
+            self.assertEqual(self.failure("run")["code"], "E0204")
+
+    def test_buffer_bounds_and_order(self):
+        for index in ("-1", "2"):
+            with self.subTest(index=index):
+                self.source(f"var a: i32[2] = 0\nfn main() {{ let n = a[{index}] }}")
+                self.assertEqual(self.failure()["code"], "E0204")
+                self.source(f"""
+                    #import from [standard] *
+                    var a: i32[2] = 0
+                    fn index() -> i32 {{
+                        print(1)
+                        return {index}
+                    }}
+                    fn value() -> i32 {{
+                        print(2)
+                        return 0
+                    }}
+                    fn main() {{ a[index()] = value() }}
+                """)
+                p = self.invoke("run", "--format=json", status=1)
+                self.assertEqual(p.stdout, "1\n")
+                self.assertEqual(json.loads(p.stderr)["code"], "E0204")
+
+    def test_invalid_buffers_and_streams(self):
+        for decl in ("var a: i32[0] = 0", "var a: i32[1048577] = 0",
+                     "var a: u8[1] = 0", "var a: i32[1] = 1", "var const a: i32[1] = 0"):
+            self.source(decl + "\nfn main() {}")
+            self.assertEqual(self.failure()["code"], "E0121")
+        for stmt in ("let b = a", "a = 1", "let b: i32[1] = 0", "let b = n[0]", "n[0] = 1"):
+            self.source("var a: i32[1] = 0\nvar n: i32 = 0\nfn main() { " + stmt + " }")
+            self.assertEqual(self.failure()["code"], "E0121")
+        for call in ("write_byte(-1)", "write_error_byte(256)", "exit_process(256)"):
+            self.source("#import from <st-io> *\nfn main() { " + call + " }")
+            self.assertEqual(self.failure("run")["code"], "E0201")
+        self.source("fn main() { write_byte(42) }")
+        self.assertEqual(self.failure()["code"], "E0032")
+        self.source("#import from [standard] *\nfn main() { let n = code_at(\"x\") }")
+        self.assertEqual(self.failure()["code"], "E0115")
+
     def test_cli_help(self):
         for option in ("--help", "-h"):
             with self.subTest(option=option):
