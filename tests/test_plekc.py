@@ -25,9 +25,9 @@ class CompilerTests(unittest.TestCase):
         self.file.write_text(textwrap.dedent(text).strip() + "\n", encoding="utf-8")
         return self.file
 
-    def invoke(self, command, *args, file=None, status=0):
+    def cli(self, *args, status=0):
         p = subprocess.run(
-            [PLEKC, command, file or self.file, *args],
+            [PLEKC, *args],
             text=True, capture_output=True, timeout=15, cwd=self.directory,
         )
         self.assertEqual(p.returncode, status, p.stdout + p.stderr)
@@ -35,9 +35,35 @@ class CompilerTests(unittest.TestCase):
             self.assertEqual(p.stderr, "")
         return p
 
+    def invoke(self, command, *args, file=None, status=0):
+        return self.cli(command, file or self.file, *args, status=status)
+
     def failure(self, command="check", level="D2", file=None):
         p = self.invoke(command, "--format=json", "--diagnostics=" + level, file=file, status=1)
         return json.loads(p.stderr)
+
+    def assert_usage(self, text):
+        for command in ("check", "build", "run"):
+            self.assertRegex(text, rf"(?m)^[ \t]*plekc[ \t]+{command}\b")
+
+    def test_cli_help(self):
+        for option in ("--help", "-h"):
+            with self.subTest(option=option):
+                self.assert_usage(self.cli(option).stdout)
+
+    def test_cli_usage_errors(self):
+        self.source("fn main() {}")
+        for args in [(), ("unknown", self.file), ("check",), ("build",), ("run",)]:
+            with self.subTest(args=args):
+                p = self.cli(*args, status=2)
+                self.assertEqual(p.stdout, "")
+                self.assert_usage(p.stderr)
+
+    def test_cli_source_error(self):
+        self.source("fn main() { let x: u8 = 256 }")
+        p = self.invoke("check", "--format=json", status=1)
+        self.assertEqual(p.stdout, "")
+        self.assertEqual(json.loads(p.stderr)["code"], "E0201")
 
     def test_examples(self):
         for name, result in [
