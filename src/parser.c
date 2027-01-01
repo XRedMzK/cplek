@@ -84,9 +84,9 @@ static Expr *primary(Parser *p) {
     }
     Expr *e = NEW(Expr);
     e->token = p->token;
-    if (accept(p, "-")) {
-        e->kind = NEGATE;
-        e->left = expression(p, 5);
+    if (accept(p, "-") || accept(p, "!")) {
+        e->kind = eq(e->token.text, "!") ? LOGICAL_NOT : NEGATE;
+        e->left = expression(p, 7);
     } else if (p->token.kind == NUMBER || p->token.kind == DECIMAL ||
                p->token.kind == CHARACTER || p->token.kind == STRING ||
                is(p, "true") || is(p, "false")) {
@@ -117,10 +117,12 @@ static Expr *primary(Parser *p) {
 }
 
 static int precedence(Parser *p) {
-    if (is(p, "==") || is(p, "!=")) return 1;
-    if (is(p, "<") || is(p, ">") || is(p, "<=") || is(p, ">=")) return 2;
-    if (is(p, "+") || is(p, "-")) return 3;
-    if (is(p, "*") || is(p, "/") || is(p, "%")) return 4;
+    if (is(p, "||")) return 1;
+    if (is(p, "&&")) return 2;
+    if (is(p, "==") || is(p, "!=")) return 3;
+    if (is(p, "<") || is(p, ">") || is(p, "<=") || is(p, ">=")) return 4;
+    if (is(p, "+") || is(p, "-")) return 5;
+    if (is(p, "*") || is(p, "/") || is(p, "%")) return 6;
     return -1;
 }
 

@@ -68,7 +68,7 @@ struct Variable {
 };
 
 typedef enum { READ_BYTE, WRITE_BYTE, WRITE_ERROR_BYTE, EXIT_PROCESS, STR_LEN, CODE_AT } Builtin;
-typedef enum { LITERAL, NAME, NEGATE, BINARY, CALL, CAST, PRINT, INDEX, BUILTIN } ExprKind;
+typedef enum { LITERAL, NAME, NEGATE, LOGICAL_NOT, BINARY, CALL, CAST, PRINT, INDEX, BUILTIN } ExprKind;
 struct Expr {
     ExprKind kind;
     Token token;
@@ -83,6 +83,10 @@ struct Expr {
     double real;
     unsigned id;
 };
+
+static inline bool short_circuit(const Expr *e) {
+    return e->kind == BINARY && (eq(e->op, "&&") || eq(e->op, "||"));
+}
 
 typedef enum { LET, ASSIGN, RETURN, EVAL, IF, WHILE } StmtKind;
 struct Stmt {

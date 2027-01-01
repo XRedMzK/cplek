@@ -171,7 +171,7 @@ fn divide(a: u32, b: u32) -> u32
 | Импорт | Возможности |
 | --- | --- |
 | `#import from <st-io> *` | `print(value)` с переводом строки и байтовый ввод-вывод |
-| `#import from <st-bool> *` | `bool`, `true`, `false`, сравнения и условия |
+| `#import from <st-bool> *` | `bool`, `true`, `false`, сравнения, условия, `!`, `&&`, `\|\|` |
 | `#import from <st-string> *` | Символ Unicode `char` и неизменяемая строка `str` из таких символов |
 | `#import from <st-numeric> *` | `@int` на `i32`, `@float` на `fp32` и `@double` на `fp64` |
 | `#import from [standard] *` | Все четыре модуля |

@@ -42,7 +42,15 @@ static bool evaluate(const Expr *e, const Variable *param, const Expr *arg, Valu
         e->kind == INDEX || e->kind == BUILTIN) return false;
     Value a, b;
     if (!evaluate(e->left, param, arg, &a)) return false;
-    if (e->kind == CAST) {
+    if (e->kind == LOGICAL_NOT) {
+        out->integer = !a.integer;
+    } else if (short_circuit(e)) {
+        if (!!a.integer == eq(e->op, "||")) {
+            out->integer = a.integer;
+            return true;
+        }
+        return evaluate(e->right, param, arg, out);
+    } else if (e->kind == CAST) {
         out->integer = p_math(e->token.at, int_type(e->type), '=', P_CHECKED,
                               a.integer, 0, sources(e->left, NULL));
     } else if (e->kind == NEGATE) {
