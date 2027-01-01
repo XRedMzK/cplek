@@ -1,0 +1,305 @@
+var t_checks: i32 = 0
+var t_group: i32 = 0
+var t_step: i32 = 0
+
+fn t_fail() {
+    let msg = txt_concat(txt_from_str("FAIL group "), txt_from_i32(t_group))
+    let msg2 = txt_concat(msg, txt_from_str(" check "))
+    let msg3 = txt_concat(msg2, txt_from_i32(t_step))
+    txt_write_err(msg3)
+    write_error_byte(10)
+    exit_process(1)
+}
+
+fn t_begin(g: i32) {
+    t_group = g
+    t_step = 0
+}
+
+fn t_ok(cond: bool) {
+    t_step += 1
+    t_checks += 1
+    if cond == false { t_fail() }
+}
+
+fn t_str(h: i32, text: str) {
+    t_step += 1
+    t_checks += 1
+    if txt_eq_str(h, text) == false { t_fail() }
+}
+
+fn t_int(got: i32, want: i32) {
+    t_step += 1
+    t_checks += 1
+    if got != want { t_fail() }
+}
+
+fn t_bad_int(text: str) {
+    let h = txt_from_str(text)
+    let v = txt_to_i32(h)
+    t_int(v, 0)
+    t_int(txt_last_error, 5)
+}
+
+fn push_ok(b: i32) {
+    t_ok(txt_push_byte(b))
+}
+
+fn main() {
+    txt_reset()
+    t_begin(1)
+    let hello = txt_from_str("hello")
+    t_int(txt_len(hello), 5)
+    t_str(hello, "hello")
+    t_ok(txt_eq(hello, txt_from_str("hello")))
+    t_ok(txt_eq(hello, txt_from_str("hellp")) == false)
+    t_ok(txt_eq_str(hello, "hello"))
+    t_ok(txt_eq_str(hello, "hell") == false)
+    t_ok(txt_eq_str(hello, "hello!") == false)
+    t_ok(txt_eq_str(hello, "") == false)
+    t_int(txt_byte(hello, 0), 104)
+    t_int(txt_byte(hello, 4), 111)
+    t_int(txt_byte(hello, 5), -1)
+
+    t_begin(2)
+    let world = txt_from_str(" world")
+    let hw = txt_concat(hello, world)
+    t_str(hw, "hello world")
+    t_str(hello, "hello")
+    let sub = txt_slice(hw, 6, 5)
+    t_str(sub, "world")
+    let subsub = txt_slice(sub, 1, 3)
+    t_str(subsub, "orl")
+    let empty = txt_slice(hello, 5, 0)
+    t_int(txt_len(empty), 0)
+    t_ok(txt_eq_str(empty, ""))
+    t_int(txt_slice(hello, 6, 0), -1)
+    t_int(txt_last_error, 6)
+    t_int(txt_slice(hello, -1, 1), -1)
+    t_int(txt_slice(hello, 2, -1), -1)
+    t_int(txt_slice(hello, 4, 2), -1)
+    t_int(txt_slice(0, 0, 0), -1)
+    t_int(txt_last_error, 1)
+    t_str(hello, "hello")
+
+    t_begin(3)
+    t_str(txt_trim(txt_from_str("  \t\n\rhello \r\n ")), "hello")
+    t_str(txt_trim(txt_from_str("")), "")
+    t_str(txt_trim(txt_from_str("   ")), "")
+    t_str(txt_trim(hello), "hello")
+    t_int(txt_find(hw, hello), 0)
+    t_int(txt_find(hw, world), 5)
+    t_int(txt_find(hw, txt_from_str("lo w")), 3)
+    t_int(txt_find(hw, txt_from_str("xyz")), -1)
+    t_int(txt_find(hw, empty), 0)
+    t_int(txt_find(hello, txt_from_str("hello world")), -1)
+
+    t_begin(4)
+    txt_begin_bytes()
+    t_ok(txt_push_byte(104))
+    t_ok(txt_push_byte(105))
+    let built = txt_take_bytes()
+    t_str(built, "hi")
+    txt_begin_bytes()
+    t_ok(txt_push_byte(256) == false)
+    t_ok(txt_push_byte(-1) == false)
+    let second = txt_take_bytes()
+    t_int(txt_len(second), 0)
+    t_str(built, "hi")
+
+    t_begin(5)
+    let uni = txt_from_str("Си Плек 🌱")
+    t_ok(txt_is_utf8(uni))
+    t_int(txt_char_count(uni), 9)
+    t_int(txt_char_at(uni, 0), 1057)
+    t_int(txt_char_at(uni, 2), 32)
+    t_int(txt_char_at(uni, 3), 1055)
+    t_int(txt_char_at(uni, 8), 127793)
+    t_int(txt_char_at(uni, 9), -1)
+    t_str(txt_from_code(127793), "🌱")
+    t_int(txt_len(txt_from_code(0)), 1)
+    t_int(txt_byte(txt_from_code(0), 0), 0)
+    t_str(txt_to_hex(txt_from_code(0)), "00")
+    let bounds_ok = txt_from_code(127)
+    t_str(txt_to_hex(bounds_ok), "7f")
+    t_str(txt_to_hex(txt_from_code(128)), "c280")
+    t_str(txt_to_hex(txt_from_code(2047)), "dfbf")
+    t_str(txt_to_hex(txt_from_code(2048)), "e0a080")
+    t_str(txt_to_hex(txt_from_code(55295)), "ed9fbf")
+    t_str(txt_to_hex(txt_from_code(57344)), "ee8080")
+    t_str(txt_to_hex(txt_from_code(65535)), "efbfbf")
+    t_str(txt_to_hex(txt_from_code(65536)), "f0908080")
+    t_str(txt_to_hex(txt_from_code(1114111)), "f48fbfbf")
+    t_int(txt_from_code(-1), -1)
+    t_int(txt_from_code(55296), -1)
+    t_int(txt_from_code(57343), -1)
+    t_int(txt_from_code(1114112), -1)
+
+    t_begin(6)
+    // Invalid UTF-8: overlongs, surrogates, out of range, truncated, stray bytes.
+    let bad = 0
+    let b0 = 0
+    // Overlong C0 80
+    txt_begin_bytes()
+    push_ok(192)
+    push_ok(128)
+    t_ok(txt_is_utf8(txt_take_bytes()) == false)
+    txt_begin_bytes()
+    push_ok(193)
+    push_ok(191)
+    t_ok(txt_is_utf8(txt_take_bytes()) == false)
+    // Overlong E0 80 80 and E0 9F BF
+    txt_begin_bytes()
+    push_ok(224)
+    push_ok(128)
+    push_ok(128)
+    t_ok(txt_is_utf8(txt_take_bytes()) == false)
+    txt_begin_bytes()
+    push_ok(224)
+    push_ok(159)
+    push_ok(191)
+    t_ok(txt_is_utf8(txt_take_bytes()) == false)
+    // Surrogate ED A0 80 and ED BF BF
+    txt_begin_bytes()
+    push_ok(237)
+    push_ok(160)
+    push_ok(128)
+    t_ok(txt_is_utf8(txt_take_bytes()) == false)
+    txt_begin_bytes()
+    push_ok(237)
+    push_ok(191)
+    push_ok(191)
+    t_ok(txt_is_utf8(txt_take_bytes()) == false)
+    // Out of range F4 90 80 80 and F5 80 80 80
+    txt_begin_bytes()
+    push_ok(244)
+    push_ok(144)
+    push_ok(128)
+    push_ok(128)
+    t_ok(txt_is_utf8(txt_take_bytes()) == false)
+    txt_begin_bytes()
+    push_ok(245)
+    push_ok(128)
+    push_ok(128)
+    push_ok(128)
+    t_ok(txt_is_utf8(txt_take_bytes()) == false)
+    // Truncated multi-byte sequence cut via slice boundary
+    let four = txt_from_code(127757)
+    t_int(txt_char_count(four), 1)
+    t_ok(txt_is_utf8(txt_slice(four, 0, 3)) == false)
+    t_int(txt_char_count(txt_slice(four, 0, 2)), -1)
+    t_int(txt_char_count(txt_slice(four, 1, 3)), -1)
+    // Stray continuation and 0xFF
+    txt_begin_bytes()
+    push_ok(128)
+    t_ok(txt_is_utf8(txt_take_bytes()) == false)
+    txt_begin_bytes()
+    push_ok(255)
+    t_ok(txt_is_utf8(txt_take_bytes()) == false)
+
+    t_begin(7)
+    t_str(txt_from_i32(0), "0")
+    t_str(txt_from_i32(1), "1")
+    t_str(txt_from_i32(-1), "-1")
+    t_str(txt_from_i32(42), "42")
+    t_str(txt_from_i32(-42), "-42")
+    t_str(txt_from_i32(2147483647), "2147483647")
+    t_str(txt_from_i32(-2147483648), "-2147483648")
+    t_int(txt_to_i32(txt_from_i32(-2147483648)), -2147483648)
+    t_int(txt_to_i32(txt_from_i32(2147483647)), 2147483647)
+    t_int(txt_to_i32(txt_from_str("-0")), 0)
+    t_int(txt_last_error, 0)
+    t_int(txt_to_i32(txt_from_str("007")), 7)
+    t_bad_int("")
+    t_bad_int("-")
+    t_bad_int("+1")
+    t_bad_int(" 1")
+    t_bad_int("1 ")
+    t_bad_int("1_0")
+    t_bad_int("2147483648")
+    t_bad_int("-2147483649")
+    t_bad_int("99999999999999999999")
+    t_bad_int("12a")
+
+    t_begin(8)
+    t_str(txt_to_hex(txt_from_str("foobar")), "666f6f626172")
+    t_str(txt_from_hex(txt_from_str("666F6F626172")), "foobar")
+    t_str(txt_from_hex(txt_from_str("")), "")
+    t_int(txt_from_hex(txt_from_str("a")), -1)
+    t_int(txt_from_hex(txt_from_str("0g")), -1)
+
+    t_begin(9)
+    t_str(txt_to_base64(txt_from_str("")), "")
+    t_str(txt_to_base64(txt_from_str("f")), "Zg==")
+    t_str(txt_to_base64(txt_from_str("fo")), "Zm8=")
+    t_str(txt_to_base64(txt_from_str("foo")), "Zm9v")
+    t_str(txt_to_base64(txt_from_str("foob")), "Zm9vYg==")
+    t_str(txt_to_base64(txt_from_str("fooba")), "Zm9vYmE=")
+    t_str(txt_to_base64(txt_from_str("foobar")), "Zm9vYmFy")
+    t_str(txt_from_base64(txt_from_str("")), "")
+    t_str(txt_from_base64(txt_from_str("Zg==")), "f")
+    t_str(txt_from_base64(txt_from_str("Zm8=")), "fo")
+    t_str(txt_from_base64(txt_from_str("Zm9v")), "foo")
+    t_str(txt_from_base64(txt_from_str("Zm9vYg==")), "foob")
+    t_str(txt_from_base64(txt_from_str("Zm9vYmE=")), "fooba")
+    t_str(txt_from_base64(txt_from_str("Zm9vYmFy")), "foobar")
+    // Round trip of all 256 byte values
+    txt_begin_bytes()
+    let b = 0
+    while b < 256 {
+        push_ok(b)
+        b += 1
+    }
+    let all_bytes = txt_take_bytes()
+    t_int(txt_len(all_bytes), 256)
+    t_int(txt_len(txt_to_hex(all_bytes)), 512)
+    t_ok(txt_eq(txt_from_hex(txt_to_hex(all_bytes)), all_bytes))
+    t_ok(txt_eq(txt_from_base64(txt_to_base64(all_bytes)), all_bytes))
+
+    let bad_b64_1 = txt_from_str("Zg")
+    t_int(txt_from_base64(bad_b64_1), -1)
+    t_int(txt_from_base64(txt_from_str("====")), -1)
+    t_int(txt_from_base64(txt_from_str("A===")), -1)
+    t_int(txt_from_base64(txt_from_str("=AAA")), -1)
+    t_int(txt_from_base64(txt_from_str("Zh==")), -1)
+    t_int(txt_from_base64(txt_from_str("AB==")), -1)
+    t_int(txt_from_base64(txt_from_str("Zm9vZm9vZh==")), -1)
+    // Re-check canonical valid string after failures
+    t_str(txt_from_base64(txt_from_str("Zm9vYmFy")), "foobar")
+
+    t_begin(10)
+    // Arena exhaustion is atomic and existing handles stay intact.
+    let anchor = txt_from_str("anchor")
+    txt_reset()
+    let keep = txt_from_str("keep")
+    let big_need = 262144 - 4
+    txt_begin_bytes()
+    let k = 0
+    while k < big_need {
+        push_ok(65)
+        k += 1
+    }
+    let big = txt_take_bytes()
+    t_int(txt_len(big), big_need)
+    t_int(txt_from_str("five"), -1)
+    t_int(txt_last_error, 2)
+    t_str(keep, "keep")
+    t_int(txt_len(big), big_need)
+    // Handle table exhaustion preserves existing handles too.
+    txt_reset()
+    let first = txt_from_str("first")
+    let sum = 0
+    k = 1
+    while k < 16384 {
+        sum = sum + txt_slice(first, 0, 0)
+        k += 1
+    }
+    t_ok(sum > 0)
+    t_int(txt_slice(first, 0, 0), -1)
+    t_int(txt_last_error, 3)
+    t_str(first, "first")
+
+    txt_reset()
+    txt_write(txt_from_str("text tests OK, checks: "))
+    print(t_checks)
+}

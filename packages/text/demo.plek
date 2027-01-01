@@ -1,0 +1,23 @@
+// Read UTF-8 text from stdin, trim ASCII whitespace and report the number of
+// Unicode scalars, hex bytes and canonical Base64.
+fn main() {
+    txt_begin_bytes()
+    let b = read_byte()
+    while b >= 0 {
+        if txt_push_byte(b) == false { exit_process(2) }
+        b = read_byte()
+    }
+    let raw = txt_take_bytes()
+    if txt_is_utf8(raw) == false {
+        txt_begin_bytes()
+        txt_write_err(txt_from_str("invalid UTF-8"))
+        write_error_byte(10)
+        exit_process(1)
+    }
+    let trimmed = txt_trim(raw)
+    print(txt_char_count(trimmed))
+    txt_write(txt_to_hex(raw))
+    write_byte(10)
+    txt_write(txt_to_base64(raw))
+    write_byte(10)
+}
