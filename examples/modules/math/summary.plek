@@ -1,0 +1,10 @@
+#import from [standard] *
+#import from [arithmetic] *
+
+fn total(values: view i32) -> i32
+    requires len(values) > 0
+{
+    let sum = 0
+    for i in 0..len(values) { sum = add(sum, values[i]) }
+    return sum
+}

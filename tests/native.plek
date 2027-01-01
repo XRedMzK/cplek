@@ -1,23 +1,22 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+#import from [diagnostics] *
+#import from [driver] *
+#import from [modules] *
+#import from [text_tests] *
+#import from [api_tests] *
+#import from [memory] *
+#import from [rejections] *
+
 // Standalone compiler tests. Each program is compiled in a new process.
 fn compile(compiler: str, src: str, binary: str) {
     argument(compiler)
     child(src, binary, true, 0)
     expect_file("err", "")
     elf(binary)
-}
-
-fn reject_file(path: str) {
-    argument("./stage3")
-    run(path, 1)
-    expect_file("out", "")
-    load("err")
-    contains("plekc-native line ")
-    contains(" - ")
-}
-
-fn reject(src: str) {
-    save("case.plek", src)
-    reject_file("case.plek")
 }
 
 fn example(path: str, answer: str) {
@@ -40,25 +39,6 @@ fn trap(src: str, code: str) {
     run("empty", 1)
     expect_file("out", "")
     expect_file("err", code)
-}
-
-fn replace(path: str, before: str, after: str) {
-    load(path)
-    let index = find(before)
-    check(index >= 0, "missing replacement target")
-    let next = index + length
-    let fd = writer("changed.plek")
-    let i = 0
-    while i < index {
-        write_to(fd, bytes[i])
-        i += 1
-    }
-    write_text(fd, after)
-    while next < size {
-        write_to(fd, bytes[next])
-        next += 1
-    }
-    close_file(fd)
 }
 
 fn bootstrap_tests() {
@@ -87,7 +67,19 @@ fn bootstrap_tests() {
     range_input()
     streams("./stage2")
     streams("./stage3")
+    begin("native arguments, immutable text and exclusive file operations")
+    compile("./stage3", "programs/arguments.plek", "program")
+    argument("./program")
+    argument("hello")
+    argument("Ж")
+    argument("")
+    run("empty", 0)
+    expect_file("out", "4\ntrue\n-1\n2\n208\n150\n0\n0\né€🐱\nhello\ntrue\ntrue\ntrue\nfalse\n0\n65\n0\ntrue\n")
+    expect_file("err", "")
+    trap("#import from [standard] *\n#import from <st-system> *\nfn main() { let a:i32[1] = 0\nprint(arg_bytes(arg_count(), mut a)) }", "E0204\n")
+    trap("#import from [standard] *\nfn main() { let a:i32[1] = 0\na[0] = 55296\nprint(text_from(a)) }", "E0304\n")
     example("examples/bootstrap.plek", "42\n")
+    example("examples/main.plek", "42\n")
     replace("examples/bootstrap.plek", "42", "09")
     example("changed.plek", "9\n")
     replace("examples/bootstrap.plek", "42", "99")
@@ -107,15 +99,22 @@ fn streams(compiler: str) {
 
 fn language_tests() {
     begin("call depth limit, explicit return and fallthrough")
-    example("programs/depth.plek", "510\n")
+    example("programs/depth.plek", "1000\n4094\n")
     depth_trap("programs/endless.plek")
     depth_trap("programs/mutual.plek")
-    replace("programs/depth.plek", "count_down(510)", "count_down(511)")
+    replace("programs/depth.plek", "count_down(4094)", "count_down(4095)")
     compile("./stage3", "changed.plek", "program")
     argument("./program")
     run("empty", 1)
-    expect_file("out", "")
+    expect_file("out", "1000\n")
     expect_file("err", "E0205 CALL_DEPTH_EXCEEDED at line 3, column 4\n")
+    begin("stack budget for large recursive frames")
+    large_frame(3000)
+    compile("./stage3", "large.plek", "program")
+    argument("./program")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", "E0206 STACK_LIMIT_EXCEEDED at line 1, column 4\n")
     begin("mutual recursion and scopes")
     example("programs/recursion.plek", "-2147483648\n0\n121\n")
     begin("Unicode scalars, escapes and individual modules")
@@ -133,20 +132,77 @@ fn language_tests() {
     reject("#import from [standard] *\nfn f(result:i32) -> i32 ensures true { return result }\nfn main() {}")
     reject("#import from [standard] *\nfn f() -> i32 ensures x > 0 { let x = 1\nreturn x }\nfn main() {}")
     begin("runtime arithmetic and indexing")
-    trap("fn main() { let x = -2147483648 / -1 }", "E0201\n")
-    trap("fn main() { let x = 0 - -2147483648 }", "E0201\n")
-    trap("fn main() { let x = -2147483648 * -2147483648 }", "E0201\n")
-    trap("fn main() { let x = 1 % 0 }", "E0202\n")
-    trap("fn main() { let x: u32 = 4294967295\nx += 1 }", "E0201\n")
-    trap("fn main() { let x: u32 = 0\nx -= 1 }", "E0201\n")
-    trap("fn main() { let x: u32 = 65536\nx *= 65536 }", "E0201\n")
-    trap("fn main() { let x: u8 = 255\nx += 1 }", "E0201\n")
-    trap("fn main() { let x: i8 = -128\nx /= -1 }", "E0201\n")
-    trap("fn main() { let x = 256\nlet n = u8(x) }", "E0201\n")
-    trap("#import from [standard] *\nvar a:i32[2] = 0\nfn side() -> i32 { print(1)\nreturn 2 }\nfn main() { a[-1] = side() }", "E0204\n")
-    trap("var a:i32[2] = 0\nfn main() { let x = a[2] }", "E0204\n")
+    trap("var n:i32 = -2147483648\nfn main() { let x = n / -1 }", "E0201\n")
+    trap("var n:i32 = -2147483648\nfn main() { let x = 0 - n }", "E0201\n")
+    trap("var n:i32 = -2147483648\nfn main() { let x = n * n }", "E0201\n")
+    trap("var n:i32 = 0\nfn main() { let x = 1 % n }", "E0202\n")
+    trap("var x:u32 = 4294967295\nfn main() { x += 1 }", "E0201\n")
+    trap("var x:u32 = 0\nfn main() { x -= 1 }", "E0201\n")
+    trap("var x:u32 = 65536\nfn main() { x *= 65536 }", "E0201\n")
+    trap("var x:u8 = 255\nfn main() { x += 1 }", "E0201\n")
+    trap("var x:i8 = -128\nfn main() { x /= -1 }", "E0201\n")
+    trap("var x:i32 = 256\nfn main() { let n = u8(x) }", "E0201\n")
+    begin("known values end at control flow joins and calls")
+    program("#import from [standard] *\nfn main() { let z = 0\nif true { z = 1 }\nprint(1 / z) }", "1\n")
+    program("#import from [standard] *\nfn main() { let z = 0\nwhile z < 1 { z += 1 }\nprint(1 / z) }", "1\n")
+    program("#import from [standard] *\nfn one(n:i32) -> i32 { return n + 1 }\nfn main() { print(1 / one(0)) }", "1\n")
+    program("#import from [standard] *\nfn main() { let n:u32 = 2147483647 + 1\nn -= 1\nn *= 2\nprint(n)\nprint(-2147483648 % -1) }", "4294967294\n0\n")
+    trap("#import from [standard] *\nvar a:i32[2] = 0\nvar n:i32 = -1\nfn side() -> i32 { print(1)\nreturn 2 }\nfn main() { a[n] = side() }", "E0204\n")
+    trap("var a:i32[2] = 0\nvar n:i32 = 2\nfn main() { let x = a[n] }", "E0204\n")
     trap("#import from [standard] *\nfn main() { print(code_at(\"x\", 1)) }", "E0204\n")
     trap("#import from [standard] *\nfn main() { write_byte(256) }", "E0201\n")
+}
+
+// The runner computes the answer with the CPU's unsigned instructions.
+// The compiler's portable evaluator must find a zero denominator exactly
+// when it agrees. A smaller result would report underflow instead.
+fn folded_result(a: u32, op: str, b: u32, answer: u32) {
+    let fd = writer("case.plek")
+    write_text(fd, "fn main() { let n:u32 = ")
+    write_u32(fd, a)
+    write_text(fd, op)
+    write_u32(fd, b)
+    write_text(fd, "\nlet d:u32 = n - ")
+    write_u32(fd, answer)
+    write_text(fd, "\nlet z:u32 = 1 / d }")
+    close_file(fd)
+    reject_file("case.plek")
+    contains("E0202")
+}
+
+fn boundary(i: i32) -> u32 {
+    if i == 0 { return 0 }
+    if i == 1 { return 1 }
+    if i == 2 { return 2 }
+    if i == 3 { return 3 }
+    if i == 4 { return 65535 }
+    if i == 5 { return 65536 }
+    if i == 6 { return 2147483647 }
+    if i == 7 { return 2147483648 }
+    if i == 8 { return 2147483649 }
+    return 4294967295
+}
+
+fn constant_boundaries() {
+    begin("compare constant u32 arithmetic to CPU results")
+    let i = 0
+    let top:u32 = 4294967295
+    while i < 10 {
+        let a = boundary(i)
+        let j = 0
+        while j < 10 {
+            let b = boundary(j)
+            if a <= top - b { folded_result(a, "+", b, a + b) }
+            if a >= b { folded_result(a, "-", b, a - b) }
+            if b == 0 || a <= top / b { folded_result(a, "*", b, a * b) }
+            if b != 0 {
+                folded_result(a, "/", b, a / b)
+                folded_result(a, "%", b, a % b)
+            }
+            j += 1
+        }
+        i += 1
+    }
 }
 
 fn depth_trap(path: str) {
@@ -157,12 +213,110 @@ fn depth_trap(path: str) {
     expect_file("err", "E0205 CALL_DEPTH_EXCEEDED at line 2, column 4\n")
 }
 
+fn record_value_tests() {
+    begin("record arguments, returns, copies, evaluation order and field expressions")
+    let path = "programs/record-values.plek"
+    let answer = "105\n99\nα\n1\n12\ntrue\nfalse\n12\n7\n1007\n7\n15\n💡\n9\n💡\n3\n100003\n"
+    example(path, answer)
+    detailed_program(path)
+    argument("./program")
+    run("empty", 0)
+    expect_file("out", answer)
+    expect_file("err", "")
+    program("record R { x:i32 }\nfn id(a:R) -> R { a = R { x:a.x+1 }\nreturn a }\nfn main(){ let const a = R { x:3 }\nlet b:R = id(a) }", "")
+    trap("#import from [standard] *\nrecord S { x:i32 }\nfn f(a:S) requires a.x > 0 {}\nfn main() { f(S { x:0 }) }", "E0401\n")
+    trap("#import from [standard] *\nrecord S { x:i32 }\nfn f(a:S) -> S ensures result.x == a.x { a.x = 2\nreturn a }\nfn main() { let z = f(S { x:1 }) }", "E0402\n")
+    must_reject("record S { x:i32 }\nfn f() -> S { return 1 }\nfn main() {}", "E0102")
+    must_reject("record S { x:i32 }\nfn f() -> S { return S{x:1} }\nfn main() { let z = f().bad }", "E0125")
+    must_reject("record S { x:i32 }\nfn f() -> S { return S{x:1} }\nfn main() { let const z = f()\nz = f() }", "E0106")
+    must_reject("record S { x:i32 }\nfn f(s:S) {}\nfn main() { let a:S[1] = S{x:1}\nf(a) }", "E0122")
+    must_reject("record S { x:i32 }\nfn f(a:view i32) -> S { return S{x:a} }\nfn main() {}", "E0122")
+    must_reject("record S { x:i32 }\nrecord T { x:i32 }\nfn f(a:view S) {}\nfn main() { let b:T[1] = T{x:0}\nf(b) }", "E0122")
+    must_reject("#import from [standard] *\nrecord S { x:i32 }\nfn main() { print(S{x:0}) }", "E0113")
+    must_reject("record S { x:i32, y:i32 }\nfn main() { let a = S{x:S{x:1,y:0}.x,x:2,y:1} }", "E0103")
+    must_reject("record S { x:i32, y:i32 }\nfn main() { let a = S{x:S{x:1,y:0}.x} }", "E0126")
+    contains("missing record field y")
+}
+
+fn record_tests() {
+    begin("record construction, replacement and checked table access")
+    example("examples/records.plek", "true\n202\n5\nfalse\n")
+    example("programs/records.plek", "Vlad\n123\nfalse\n12\n1203\n5\n2\n5\n3\n")
+    program("#import from [standard] *\nrecord S { x:i32 }\nfn main() { let s:S = S { x:9 }\ns = S { x:s.x + 1 }\nprint(s.x) }", "10\n")
+    must_reject("record S { x:i32, y:i32 }\nfn main() { let s = S { x:1 } }", "E0126")
+    contains("missing record field y")
+    must_reject("record S { x:i32, x:i32 }\nfn main() {}", "E0103")
+    must_reject("record S { x:i32 }\nfn main() { let s = S { x:1, x:2 } }", "E0103")
+    must_reject("record S { x:i32 }\nfn main() { let s = S { z:0 } }", "E0125")
+    must_reject("record S { x:i32 }\nfn main() { let s = S { x:0 }\nlet y = s.z }", "E0125")
+    must_reject("record S { x:u8 }\nfn main() { let s = S { x:256 } }", "E0201")
+    must_reject("record S { x:i32 }\nfn main() { let s = S { x:u8(1) } }", "E0102")
+    must_reject("record S { x:i32 }\nfn main() { let const s = S { x:1 }\ns.x = 2 }", "E0106")
+    must_reject("record S { x:i32 }\nrecord T { x:i32 }\nfn main() { let s:S = T { x:1 } }", "E0124")
+    must_reject("record S { x:i32 }\nvar a:S[2] = S { x:0 }\nfn main() { a[2].x = 1 }", "E0204")
+    must_reject("record S { x:i32 }\nvar a:S[2] = S { x:0 }\nfn f(b:view i32) {}\nfn main() { f(a) }", "E0122")
+    must_reject("record S { x:i32 }\nfn main() { let s = S { x:s.x } }", "E0104")
+    trap("record S { x:u8 }\nfn main() { let s = S { x:255 }\ns.x += 1 }", "E0201\n")
+    trap("record S { x:i32 }\nvar i:i32 = 3\nfn main() { let a:S[3] = S { x:0 }\na[i] = S { x:1 } }", "E0204\n")
+}
+
+fn view_tests() {
+    begin("checked views, lengths, nested ranges and argument slots")
+    example("examples/views.plek", "0\n0\n-2\n7\n7\n9\n0\n0\n")
+    example("programs/views.plek", "13\n14\n1\n23\n0\n11\n12\n13\n0\n")
+    program("fn fill(out:mut view i32, value:i32) { for i in 0..len(out) { out[i] = value } }\nfn main() { let data:i32[8] = 0\nfill(mut data[2..6], 7) }", "")
+    program("#import from [standard] *\nfn head(a:view i32) -> i32 ensures result == a[0] { return a[0] }\nfn main() { let a:i32[1] = 0\na[0] = 42\nprint(head(a)) }", "42\n")
+    program("#import from [standard] *\nvar g:i32[1] = 0\nfn read(a:view i32) { print(g[0] + a[0]) }\nfn main() { g[0] = 7\nread(g) }", "14\n")
+    begin("mutability, lifetime and non-aliasing")
+    must_reject("fn f(a:mut view i32) {}\nfn main() { let b:i32[2] = 0\nf(b) }", "E0122")
+    must_reject("fn f(a:view i32) {}\nfn main() { let b:i32[2] = 0\nf(mut b) }", "E0122")
+    must_reject("fn f(a:view i32) { a[0] = 1 }\nfn main() {}", "E0106")
+    must_reject("fn f(a:mut view i32) {}\nfn main() { let const b:i32[2] = 0\nf(mut b) }", "E0122")
+    must_reject("fn f(a:mut view i32) {}\nfn g(b:view i32) { f(mut b) }\nfn main() {}", "E0122")
+    must_reject("fn f(a:view i32) -> i32 { return a }\nfn main() {}", "E0122")
+    must_reject("fn f(a:view i32) { let saved = a }\nfn main() {}", "E0122")
+    must_reject("fn f(a:view i32, b:mut view i32) {}\nfn main() { let buf:i32[4] = 0\nf(buf[0..2], mut buf[2..4]) }", "E0123")
+    must_reject("fn f(a:mut view i32, b:mut view i32) {}\nfn main() { let buf:i32[2] = 0\nf(mut buf, mut buf) }", "E0123")
+    must_reject("var g:i32[2] = 0\nfn f(a:mut view i32) { let x = g[0] }\nfn main() { f(mut g) }", "E0123")
+    must_reject("var g:i32[2] = 0\nfn f(a:view i32) { nested() }\nfn nested() { g[0] = 1 }\nfn main() { f(g) }", "E0123")
+    must_reject("var g:i32[2] = 0\nfn f(a:mut view i32) { odd() }\nfn odd() { even() }\nfn even() { let x = g[0]\nodd() }\nfn main() { f(mut g) }", "E0123")
+    begin("range validation and dynamic bounds before side effects")
+    must_reject("fn f(a:view i32) {}\nfn main() { let b:i32[2] = 0\nf(b[2..1]) }", "E0204")
+    must_reject("fn f(a:view i32) {}\nfn main() { let b:i32[2] = 0\nf(b[-1..1]) }", "E0204")
+    must_reject("fn f(a:view i32) {}\nfn main() { let b:i32[2] = 0\nf(b[0..3]) }", "E0204")
+    trap("var k:i32 = 3\nfn f(a:view i32) {}\nfn main() { let b:i32[2] = 0\nf(b[0..k]) }", "E0204\n")
+    trap("var k:i32 = -1\nfn f(a:view i32) {}\nfn main() { let b:i32[2] = 0\nf(b[k..1]) }", "E0204\n")
+    trap("var k:i32 = 2\nfn f(a:view i32) {}\nfn main() { let b:i32[2] = 0\nf(b[k..1]) }", "E0204\n")
+    trap("fn f(a:view i32) { let x = a[0] }\nfn main() { let b:i32[2] = 0\nf(b[2..2]) }", "E0204\n")
+    trap("#import from [standard] *\nfn side() -> i32 { print(1)\nreturn 2 }\nfn f(a:mut view i32) { a[2] = side() }\nfn main() { let b:i32[4] = 0\nf(mut b[1..3]) }", "E0204\n")
+}
+
+fn iteration_tests() {
+    begin("local arrays and half-open loops")
+    example("programs/iteration.plek", "15\n0\n3\n0\n5\n0\n12\n5\n0\n0\n-2\n-1\n2147483646\n3\n55\n")
+    program("#import from [standard] *\nfn main() { let n = 3\nfor i in 0..n { n = 0\nprint(i) } }", "0\n1\n2\n")
+    program("#import from [standard] *\nfn f() -> i32 { for i in 0..4 { return i }\nreturn -1 }\nfn main() { print(f()) }", "0\n")
+    must_reject("fn main() { break }", "E0012")
+    must_reject("fn main() { continue }", "E0012")
+    must_reject("fn main() { for i in 0..3 { i += 1 } }", "E0106")
+    must_reject("fn main() { for i in 0..3 { break\nlet x = 1 } }", "E0118")
+    must_reject("fn main() { for i in 0..3 {}\nlet x = i }", "E0104")
+    must_reject("fn main() { for i in 0..u32(3) {} }", "E0102")
+    must_reject("fn main() { let a:i32[0] = 0 }", "E0121")
+    must_reject("fn main() { let a:i32[2] = 0\na[2] = 1 }", "E0204")
+    must_reject("fn main() { let a:i32[2] = 0\nlet x = a[-1] }", "E0204")
+    must_reject("fn main() { let const a:i32[2] = 0\na[0] += 1 }", "E0106")
+    must_reject("fn main() { let a = 0\nlet x = len(a) }", "E0121")
+    trap("var k:i32 = 2\nfn main() { let a:i32[2] = 0\na[k] = 1 }", "E0204\n")
+}
+
 fn logic_tests() {
     begin("short-circuit evaluation, precedence and contracts")
+    example("programs/guarded.plek", "10\n2\n10\n13\n134\n134789\n42\n")
     example("programs/logic.plek", "true\ntrue\nfalse\n134789\ntrue\ntrue\nfalse\ntrue\n2\ntrue\ntrue\n")
-    program("#import from [standard] *\nfn main() { print(false && 1 / 0 == 0)\nprint(true || 1 / 0 == 0) }", "false\ntrue\n")
-    trap("#import from [standard] *\nfn main() { print(true && 1 / 0 == 0) }", "E0202\n")
-    trap("#import from [standard] *\nfn main() { print(false || 1 / 0 == 0) }", "E0202\n")
+    program("#import from [standard] *\nvar z:i32 = 0\nfn main() { print(false && 1 / z == 0)\nprint(true || 1 / z == 0) }", "false\ntrue\n")
+    trap("#import from [standard] *\nvar z:i32 = 0\nfn main() { print(true && 1 / z == 0) }", "E0202\n")
+    trap("#import from [standard] *\nvar z:i32 = 0\nfn main() { print(false || 1 / z == 0) }", "E0202\n")
     trap("#import from [standard] *\nfn f(b:i32) requires b != 0 && 1 / b > 0 {}\nfn main() { f(0) }", "E0401\n")
     trap("#import from [standard] *\nfn f() -> i32 ensures result != 0 && 1 / result > 0 { return 0 }\nfn main() { print(f()) }", "E0402\n")
     begin("both operands are checked even on unreachable branches")
@@ -175,6 +329,240 @@ fn logic_tests() {
     reject("#import from [standard] *\nfn main() { let x = true && }")
     reject("#import from [standard] *\nfn f() requires true || read_byte() == 0 {}\nfn main() {}")
     reject("fn main() { let x = !true }")
+}
+
+fn located(src: str, code: str, row: str, column: str, end: str) {
+    save("case.plek", src)
+    json_flags("D1")
+    run("case.plek", 1)
+    expect_file("out", "")
+    check_report("D1")
+    expect("code", code)
+    expect("file", "<stdin>")
+    position(report, row, column)
+    expect("end_line", row)
+    expect("end_column", end)
+}
+
+fn bounds_report(index: str, length_text: str, row: str) {
+    check_report("D2")
+    expect("code", "E0204")
+    expect("index", index)
+    expect("length", length_text)
+    let origin = field(report, "declaration")
+    position(origin, row, "17")
+    expect_field(origin, "file", "<stdin>")
+}
+
+fn detailed_program(path: str) {
+    detailed_flags()
+    child(path, "program", true, 0)
+    expect_file("err", "")
+    elf("program")
+}
+
+fn bounds_reports() {
+    begin("D2 index, visible length and original declaration through forwarding")
+    save("case.plek", "fn read(a:view i32) { let x = a[2] }\nfn forward(b:view i32) { read(b[0..2]) }\nfn main() { let original:i32[6] = 0\nforward(original[1..4]) }")
+    detailed_program("case.plek")
+    argument("./program")
+    run("empty", 1)
+    expect_file("out", "")
+    bounds_report("2", "2", "3")
+    position(report, "1", "31")
+    expect_field(field(report, "declaration"), "end_column", "25")
+    save("case.plek", "var n:i32 = -2147483648\nfn main() { let a:i32[2] = 0\na[n] = 1 }")
+    detailed_program("case.plek")
+    argument("./program")
+    run("empty", 1)
+    bounds_report("-2147483648", "2", "2")
+    save("case.plek", "fn read(a:view i32) { let x = a[0] }\nfn main() { let a:i32[2] = 0\nread(a[2..2]) }")
+    detailed_program("case.plek")
+    argument("./program")
+    run("empty", 1)
+    bounds_report("0", "0", "2")
+    save("case.plek", "fn main() { let a:i32[2] = 0\na[-1] = 1 }")
+    detailed_flags()
+    run("case.plek", 1)
+    expect_file("out", "")
+    bounds_report("-1", "2", "1")
+    detailed_program("programs/views.plek")
+    argument("./program")
+    run("empty", 0)
+    expect_file("out", "13\n14\n1\n23\n0\n11\n12\n13\n0\n")
+    expect_file("err", "")
+}
+
+fn ranges() {
+    init_schema()
+    examples(false)
+    begin("native D1 ranges and related declarations")
+    located("fn main() {\n\tlet x = missing\n}", "E0104", "2", "10", "17")
+    expect("error", "UNKNOWN_VARIABLE")
+    located("fn main() {\r\n    let n: u8 = 2_56\r\n}\r\n", "E0201", "2", "17", "21")
+    located("fn main() {", "E0010", "1", "12", "12")
+    expect("expected", "}")
+    expect("received", "<eof>")
+    located("fn main() {\r\n", "E0010", "2", "1", "1")
+    located("#import from <st-string> *\nfn main() {\n    let b = \"🚀\" == \"x\"\n}", "E0113", "3", "17", "19")
+    located("#import from [standard] *\nfn main() {\nlet n:i32 = \"a\\n🌱\"\n}", "E0102", "3", "13", "19")
+    expect("expected", "i32")
+    expect("received", "str")
+    located("fn main() {\nlet n = 1\nlet n = 2\n}", "E0103", "3", "5", "6")
+    let first = field(report, "previous_declaration")
+    position(first, "2", "5")
+    expect_field(first, "end_column", "6")
+    located("record S { x:i32, y:i32 }\nfn main() { let s = S { x:1 } }", "E0126", "2", "29", "30")
+    expect("field", "y")
+    position(field(report, "previous_declaration"), "1", "19")
+    located("record A { x:i32 }\nrecord B { x:i32 }\nfn use(a:A) {}\nfn main() { let b = B{x:1}\nuse(b) }", "E0102", "5", "5", "6")
+    expect("expected", "A")
+    expect("received", "B")
+    located("fn main() {\nlet n = 1__2\n}", "E0004", "2", "10", "11")
+    located("fn main() {\nlet n = \"a\\q\"\n}", "E0003", "2", "11", "12")
+    located("fn main() {\nlet n = 1 / 0\n}", "E0202", "2", "11", "12")
+    located("fn main() {\nmissing()\n}", "E0105", "2", "1", "8")
+    located("fn main() {\n\t// 🐱\n\t🌱\n}", "E0008", "3", "2", "3")
+    located("﻿fn main() { let n = missing }", "E0104", "1", "21", "28")
+    begin("D0 omits explanations and preserves the same coordinates")
+    json_flags("D0")
+    run("case.plek", 1)
+    expect_file("out", "")
+    check_report("D0")
+    expect("code", "E0104")
+    position(report, "1", "21")
+    expect("end_column", "28")
+    let end = field(report, "end_line")
+    let old = key[end]
+    key[end] = 0
+    check(!validates(schema, report), "a range must include both end fields")
+    key[end] = old
+}
+
+fn static_report(src: str, code: str) {
+    save("case.plek", src)
+    detailed_flags()
+    run("case.plek", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", code)
+}
+
+fn cli_tests() {
+    begin("public --format=json --diagnostics=D2 on stdin")
+    detailed_flags()
+    run("examples/overflow.plek", 1)
+    expect_file("out", "")
+    check_report("D2")
+    sum_facts()
+    source_facts("<stdin>", "u8")
+    position(report, "4", "19")
+    expect("end_column", "20")
+    check(!validates(level_rule("D1"), report), "D1 rejects detailed arithmetic")
+    missing("target")
+    missing("operands")
+    missing("result")
+    missing("max")
+    missing("required_bits")
+    mutate(schema, field(report, "result"), synthetic(1, "260"), false)
+    mutate(schema, field(report, "write_blocked"), synthetic(3, "false"), false)
+
+    begin("CLI order, defaults, paths and invalid options")
+    let path = "bad \"🐱\".plek"
+    save(path, "fn main() { let x:u8 = 250 + 10 }")
+    argument("./plekc")
+    argument("check")
+    argument(path)
+    argument("--diagnostics=D2")
+    argument("--format")
+    argument("json")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("file", path)
+    sum_facts()
+    check(field(report, "sources") == 0, "literals have no binding")
+    argument("./plekc")
+    argument("--format=json")
+    run("examples/overflow.plek", 1)
+    check_report("D1")
+    expect("code", "E0201")
+    argument("./plekc")
+    argument("--diagnostics=D0")
+    argument("--format=json")
+    run("examples/overflow.plek", 1)
+    check_report("D0")
+    expect("code", "E0201")
+    argument("./plekc")
+    argument("--format=text")
+    run("examples/overflow.plek", 1)
+    load("err")
+    contains("plekc-native line 4, column 19")
+    detailed_flags()
+    argument("check")
+    argument("examples/main.plek")
+    run("empty", 0)
+    expect_file("err", "")
+    expect_file("out", "{\"ok\":true}\n")
+    detailed_flags()
+    argument("check")
+    argument("missing.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0001")
+    expect("file", "missing.plek")
+    cli_error("--format=jsno")
+    cli_error("--diagnostics=D3")
+    cli_error("--diagnostics")
+    cli_error("--format")
+    cli_error("--unknown")
+
+    begin("D2 folded results, assignment, literals and conversions")
+    static_report("fn main() { let x:u8 = 250\nx += 2 * 5 }", "E0201")
+    sum_facts()
+    expect_field(head[field(report, "sources")], "name", "x")
+    static_report("fn main() { let a:u8 = 5\nlet b:u8 = 250 + a * 2 }", "E0201")
+    sum_facts()
+    check(field(report, "sources") == 0, "no false binding for folded expression")
+    static_report("fn main() { let x:u8 = 0_02_56 }", "E0201")
+    expect("operator", "=")
+    expect("result", "256")
+    check(count[field(report, "operands")] == 1, "one literal")
+    static_report("fn main() { let x:i32[2147483648] = 0 }", "E0201")
+    expect("result", "2147483648")
+    let fd = writer("case.plek")
+    write_text(fd, "fn main() { let x:i32 = ")
+    for i in 0..1025 { write_to(fd, 57) }
+    write_text(fd, " }")
+    close_file(fd)
+    detailed_flags()
+    run("case.plek", 1)
+    check_report("D2")
+    expect("required_bits_omitted", "literal exceeds 1024 digits")
+    check(count[field(report, "result")] == 1025, "long literal preserved")
+    static_report("fn main() { let x:i16 = -129\nlet y = i8(x) }", "E0201")
+    expect("target", "i8")
+    expect("min", "-128")
+    expect("result", "-129")
+    expect("required_bits", "9")
+    expect_field(head[field(report, "sources")], "type", "i16")
+    static_report("fn main() { let x:u32 = 4294967295 * 4294967295 }", "E0201")
+    operands("4294967295", "4294967295")
+    expect("max", "4294967295")
+    expect("result", "18446744065119617025")
+    expect("required_bits", "64")
+    static_report("fn main() { let x = -2147483648 / -1 }", "E0201")
+    operands("-2147483648", "-1")
+    expect("result", "2147483648")
+    expect("required_bits", "33")
+    static_report("fn main() { let x = -2147483648 - 1 }", "E0201")
+    expect("result", "-2147483649")
+    expect("required_bits", "33")
+    static_report("fn main() { let x:u8 = 0 - 1 }", "E0201")
+    expect("result", "-1")
+    static_report("fn main() { let x:u16 = 99 % 0 }", "E0202")
+    operands("99", "0")
+    check(field(report, "result") == 0 && field(report, "required_bits") == 0, "no quotient")
 }
 
 fn errors() {
@@ -245,8 +633,28 @@ fn errors() {
 fn main() {
     save("empty", "")
     bootstrap_tests()
+    rejected_programs()
+    constant_boundaries()
     language_tests()
     logic_tests()
+    iteration_tests()
+    view_tests()
+    record_tests()
+    record_value_tests()
+    ranges()
+    cli_tests()
+    driver_tests()
+    module_tests()
+    text_tests()
+    api_tests()
+    example("examples/pointers.plek", "7\n100\n")
+    pointer_tests()
+    typed_view_tests()
+    example("examples/heap.plek", "21\n")
+    heap_tests()
+    resize_tests()
+    runtime_arithmetic()
+    bounds_reports()
     errors()
     done()
 }

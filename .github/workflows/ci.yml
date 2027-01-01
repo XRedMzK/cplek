@@ -15,7 +15,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  test:
+  native:
     name: ${{ matrix.name }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
@@ -23,26 +23,37 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - name: Clang 21
-            cc: clang-21
-            flags: -O2 -g -Werror
-          - name: GCC 15
-            cc: gcc-15
-            flags: -O2 -g -Werror
-          - name: ASan and UBSan
-            cc: clang-21
-            flags: -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+          - name: Native bootstrap
+            target: bootstrap
+          - name: Native tests
+            target: test-native
+          - name: Native stack limits
+            target: test-limits
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Rebuild the standalone compiler and run both C Plek suites
-        env:
-          CC: ${{ matrix.cc }}
-          CFLAGS: ${{ matrix.flags }}
+          fetch-depth: 2
+      - name: Build and verify C Plek
+        run: make -B "${{ matrix.target }}"
+      - name: Check the distributed compiler and diagnostic fixtures
+        if: matrix.target == 'bootstrap'
         run: |
-          # The full backend invokes clang by name, including in the GCC build.
-          export PATH="/usr/lib/llvm-21/bin:/usr/bin:$PATH"
-          "$CC" --version
-          clang --version
-          make -B test CC="$CC" CFLAGS="$CFLAGS"
+          PATH=/nonexistent ./plekc < bootstrap/plekc.plek > build/rebuilt
+          cmp plekc build/rebuilt
+          make update-diagnostics
+          git diff --exit-code -- docs/diagnostics/examples
+      - name: Check public API and show changes against the PR base
+        if: matrix.target == 'bootstrap'
+        run: |
+          make check-api
+          if [[ "${{ github.event_name }}" == pull_request ]] && git cat-file -e HEAD^1:api/text.api 2>/dev/null; then
+            git show HEAD^1:api/text.api > build/base.api
+            status=0
+            PATH=/nonexistent ./build/api-check build/base.api build/text.api || status=$?
+            if [[ "$status" == 1 ]]; then
+              echo "::warning file=api/text.api::Review the public API changes shown above before enabling auto-merge."
+            elif [[ "$status" != 0 ]]; then
+              exit "$status"
+            fi
+          fi

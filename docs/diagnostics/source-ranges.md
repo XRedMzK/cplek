@@ -1,6 +1,8 @@
-# Proposed source ranges for editor diagnostics
+# Source ranges for editor diagnostics
 
-**Status** · Design for [issue #8](https://github.com/XRedMzK/cplek/issues/8). C Plek v0.2.0 emits start positions only. The new fields below are a proposal for a future compiler change.
+**Status** · The [self-hosted front end](../../bootstrap/plekc.plek) tracks ranges. Runtime reports can omit unavailable source information. This extends the design from [issue #8](https://github.com/XRedMzK/cplek/issues/8).
+
+The [SWE-agent study](https://arxiv.org/abs/2405.15793) examines feedback after edits. [Clang's diagnostic examples](https://clang.llvm.org/diagnostics.html) show how ranges help locate the relevant operands. C Plek uses a stable error identifier to select a repair strategy and a source range to locate the text. A duplicate declaration can include the first declaration in `previous_declaration`.
 
 ## Coordinates
 
@@ -14,7 +16,7 @@ The range starts at the reported position and ends **just after** the last sourc
 
 ## Examples
 
-The input column uses JSON string escapes. Decode the string before counting. The start positions below reproduce current D0 diagnostics. The ends are proposed.
+The input column uses JSON string escapes. Decode the string before counting. The [native tests](../../tests/native.plek) cover all five ranges.
 
 | Input | Error | Highlight | Start (line, column) | Exclusive end |
 | --- | --- | --- | --- | --- |
@@ -24,7 +26,7 @@ The input column uses JSON string escapes. Decode the string before counting. Th
 | `"fn main() {"` | E0010 | EOF | (1, 12) | (1, 12) |
 | `"fn main() {\r\n"` | E0010 | EOF | (2, 1) | (2, 1) |
 
-For the tab example, a future D0 report could look like this.
+For the tab example in `tab.plek`, the D0 report has the following fields.
 
 ```json
 {
@@ -43,10 +45,3 @@ For the tab example, a future D0 report could look like this.
 A client that reads `(report["file"], report["line"], report["column"])` still gets `("tab.plek", 2, 10)` with either version. The [current schema](error.schema.json) accepts unfamiliar fields. Clients that compare exact key sets should switch to checking the fields they use.
 
 A range-aware client can highlight `missing` by slicing the second line from zero-based scalar index 9 up to index 16. Fall back to the existing point if the end is missing, incomplete or invalid. Convert both boundaries to the editor's coordinate system using the original line text. In the first example, the emoji takes one scalar and two UTF-16 code units. A zero-based UTF-16 editor would highlight offsets 17 through 18 on line index 2, with exclusive end 19.
-
-## Implementation after agreement
-
-1. In [the lexer](../../src/lexer.c), save the start before scanning a token and the end from the cursor immediately after it, including early returns for numbers and EOF. Preserve the width of `2_56` before stripping separators. Decoded strings and normalized numbers cannot recover the source width.
-2. Carry the range through [tokens](../../src/plekc.h), the parser and the checker. Preserve the selected operator and declaration locations through conversions. Keep point-only sites for errors without a reliable end.
-3. Extend `Site` in [the runtime](../../src/runtime.h) with an optional end. Have [the emitter](../../src/emit.c) serialize it for arithmetic sites and operand declarations. Write the pair in `p_fail` and `p_sources` using the same rules in the compiler and in generated programs.
-4. Extend the schema to check the pair on both kinds of location. Test ordering against the actual source, update the fixtures and check static and runtime ranges independently. Keep the table above as compatibility cases for existing starts.

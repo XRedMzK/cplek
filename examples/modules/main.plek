@@ -1,0 +1,10 @@
+#import from <st-io> *
+#import from "math/summary.plek" *
+
+fn main() {
+    let samples: i32[3] = 0
+    samples[0] = 5
+    samples[1] = 19
+    samples[2] = 18
+    print(total(samples))
+}

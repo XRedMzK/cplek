@@ -26,14 +26,14 @@ For an [optimization](docs/optimization.md), show the original expression and it
    git diff --check
    ```
 
-   Both [test suites](tests/README.md) are C Plek programs compiled by the standalone compiler. Full integration tests require Clang on your PATH. Add a small regression case to the matching suite and assert stable identifiers, locations and structured fields where possible. For diagnostic changes, [refresh and review the examples](docs/diagnostics/README.md#maintaining-the-examples). If you cannot run a check locally, say which one in the pull request. CI also runs for documentation changes.
+   All [tests](tests/README.md) run as native C Plek programs. Add a regression and check error codes, locations and structured fields where possible. For diagnostic changes, [refresh and review the examples](docs/diagnostics/README.md#maintaining-the-examples).
 
    For changes to the bootstrap subset, run `make bootstrap` on Linux x86-64. The [bootstrap guide](docs/bootstrap.md) lists the available constructs and explains how to start with an existing seed. Keep [the standalone compiler](bootstrap/plekc.plek) within that subset. Add an independent program or a rejection case to [the bootstrap tests](tests/native.plek).
 
 3. Stage the files you changed, commit and push. For example, a test-only fix might use these commands.
 
    ```sh
-   git add tests/compiler.plek
+   git add tests/native.plek
    git commit -m "Cover source locations after Unicode literals"
    git push -u origin HEAD
    ```
@@ -48,9 +48,9 @@ Three checks must pass on a branch up to date with `main`.
 
 | Check | What runs |
 | --- | --- |
-| Clang 21 | C23 build with warnings treated as errors and the integration suite |
-| GCC 15 | The same build and tests with GCC compiling `plekc` |
-| ASan and UBSan | Integration suite with address and undefined behavior checks on the compiler |
+| Native bootstrap | Verify the pinned seed, compare rebuilt stages, check diagnostic fixtures and compare the [public API](docs/api.md) |
+| Native tests | Run the full C Plek regression suite with an empty tool search path |
+| Native stack limits | Exercise a large recursive frame with a 1 MiB stack limit and heap cleanup with a 32 MiB address-space limit |
 
 If GitHub requests permission to run Actions for a new contributor, a maintainer can [authorize that run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks). This is separate from code review. CI uses hosted runners, a read-only token and no repository secrets. Keep credentials and private data out of examples, logs and fixtures.
 

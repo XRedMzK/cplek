@@ -1,0 +1,166 @@
+#import from [standard] *
+#import from <st-system> *
+#import from "../lib/text.plek" *
+#import from [support] *
+
+private fn round_trip(n: i32) {
+    let a: i32[13] = 0
+    a[0] = 123
+    a[12] = 456
+    let write = text_append_i32(mut a[1..12], 0, n)
+    check(write.status == TEXT_OK && a[0] == 123 && a[12] == 456, "formatted slice")
+    let parsed = parse_i32_view(a[1..write.used + 1])
+    check(parsed.status == TEXT_OK && parsed.value == n && parsed.offset == write.used, "decimal round trip")
+}
+
+private fn decimal_tests() {
+    begin("strict signed decimal parsing and bounded formatting")
+    round_trip(-2147483648)
+    round_trip(2147483647)
+    for n in -512..513 { round_trip(n) }
+    check(parse_i32("-2147483648").value == -2147483648, "minimum")
+    check(parse_i32("+2147483647").value == 2147483647, "maximum")
+    check(parse_i32("00009").value == 9, "leading zeros")
+    check(parse_i32("-0").status == TEXT_OK, "zero")
+    let bad = parse_i32("2147483648")
+    let good = parse_i32("-1")
+    check(bad.status == TEXT_OVERFLOW && bad.offset == 9, "positive overflow survives next call")
+    check(good.status == TEXT_OK && good.value == -1, "negative one is a value")
+    check(parse_i32("-2147483649").status == TEXT_OVERFLOW, "negative overflow")
+    check(parse_i32("99999999999999999999999999").offset == 9, "first overflowing digit")
+    check(parse_i32("").status == TEXT_EMPTY, "empty")
+    check(parse_i32("-").status == TEXT_DIGIT && parse_i32("+").offset == 1, "missing digit")
+    check(parse_i32("1_2").status == TEXT_DIGIT, "separator")
+    check(parse_i32(" 1").status == TEXT_DIGIT && parse_i32("1 ").status == TEXT_DIGIT, "space")
+    check(parse_i32("1🐱").offset == 1 && parse_i32("٥").status == TEXT_DIGIT, "ASCII only")
+    check(parse_i32("1\0").status == TEXT_DIGIT && parse_i32("+-9").status == TEXT_DIGIT, "invalid bytes and signs")
+    let a: i32[5] = 0
+    check(parse_i32_view(a[0..0]).status == TEXT_EMPTY, "empty view")
+    check(text_append(mut a, 0, "").used == 0, "empty append")
+    let part = text_append(mut a, 0, "Ж🐱")
+    check(part.used == 2 && a[1] == 128049, "count scalars")
+    let ok = text_append_i32(mut a, part.used, -12)
+    check(ok.status == TEXT_OK && ok.used == 5 && a[2] == 45 && a[4] == 50, "exact capacity")
+    let full = text_append(mut a, 3, "abc")
+    check(full.status == TEXT_FULL && full.used == 3 && a[3] == 49, "no partial append")
+    check(text_append_i32(mut a, 0, -2147483648).status == TEXT_FULL && a[0] == 1046, "no partial number")
+    check(text_append(mut a, -1, "!").status == TEXT_POSITION, "negative cursor")
+    check(text_append_i32(mut a, 2147483647, 9).status == TEXT_POSITION, "huge cursor")
+    let snapshot = text_from(a)
+    a[0] = 0
+    check(code_at(snapshot, 0) == 1046, "immutable snapshot")
+}
+
+private fn boundary(fd: i32, c: i32) {
+    length = 0
+    encode_scalar(c)
+    for i in 0..length { write_to(fd, encoded[i]) }
+}
+
+private fn malformed(a: i32, b: i32, c: i32, d: i32, status: i32) {
+    let fd = writer("malformed")
+    write_to(fd, a)
+    if b >= 0 { write_to(fd, b) }
+    if c >= 0 { write_to(fd, c) }
+    if d >= 0 { write_to(fd, d) }
+    write_text(fd, "\r\n42\n")
+    close_file(fd)
+    fd = reader("malformed")
+    let out: i32[8] = 0
+    let first = read_line(fd, mut out)
+    check(first.status == status && first.used == 0, "bad or incomplete scalar")
+    let second = read_line(fd, mut out)
+    check(second.status == TEXT_OK && second.used == 2 && parse_i32_view(out[0..2]).value == 42, "next line after decode error")
+    close_file(fd)
+}
+
+private fn line_tests() {
+    begin("strict UTF-8 boundaries and recovery across line endings")
+    let fd = writer("lines")
+    boundary(fd, 0)
+    boundary(fd, 127)
+    boundary(fd, 128)
+    boundary(fd, 2047)
+    boundary(fd, 2048)
+    boundary(fd, 55295)
+    boundary(fd, 57344)
+    boundary(fd, 65535)
+    boundary(fd, 65536)
+    boundary(fd, 1114111)
+    write_text(fd, "\r\n\n\r\nЖ🐱\r\n12345\n-9\nA\rB\r")
+    close_file(fd)
+    fd = reader("lines")
+    let a: i32[12] = 0
+    a[0] = 999
+    a[11] = 999
+    let first = read_line(fd, mut a[1..11])
+    check(first.status == TEXT_OK && first.used == 10, "ten scalars")
+    check(a[0] == 999 && a[11] == 999, "stay inside view")
+    check(a[1] == 0 && a[2] == 127 && a[3] == 128 && a[4] == 2047, "one and two bytes")
+    check(a[5] == 2048 && a[6] == 55295 && a[7] == 57344 && a[8] == 65535, "three bytes")
+    check(a[9] == 65536 && a[10] == 1114111, "four bytes")
+    let blank = read_line(fd, mut a[0..0])
+    check(blank.status == TEXT_OK && blank.used == 0, "empty LF")
+    check(read_line(fd, mut a[0..0]).status == TEXT_OK, "empty CRLF")
+    let pair = read_line(fd, mut a[0..2])
+    check(pair.status == TEXT_OK && pair.used == 2 && a[0] == 1046 && a[1] == 128049, "two scalar capacity")
+    let full = read_line(fd, mut a[0..2])
+    check(full.status == TEXT_FULL && full.used == 2 && a[1] == 50, "long line")
+    let next = read_line(fd, mut a)
+    check(next.status == TEXT_OK && parse_i32_view(a[0..next.used]).value == -9, "next line after capacity error")
+    let last = read_line(fd, mut a)
+    check(last.status == TEXT_OK && last.used == 4 && a[1] == 13 && a[2] == 66 && a[3] == 13, "lone CR and final line")
+    check(read_line(fd, mut a).status == TEXT_EOF, "EOF after data")
+    close_file(fd)
+    fd = reader("empty")
+    check(read_line(fd, mut a).status == TEXT_EOF, "empty stream")
+    close_file(fd)
+    malformed(128, -1, -1, -1, TEXT_UTF8)
+    malformed(192, 128, -1, -1, TEXT_UTF8)
+    malformed(194, 32, -1, -1, TEXT_UTF8)
+    malformed(224, 159, 191, -1, TEXT_UTF8)
+    malformed(237, 160, 128, -1, TEXT_UTF8)
+    malformed(240, 143, 191, 191, TEXT_UTF8)
+    malformed(244, 144, 128, 128, TEXT_UTF8)
+    malformed(245, 128, 128, 128, TEXT_UTF8)
+    malformed(255, -1, -1, -1, TEXT_UTF8)
+    malformed(194, -1, -1, -1, TEXT_TRUNCATED)
+    malformed(224, 160, -1, -1, TEXT_TRUNCATED)
+    malformed(240, 144, 128, -1, TEXT_TRUNCATED)
+    fd = writer("short")
+    write_text(fd, "x")
+    write_to(fd, 226)
+    close_file(fd)
+    fd = reader("short")
+    let short = read_line(fd, mut a)
+    check(short.used == 1 && short.status == TEXT_TRUNCATED, "incomplete scalar at EOF")
+    check(read_line(fd, mut a).status == TEXT_EOF, "EOF after truncated input")
+    close_file(fd)
+}
+
+fn text_tests() {
+    decimal_tests()
+    line_tests()
+    begin("standard input example with public file driver")
+    argument("./plekc")
+    argument("--format=json")
+    argument("--diagnostics=D2")
+    argument("build")
+    argument("examples/input.plek")
+    argument("-o")
+    argument("input-example")
+    run("empty", 0)
+    expect_file("err", "")
+    save("line", "-2147483648\r\n")
+    argument("./input-example")
+    run("line", 0)
+    expect_file("out", "value = -2147483648\n")
+    save("line", "2147483648\n")
+    argument("./input-example")
+    run("line", 1)
+    expect_file("out", "invalid decimal at offset\n9\n")
+    argument("./input-example")
+    run("empty", 0)
+    expect_file("out", "")
+    expect_file("err", "")
+}

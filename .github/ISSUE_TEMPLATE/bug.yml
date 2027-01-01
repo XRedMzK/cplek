@@ -17,7 +17,7 @@ body:
     id: command
     attributes:
       label: Command
-      placeholder: ./plekc check main.plek --diagnostics=D2 --format=json
+      placeholder: ./plekc < main.plek > output
     validations:
       required: true
   - type: textarea
@@ -37,4 +37,4 @@ body:
     id: environment
     attributes:
       label: Environment and commit
-      placeholder: Linux x86-64, Clang 21, git rev-parse --short HEAD
+      placeholder: Linux x86-64, native seed version, git rev-parse --short HEAD

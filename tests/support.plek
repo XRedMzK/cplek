@@ -1,7 +1,7 @@
 #import from [standard] *
 #import from <st-system> *
 
-// These helpers and the chosen suite are compiled into one static executable.
+// Each suite imports this module and compiles to one static executable.
 // All paths are relative to the private test directory created by Make.
 var group: str = "setup"
 var groups: i32 = 0
@@ -57,27 +57,31 @@ fn push(b: i32) {
     length += 1
 }
 
+fn encode_scalar(c: i32) {
+    if c < 128 {
+        push(c)
+    } else {
+        if c < 2048 {
+            push(192 + c / 64)
+        } else {
+            if c < 65536 {
+                push(224 + c / 4096)
+            } else {
+                push(240 + c / 262144)
+                push(128 + c / 4096 % 64)
+            }
+            push(128 + c / 64 % 64)
+        }
+        push(128 + c % 64)
+    }
+}
+
 fn encode(text: str) {
     length = 0
     let i = 0
     while i < str_len(text) {
         let c = code_at(text, i)
-        if c < 128 {
-            push(c)
-        } else {
-            if c < 2048 {
-                push(192 + c / 64)
-            } else {
-                if c < 65536 {
-                    push(224 + c / 4096)
-                } else {
-                    push(240 + c / 262144)
-                    push(128 + c / 4096 % 64)
-                }
-                push(128 + c / 64 % 64)
-            }
-            push(128 + c % 64)
-        }
+        encode_scalar(c)
         i += 1
     }
 }
@@ -183,6 +187,25 @@ fn child(input: str, output: str, executable: bool, status: i32) {
 }
 
 fn run(input: str, status: i32) { child(input, "out", false, status) }
+
+fn write_u32(fd: i32, n: u32) {
+    if n >= 10 { write_u32(fd, n / 10) }
+    write_to(fd, 48 + i32(n % 10))
+}
+
+fn large_frame(locals: i32) {
+    let fd = writer("large.plek")
+    write_text(fd, "fn recurse() {\n")
+    let i = 0
+    while i < locals {
+        write_text(fd, "let local")
+        write_u32(fd, u32(i))
+        write_text(fd, " = 1\n")
+        i += 1
+    }
+    write_text(fd, "recurse()\n}\nfn main() { recurse() }\n")
+    close_file(fd)
+}
 
 fn little(offset: i32) -> i32 {
     return bytes[offset] + 256 * (bytes[offset + 1] + 256 * (bytes[offset + 2] + 256 * bytes[offset + 3]))

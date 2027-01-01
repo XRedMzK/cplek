@@ -1,0 +1,57 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+
+// This entire native runner and its children run under a 1 MiB stack limit.
+fn main() {
+    save("empty", "")
+    begin("600 local variables per frame with a 1 MiB stack")
+    large_frame(600)
+    argument("./stage3")
+    child("large.plek", "small-stack", true, 0)
+    expect_file("err", "")
+    elf("small-stack")
+    argument("./small-stack")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", "E0206 STACK_LIMIT_EXCEEDED at line 1, column 4\n")
+    begin("temporary record copies participate in the frame budget")
+    let fd = writer("copies.plek")
+    write_text(fd, "record Big {\n")
+    for i in 0..128 {
+        write_text(fd, "x")
+        write_u32(fd, u32(i))
+        write_text(fd, ":i32\n")
+    }
+    write_text(fd, "}\nfn recurse(a:Big) -> Big { return recurse(a) }\nfn main() { let r = recurse(Big{\n")
+    for i in 0..128 {
+        write_text(fd, "x")
+        write_u32(fd, u32(i))
+        write_text(fd, ":0\n")
+    }
+    write_text(fd, "}) }\n")
+    close_file(fd)
+    argument("./stage3")
+    child("copies.plek", "copies", true, 0)
+    expect_file("err", "")
+    argument("./copies")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", "E0206 STACK_LIMIT_EXCEEDED at line 131, column 4\n")
+    begin("packed elements count actual bytes against the frame budget")
+    save("bytes.plek", "#import from [standard] *\nfn main(){let a:u8[300000]=0\na[299999]=255\nprint(a[299999])}")
+    argument("./stage3")
+    child("bytes.plek", "packed", true, 0)
+    argument("./packed")
+    run("empty", 0)
+    expect_file("out", "255\n")
+    expect_file("err", "")
+    save("words.plek", "fn main(){let a:i16[300000]=0}")
+    argument("./stage3")
+    child("words.plek", "words", true, 0)
+    argument("./words")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", "E0206 STACK_LIMIT_EXCEEDED at line 1, column 4\n")
+    done()
+}

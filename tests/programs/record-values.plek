@@ -1,0 +1,80 @@
+#import from [standard] *
+
+record Item { id: i32, active: bool, label: str }
+var original: Item = Item { id: 5, active: true, label: "α" }
+var calls: i32 = 0
+
+fn sample() -> Item {
+    calls += 1
+    return Item { id: 7, label: "💡", active: true }
+}
+
+fn change() -> Item {
+    original.id = 99
+    return original
+}
+
+fn combine(left: Item, n: i32, right: Item) -> Item {
+    left.id += n + right.id
+    right = left
+    return right
+}
+
+fn advance(data: view i32, input: Item, n: i32, out: mut view i32) -> Item
+    requires input.active && len(data) > 0 && len(out) > 0
+    ensures result.id == input.id + n + data[0]
+    ensures !result.active && input.active
+{
+    input.active = false
+    input.id += data[0] + n
+    out[0] = input.id
+    n = 0
+    return input
+}
+
+fn repeat(input: Item, n: i32) -> Item {
+    if n == 0 { return input }
+    input.id += 1
+    return repeat(input, n - 1)
+}
+
+fn main() {
+    // Capture the first argument before change() modifies its source.
+    let first = combine(original, 1, change())
+    print(first.id)
+    print(original.id)
+    print(first.label)
+    let rows: Item[3] = sample()
+    print(calls)
+    let data: i32[2] = 0
+    data[1] = 3
+    let out: i32[1] = 0
+    let const saved = rows[1]
+    let next: Item = advance(data[1..2], saved, 2, mut out)
+    print(out[0])
+    print(saved.active)
+    print(next.active)
+    rows[0] = next
+    rows[1] = rows[0]
+    rows[0].id = 0
+    print(rows[1].id)
+    print(rows[2].id)
+    print(repeat(saved, 1000).id)
+    print(saved.id)
+    original = combine(saved, 1, saved)
+    print((original).id)
+    print(original.label)
+    let nested = Item {
+        id: combine(sample(), 1, Item { id: 1, active: false, label: "" }).id
+        label: Item { id: 0, label: sample().label, active: true }.label
+        active: true
+    }
+    print(nested.id)
+    print(nested.label)
+    print(calls)
+    // An unbalanced hidden return slot would exhaust the stack here.
+    for i in 0..100000 {
+        if sample().id != 7 { print(i) }
+    }
+    print(calls)
+}

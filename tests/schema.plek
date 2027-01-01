@@ -1,3 +1,7 @@
+#import from [standard] *
+#import from [support] *
+#import from [json] *
+
 // Evaluate the vocabulary used by docs/diagnostics/error.schema.json.
 // Unknown keywords, references and patterns fail the suite. This intentionally
 // does not try to validate arbitrary third-party JSON Schema documents.
@@ -176,9 +180,10 @@ fn validates(rule: i32, id: i32) -> bool {
         }
     }
     if tag[id] == 2 {
-        if field(rule, "minimum") != 0 {
+        let lower = field(rule, "minimum")
+        if lower != 0 {
             if pool[jstart[id]] == 45 { return false }
-            if scalar_is(id, "0") { return false }
+            if numeric(lower) == 1 && scalar_is(id, "0") { return false }
         }
     }
     return true
@@ -217,7 +222,7 @@ fn inspect_keyword(v: i32) {
         return
     }
     if scalar_is(name, "minimum") {
-        check(numeric(v) == 1, "unsupported minimum")
+        check(numeric(v) == 0 || numeric(v) == 1, "unsupported minimum")
         return
     }
     if scalar_is(name, "minLength") {

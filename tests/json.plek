@@ -1,3 +1,6 @@
+#import from [standard] *
+#import from [support] *
+
 // Diagnostic JSON uses UTF-8 strings, exact decimal integers, booleans,
 // objects and arrays. Store scalar bytes in an arena so u128 products fit.
 var pool: i32[262144] = 0
@@ -127,6 +130,12 @@ fn hex_digit(c: i32) -> i32 {
     return 0
 }
 
+fn hex_unit() -> i32 {
+    let v = 0
+    for i in 0..4 { v = v * 16 + hex_digit(take()) }
+    return v
+}
+
 fn escaped(c: i32) -> i32 {
     if c == 110 { return 10 }
     if c == 116 { return 9 }
@@ -137,13 +146,12 @@ fn escaped(c: i32) -> i32 {
     if c == 92 { return c }
     if c == 47 { return c }
     if c == 117 {
-        let value = 0
-        let i = 0
-        while i < 4 {
-            value = value * 16 + hex_digit(take())
-            i += 1
-        }
-        if value < 128 { return value }
+        let high = hex_unit()
+        if high < 55296 || high >= 57344 { return high }
+        if high >= 56320 || take() != 92 || take() != 117 { fail("missing low surrogate") }
+        let low = hex_unit()
+        if low < 56320 || low >= 57344 { fail("invalid low surrogate") }
+        return 65536 + (high - 55296) * 1024 + low - 56320
     }
     fail("unsupported JSON escape")
     return 0
@@ -155,8 +163,13 @@ fn json_string() -> i32 {
     while peek() != 34 {
         let c = take()
         if c < 32 { fail("raw control in JSON") }
-        if c == 92 { c = escaped(take()) }
-        append_byte(c)
+        if c == 92 {
+            length = 0
+            encode_scalar(escaped(take()))
+            for i in 0..length { append_byte(encoded[i]) }
+        } else {
+            append_byte(c)
+        }
     }
     cursor += 1
     count[id] = used - jstart[id]
