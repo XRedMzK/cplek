@@ -77,13 +77,13 @@ var depth: i32 = 0
 // Type IDs are 0 void, 1 i32, 2 bool, 3 str, 4 u32, 5 u8, 6 u16,
 // 7 i8, 8 i16, 9 char, 10 i64, 11 u64. Records have nominal IDs.
 var const record_base: i32 = 32
-var field_start: i32[8193] = 0
-var field_count: i32[8193] = 0
+var field_start: i32[12289] = 0
+var field_count: i32[12289] = 0
 var field_token: i32[4096] = 0
-var field_type: i32[12288] = 0
-var field_offset: i32[12288] = 0
-var record_bytes: i32[8193] = 0
-var record_alignment: i32[8193] = 0
+var field_type: i32[20480] = 0
+var field_offset: i32[20480] = 0
+var record_bytes: i32[12289] = 0
+var record_alignment: i32[12289] = 0
 var c_layout: i32[4097] = 0
 // Each active initializer stores its field tokens. Restore the outer
 // markers when a field expression constructs another value of this type.
@@ -93,33 +93,33 @@ var init_owner: i32[65538] = 0
 var fields: i32 = 0
 var field_problem: i32 = 0
 var names: i32[4097] = 0
-var types: i32[4097] = 0
+var types: i32[8193] = 0
 var lengths: i32[4097] = 0
 var locations: i32[4097] = 0
 var bodies: i32[4097] = 0
-var arg_start: i32[4097] = 0
-var arity: i32[4097] = 0
+var arg_start: i32[8193] = 0
+var arity: i32[8193] = 0
 var arg_names: i32[8192] = 0
-var arg_types: i32[8192] = 0
+var arg_types: i32[24576] = 0
 // Parameter modes: 0 value, 1/2 read/write view, 3/4 read/write pointer, 5 callback.
-var arg_mode: i32[8192] = 0
+var arg_mode: i32[24576] = 0
 var arg_slot: i32[8192] = 0
-var arg_slots: i32[4097] = 0
+var arg_slots: i32[8193] = 0
 var loans: i32 = 0
 var loan_id: i32[65536] = 0
 var loan_mode: i32[65536] = 0
 var loan_target: i32[65538] = 0
-var first_use: i32[4097] = 0
+var first_use: i32[8193] = 0
 var use_id: i32[65538] = 0
 var use_mode: i32[65538] = 0
 var next_use: i32[65538] = 0
-var first_edge: i32[4097] = 0
+var first_edge: i32[8193] = 0
 // An external borrow can reach exactly the callbacks at that call site.
 var callback_head: i32[65538] = 0
 var callback_next: i32[65536] = 0
 var next_edge: i32[65536] = 0
-var visited: i32[4097] = 0
-var pending: i32[4097] = 0
+var visited: i32[8193] = 0
+var pending: i32[8193] = 0
 var arguments: i32 = 0
 var symbols: i32 = 0
 var globals: i32 = 0
@@ -408,7 +408,10 @@ fn deliver() {
 }
 
 fn type_name(kind: i32) -> str {
-    if checked_result(kind) { return result_spelling(result_token[kind - record_base - symbol_limit]) }
+    if function_kind(kind) || checked_result(kind) {
+        let n = append_type(0, kind)
+        return text_from(result_text[0..n])
+    }
     if kind < 0 {
         let t = names[-kind]
         return text_from(source[first[t]..last[t]])
@@ -1343,7 +1346,7 @@ fn scan() {
                         if quote(c) {
                             i = quoted(i, c)
                         } else {
-                            if pair(c, source[i]) && !(c == 62 && pointer_close()) {
+                            if pair(c, source[i]) {
                                 i += 1
                                 if (c == 60 || c == 62) && source[i - 1] == c && source[i] == 61 { i += 1 }
                             } else {
@@ -1563,6 +1566,9 @@ fn finish() {
     }
 
     let i = 0
+    for ref in 0..references {
+        patch(reference_sites[ref], image_base + locations[reference_targets[ref]])
+    }
     while i < calls {
         let site = call_sites[i]
         if site != 0 { patch(site, locations[callees[i]] - site - 4) }
@@ -2153,11 +2159,15 @@ fn system_call(kind: i32, t: i32) -> i32 {
 }
 
 fn call_edge(id: i32, site: i32, foreign_call: i32) {
+    edge_from(current, id, site, foreign_call)
+}
+
+fn edge_from(origin: i32, id: i32, site: i32, foreign_call: i32) {
     if calls >= 65536 { limit("call limit") }
     call_sites[calls] = site
     callees[calls] = id
-    next_edge[calls] = first_edge[current]
-    first_edge[current] = calls + 1
+    next_edge[calls] = first_edge[origin]
+    first_edge[origin] = calls + 1
     if foreign_call != 0 {
         callback_next[calls] = callback_head[foreign_call]
         callback_head[foreign_call] = calls + 1
@@ -2168,11 +2178,17 @@ fn call_edge(id: i32, site: i32, foreign_call: i32) {
 fn emit_call(id: i32) { emit_invocation(id, 0) }
 
 fn emit_invocation(id: i32, foreign_call: i32) {
-    ins("e8")
-    call_edge(id, hole(), foreign_call)
-
     let slots = arg_slots[id]
     if types[id] > record_base { slots += 1 }
+    if id > symbol_limit {
+        call_edge(id, 0, 0)
+        ins("ff9424") // call the saved address above all argument slots
+        word(slots * 8)
+        slots += 1
+    } else {
+        ins("e8")
+        call_edge(id, hole(), foreign_call)
+    }
     if slots > 0 {
         ins("4881c4")
         word(slots * 8)
@@ -2768,6 +2784,7 @@ fn place_field(id: i32, f: i32) {
 }
 
 fn layout_type() -> i32 {
+    if eat("fn") { return native_type() }
     let id = find(pos)
     if field_count[id] != 0 {
         pos = pos + 1
@@ -2950,44 +2967,68 @@ fn enum_fill(kind: i32, destination: i32, n: i32) {
 
 // A tagged union has one 32-bit discriminator and one shared, aligned
 // payload. The layout table also drives copies, views and API reports.
-var tagged_layout: bool[8193] = false
+var tagged_layout: bool[12289] = false
 var failed_union: i32 = 0
 
 // A function with a checked result owns one synthetic layout beyond
 // the ordinary symbol namespace. Equal pairs can be forwarded across
 // functions, even when their return type declarations are in other files.
 var const symbol_limit: i32 = 4096
-var result_token: i32[4097] = 0
-var result_text: i32[262149] = 0
+var result_token: i32[8193] = 0
+var result_text: i32[524300] = 0
 var result_source: i32 = 0
 var has_results: bool = false
 
 fn checked_result(kind: i32) -> bool { return kind > record_base + symbol_limit }
 
-fn result_spelling(t: i32) -> str {
-    // Normalize whitespace and comments around the contextual 'or'.
-    let n = 0
-    for i in t - 1..t + 2 {
-        if i != t - 1 {
-            result_text[n] = 32
-            n += 1
-        }
-        for j in first[i]..last[i] {
-            result_text[n] = source[j]
-            n += 1
-        }
+fn append_spelling(n: i32, text: str) -> i32 {
+    for i in 0..str_len(text) {
+        if n == len(result_text) { limit("type spelling limit") }
+        result_text[n] = code_at(text, i)
+        n += 1
     }
+    return n
+}
+
+fn append_type(n: i32, kind: i32) -> i32 {
+    if checked_result(kind) {
+        let f = field_start[kind - record_base]
+        n = append_type(n, field_type[f])
+        return append_type(append_spelling(n, " or "), field_type[f + 1])
+    }
+    if !function_kind(kind) { return append_spelling(n, type_name(kind)) }
+    let id = -kind
+    n = append_spelling(n, "fn(")
+    for i in 0..arity[id] {
+        let a = arg_start[id] + i
+        let mode = arg_mode[a]
+        if i > 0 { n = append_spelling(n, ", ") }
+        if mode == 1 { n = append_spelling(n, "view ") }
+        if mode == 2 { n = append_spelling(n, "mut view ") }
+        if mode == 3 { n = append_spelling(n, "ptr<const ") }
+        if mode == 4 { n = append_spelling(n, "ptr<") }
+        n = append_type(n, arg_types[a])
+        if mode >= 3 { n = append_spelling(n, ">") }
+    }
+    n = append_spelling(n, ")")
+    if types[id] == 0 { return n }
+    return append_type(append_spelling(n, " -> "), types[id])
+}
+
+fn outcome_spelling(success: i32, failure: i32) -> str {
+    let n = append_type(0, success)
+    n = append_type(append_spelling(n, " or "), failure)
     return text_from(result_text[0..n])
 }
 
-fn result_layout(id: i32) {
+fn set_result_layout(id: i32, failure: i32, site: i32) {
     let layout = symbol_limit + id
     let f = 4096 + (id - 1) * 2
     field_start[layout] = f
     field_count[layout] = 2
     field_type[f] = types[id]
-    result_token[id] = pos - 1
-    field_type[f + 1] = layout_type()
+    result_token[id] = site
+    field_type[f + 1] = failure
     union_layout(layout)
     types[id] = record_base + layout
     has_results = true
@@ -3345,6 +3386,11 @@ fn field_path(kind: i32) -> FieldPath {
 }
 
 fn global_field(kind: i32) {
+    if function_kind(kind) {
+        expect("&")
+        require_at(pos, native_reference(), kind)
+        return
+    }
     if kind < 0 {
         constant(variants[qualified_variant(kind)].value)
         return
@@ -3609,7 +3655,7 @@ fn global_binding() {
     let id = bind(t, kind)
     if immutable { fixed[id] = 1 }
     let size = 4
-    if wide(kind) { size = 8 }
+    if wide(kind) || function_kind(kind) { size = 8 }
     global_bytes = align_up(global_bytes, size)
     if eat("[") {
         if immutable { problem(pos - 1, "E0121", "INVALID_BUFFER", "constant buffer") }
@@ -3620,6 +3666,13 @@ fn global_binding() {
     locations[id] = 268435456 + global_bytes
     global_bytes = global_bytes + size
     expect("=")
+    if function_kind(kind) {
+        let n = lengths[id]
+        if n == 0 { n = 1 }
+        function_fill(kind, locations[id], n)
+        end_line()
+        return
+    }
     if lengths[id] > 0 {
         if kind < 0 { enum_fill(kind, locations[id], lengths[id]) } else { zero_initializer(kind) }
     } else {
@@ -3719,12 +3772,142 @@ var prototypes: Prototype[8192] = Prototype { first_arg: 0, count: 0, result_kin
 var parameter_pool: Parameter[8192] = Parameter { kind: 0, mode: 0 }
 var parameter_count: i32 = 0
 
+// A native function type has its own call-graph node. Kinds -1..-4096
+// belong to enums. A smaller kind is the negated signature node number.
+// Parameter storage has three regions of 8192 slots each: declarations,
+// interned types and a stack for parsing nested signatures.
+var signature_count: i32 = 0
+var signature_end: i32 = 8192
+var parameter_top: i32 = 16384
+var target_signature: i32[4097] = 0
+var reference_sites: i32[65536] = 0
+var reference_targets: i32[65536] = 0
+var references: i32 = 0
+
+fn function_kind(kind: i32) -> bool { return kind < -symbol_limit }
+
+fn intern_signature(start: i32, count: i32, result_kind: i32, failure: i32, site: i32) -> i32 {
+    for id in symbol_limit + 1..symbol_limit + signature_count + 1 {
+        if arity[id] != count { continue }
+        if failure != 0 {
+            if !result_matches(types[id], result_kind, failure) { continue }
+        } else {
+            if types[id] != result_kind { continue }
+        }
+        let matches_all = true
+        for i in 0..count {
+            let a = arg_start[id] + i
+            if arg_types[a] != arg_types[start + i] || arg_mode[a] != arg_mode[start + i] {
+                matches_all = false
+                break
+            }
+        }
+        if matches_all { return -id }
+    }
+    if signature_count == symbol_limit || count > 16384 - signature_end { limit("function type limit") }
+    signature_count += 1
+    let id = symbol_limit + signature_count
+    arg_start[id] = signature_end
+    arity[id] = count
+    types[id] = result_kind
+    if failure != 0 { set_result_layout(id, failure, site) }
+    for i in start..start + count {
+        arg_types[signature_end] = arg_types[i]
+        arg_mode[signature_end] = arg_mode[i]
+        signature_end += 1
+        arg_slots[id] += parameter_slots(arg_mode[i])
+    }
+    return -id
+}
+
+fn parameter_slots(mode: i32) -> i32 {
+    if mode == 0 || mode == 5 { return 1 }
+    if diagnostic_level >= 2 { return 3 }
+    return 2
+}
+
+fn native_type() -> i32 {
+    enter()
+    expect("(")
+    let start = parameter_top
+    if !at(")") {
+        let more = true
+        while more {
+            let param = parameter_type()
+            if parameter_top == len(arg_types) { limit("function parameter limit") }
+            arg_types[parameter_top] = param.kind
+            arg_mode[parameter_top] = param.mode
+            parameter_top += 1
+            more = eat(",")
+        }
+    }
+    expect(")")
+    let result_kind = 0
+    let failure = 0
+    let site = 0
+    if eat("->") {
+        result_kind = layout_type()
+        if eat("or") {
+            site = pos - 1
+            failure = layout_type()
+        }
+    }
+    let kind = intern_signature(start, parameter_top - start, result_kind, failure, site)
+    parameter_top = start
+    depth -= 1
+    return kind
+}
+
+fn native_reference() -> i32 {
+    let t = identifier()
+    let id = lookup(t)
+    if bodies[id] <= 0 || id == entry {
+        pointer_error(t, "a function value requires a named native function other than main")
+    }
+    if target_signature[id] == 0 {
+        let result_kind = types[id]
+        let failure = 0
+        if checked_result(result_kind) {
+            let f = field_start[result_kind - record_base]
+            failure = field_type[f + 1]
+            result_kind = field_type[f]
+        }
+        target_signature[id] = intern_signature(arg_start[id], arity[id], result_kind, failure, result_token[id])
+        // Every indirect call can reach all address-taken functions of
+        // exactly this signature, even across imports and recursion.
+        edge_from(-target_signature[id], id, 0, 0)
+    }
+    if references == len(reference_sites) { limit("function reference limit") }
+    ins("b8")
+    reference_sites[references] = hole()
+    reference_targets[references] = id
+    references += 1
+    return target_signature[id]
+}
+
+fn function_fill(kind: i32, destination: i32, count: i32) {
+    let start = pos
+    if destination > 0 {
+        expect("&")
+        require_at(start, native_reference(), kind)
+        ins("bf")
+    } else {
+        require_at(start, typed(1, kind), kind)
+        ins("488dbd")
+    }
+    word(destination)
+    ins("b9")
+    word(count)
+    ins("f348ab")
+}
+
 fn parameter_type() -> Parameter {
     let mode = 0
     if pointer_type() {
         pos += 2
         if eat("const") { mode = 3 } else { mode = 4 }
         let kind = layout_type()
+        pointer_end[pos] = true
         expect(">")
         return Parameter { kind: kind, mode: mode }
     }
@@ -3778,19 +3961,14 @@ fn signature(library: i32) {
             if arguments >= 8192 { limit("parameter limit") }
             arg_names[arguments] = identifier()
             expect(":")
-            if eat("fn") {
-                if library == 0 { foreign_error(pos - 1, "callback parameters require an extern declaration") }
+            if library != 0 && eat("fn") {
                 callback_type(arguments)
             } else {
                 let param = parameter_type()
                 arg_mode[arguments] = param.mode
                 arg_types[arguments] = param.kind
-                if param.mode != 0 {
-                    arg_slots[id] += 1
-                    if diagnostic_level >= 2 { arg_slots[id] += 1 }
-                }
             }
-            arg_slots[id] = arg_slots[id] + 1
+            arg_slots[id] += parameter_slots(arg_mode[arguments])
             arg_slot[arguments] = arg_slots[id]
             arguments = arguments + 1
             more = eat(",")
@@ -3802,7 +3980,8 @@ fn signature(library: i32) {
         types[id] = layout_type()
         if eat("or") {
             if library != 0 { foreign_error(pos - 1, "checked outcomes use the native calling convention") }
-            result_layout(id)
+            let site = pos - 1
+            set_result_layout(id, layout_type(), site)
         }
     }
     if library != 0 {
@@ -4094,8 +4273,7 @@ fn api_space(t: i32) -> bool {
     let prev = source[first[t - 1]]
     if c == 60 && matches(t - 1, "ptr") { return false }
     if prev == 60 && t >= 3 && matches(t - 2, "ptr") { return false }
-    if c == 62 && t >= 4 && matches(t - 3, "ptr") && matches(t - 2, "<") { return false }
-    if c == 62 && t >= 5 && matches(t - 4, "ptr") && matches(t - 3, "<") && matches(t - 2, "const") { return false }
+    if pointer_end[t] { return false }
     if c == 41 || c == 93 || c == 44 || c == 58 || c == 46 || c == 91 { return false }
     if c == 40 && letter(prev) { return false }
     if prev == 40 || prev == 91 || prev == 46 || matches(t - 1, "!") { return false }
@@ -4335,7 +4513,7 @@ fn builtin_call(kind: i32, t: i32) -> i32 {
     expect(")")
     if kind == 7 {
         if value == 0 { problem(pos - 1, "E0116", "VALUE_REQUIRED", "cannot print void") }
-        if value > record_base { problem(t, "E0113", "INVALID_OPERATION", "print expects a scalar") }
+        if value > record_base || function_kind(value) { problem(t, "E0113", "INVALID_OPERATION", "print expects a printable scalar") }
         if value < 0 {
             enum_guard(t, -value)
             constant(1)
@@ -4666,7 +4844,7 @@ fn memory_name(t: i32) -> i32 {
 fn element_bytes(kind: i32) -> i32 {
     if kind == 2 || kind == 5 || kind == 7 { return 1 }
     if kind == 6 || kind == 8 { return 2 }
-    if wide(kind) { return 8 }
+    if wide(kind) || function_kind(kind) { return 8 }
     if kind > record_base { return record_bytes[kind - record_base] }
     return 4
 }
@@ -4858,7 +5036,7 @@ fn allocation_arguments(op: i32, owner: i32, kind: i32, resizing: bool) -> bool 
         ins("50")
     } else {
         if kind < 0 || kind == 3 || kind == 9 || kind > record_base {
-            memory_error(op, "supply an initial value for every enum, record, union, str or char element")
+            memory_error(op, "supply an initial value for every enum, record, union, function, str or char element")
         }
         ins("6a00")
     }
@@ -5085,11 +5263,8 @@ fn pointer_type() -> bool {
     return at("ptr") && pos < tokens && matches(pos + 1, "<")
 }
 
-// Keep the closing bracket distinct from the '=' in ptr<T>=&x.
-fn pointer_close() -> bool {
-    if pos >= 4 && matches(pos - 3, "ptr") && matches(pos - 2, "<") { return true }
-    return pos >= 5 && matches(pos - 4, "ptr") && matches(pos - 3, "<") && matches(pos - 2, "const")
-}
+// Keep pointer brackets attached in API signatures, including ptr<fn(...)>.
+var pointer_end: bool[65538] = false
 
 fn pointer_origin(id: i32) -> i32 {
     if pointed[id] != 0 { return pointed[id] }
@@ -5250,7 +5425,7 @@ fn global_use(t: i32, id: i32, mode: i32) {
 
 // A callee might access a global by name, even through mutual recursion.
 // Walk the completed call graph once per global loan. Stamp each visited
-// function with the loan token. This bounds the work list by symbol count.
+// function or signature node with the loan token to visit it only once.
 fn check_global_loan(t: i32) {
     let root = loan_target[t]
     let n = 0
@@ -5387,7 +5562,7 @@ fn call(t: i32) -> i32 {
     let cast = number_type(t)
     if cast != 0 {
         let value = typed(1, cast)
-        if value < 0 && cast == 1 {
+        if value < 0 && !function_kind(value) && cast == 1 {
             expect(")")
             return 1
         }
@@ -5418,6 +5593,11 @@ fn call(t: i32) -> i32 {
     if kind >= 24 { return memory_call(kind, t) }
     if kind != 0 { return builtin_call(kind, t) }
     let id = find(t)
+    if bodies[id] == 0 && function_kind(types[id]) && lengths[id] == 0 {
+        global_use(t, id, 1)
+        access(id, types[id], false)
+        return indirect_call(t, types[id])
+    }
     if bodies[id] == 0 && memory_module == 0 && memory_name(t) != 0 {
         problem(t, "E0032", "MISSING_IMPORT", "missing st-memory import")
     }
@@ -5425,6 +5605,28 @@ fn call(t: i32) -> i32 {
     if bodies[id] < 0 && unsafe_depth == 0 {
         problem(t, "E0128", "UNSAFE_REQUIRED", "foreign call requires an unsafe block")
     }
+    return invocation(t, id)
+}
+
+fn indirect_call(t: i32, kind: i32) -> i32 {
+    if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
+    // Snapshot the target before an argument can change its binding.
+    ins("50")
+    let result_kind = invocation(t, -kind)
+    if checked_result(result_kind) { result_source = 0 }
+    operand_id = 0
+    known = 0
+    return result_kind
+}
+
+fn call_suffix(value: i32) -> i32 {
+    while function_kind(value) && eat("(") {
+        value = project(indirect_call(pos - 1, value))
+    }
+    return value
+}
+
+fn invocation(t: i32, id: i32) -> i32 {
     // A hidden slot before the arguments points to the caller's result.
     if types[id] > record_base {
         local_address(reserve_record(types[id]))
@@ -5455,7 +5657,7 @@ fn call(t: i32) -> i32 {
         } else {
             if arg_mode[a] > 2 {
                 let target = id
-                if bodies[id] < 0 { target = -t }
+                if id <= symbol_limit && bodies[id] < 0 { target = -t }
                 pointer_argument(target, arg_mode[a] - 2, arg_types[a])
             } else {
                 view_argument(id, arg_mode[a], arg_types[a])
@@ -5560,7 +5762,9 @@ fn project(kind: i32) -> i32 {
     return path.kind
 }
 
-fn primary(hint: i32) -> i32 {
+fn primary(hint: i32) -> i32 { return call_suffix(atom(hint)) }
+
+fn atom(hint: i32) -> i32 {
     operand_id = 0
     known = 0
     let op = pos
@@ -5611,7 +5815,10 @@ fn primary(hint: i32) -> i32 {
         operand_id = 0
         return kind
     }
-    if at("&") { pointer_error(pos, "an address requires a pointer binding or parameter") }
+    if eat("&") {
+        if bodies[find(pos)] == 0 { pointer_error(pos - 1, "an address requires a pointer binding or parameter") }
+        return native_reference()
+    }
     let star = eat("*")
     if star && !letter(source[first[pos]]) { pointer_error(pos, "expected a pointer name after *") }
     let t = pos
@@ -6118,7 +6325,7 @@ fn bit_operation(t: i32, kind: i32, rhs: i32, left_id: i32, left_known: i32, lef
 }
 
 fn binary(t: i32, order: i32, kind: i32, left_id: i32) -> i32 {
-    if wide(kind) { byte(72) }
+    if wide(kind) || function_kind(kind) { byte(72) }
     ins("89c158")          // right in rcx, left in rax
     if order <= 4 {
         if kind == 2 || kind < 0 {
@@ -6129,7 +6336,7 @@ fn binary(t: i32, order: i32, kind: i32, left_id: i32) -> i32 {
             }
         }
         if bool_module == 0 { problem(t, "E0101", "UNKNOWN_TYPE", "missing st-bool import") }
-        if wide(kind) { byte(72) }
+        if wide(kind) || function_kind(kind) { byte(72) }
         ins("39c80f")
         if kind == 4 || kind == 11 { byte(unsigned_comparison(t)) } else { byte(comparison(t)) }
         ins("c00fb6c0")
@@ -6198,26 +6405,28 @@ fn local_binding() {
             pos += 2
             let readonly = eat("const")
             annotation = layout_type()
-            expect(">")
-            expect("=")
+            // The adjacent closing '>' and initializer '=' can be one token.
+            if !eat(">=") {
+                expect(">")
+                expect("=")
+            }
             pointer_binding(t, annotation, readonly || immutable)
             return
         }
         annotation = layout_type()
         if eat("or") {
-            let at_or = pos - 1
             let failure = layout_type()
             expect("=")
             let start = pos
             let actual = expression(1)
             if !result_matches(actual, annotation, failure) {
-                report(start, "E0102", "TYPE_MISMATCH", "Types do not match.", result_spelling(at_or), type_name(actual))
+                report(start, "E0102", "TYPE_MISMATCH", "Types do not match.", outcome_spelling(annotation, failure), type_name(actual))
             }
             result_binding(t, actual)
             return
         }
     }
-    if annotation == 0 && at("=") && pos < tokens && matches(pos + 1, "&") {
+    if annotation == 0 && at("=") && pos < tokens && matches(pos + 1, "&") && bodies[find(pos + 2)] == 0 {
         pos += 1
         pointer_binding(t, 0, immutable)
         return
@@ -6230,19 +6439,23 @@ fn local_binding() {
         let n = array_length(annotation)
         expect("=")
         if annotation >= 0 { zero_initializer(annotation) }
+        // Evaluate a function initializer before making the array visible.
+        let cells = (n * element_bytes(annotation) + 3) / 4
+        let location = reserve_cells(cells)
+        if function_kind(annotation) { function_fill(annotation, location, n) }
         let buffer = bind(t, annotation)
         if immutable { fixed[buffer] = 1 }
         lengths[buffer] = n
         // Keep the frame aligned. Initialize on every execution, including
         // when this declaration is in the body of a loop.
-        let cells = (n * element_bytes(annotation) + 3) / 4
-        locations[buffer] = reserve_cells(cells)
+        locations[buffer] = location
+        if function_kind(annotation) { return }
         if annotation < 0 {
             enum_fill(annotation, locations[buffer], n)
             return
         }
         ins("488dbd")
-        word(-frame)
+        word(location)
         ins("b9")
         word(cells)
         ins("31c0f3ab")            // xor eax,eax, rep stosd
@@ -6281,12 +6494,20 @@ fn assign_or_call() {
     let t = pos
     pos = pos + 1
     if !star && eat("(") {
-        let result_kind = call(t)
+        let result_kind = call_suffix(project(call(t)))
         if checked_result(result_kind) { result_error(t, result_kind, t, "discard") }
         require_type(result_kind, 0)
     } else {
         let id = lookup(t)
         let kind = subscript(id, 2, star)
+        if function_kind(kind) && at("(") {
+            if id <= globals { use_mode[t] = 1 }
+            access(id, kind, false)
+            let result_kind = call_suffix(kind)
+            if checked_result(result_kind) { result_error(t, result_kind, t, "discard") }
+            require_type(result_kind, 0)
+            return
+        }
         locked[id] += 1
         if fixed[id] != 0 { problem(t, "E0106", "CONST_ASSIGNMENT", "assignment to const") }
         if kind > record_base {
@@ -6480,7 +6701,7 @@ fn selection() -> bool {
         word(selected)
         ins("8b00")
     } else {
-        if kind >= 0 && kind != 2 && !integer(kind) {
+        if function_kind(kind) || (kind >= 0 && kind != 2 && !integer(kind)) {
             problem(t, "E0134", "INVALID_SWITCH", "switch expects a union, enum, bool or integer")
         }
     }

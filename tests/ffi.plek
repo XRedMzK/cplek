@@ -235,7 +235,8 @@ private fn callback_abi() {
     expect_field(field(report, "allocation"), "name", "p")
 
     begin("callback restrictions, transitive loans and diagnostics")
-    must_reject("fn f(cb:fn()){}\nfn main(){}", "E0131")
+    must_reject("extern \"a.so\" fn apply(cb:fn())\nfn g(){}\nfn main(){let f=&g\nunsafe{apply(f)}}", "E0131")
+    must_reject("extern \"a.so\" fn apply()->fn()\nfn main(){}", "E0131")
     must_reject("extern \"a.so\" fn f(cb:fn(fn()))\nfn main(){}", "E0131")
     must_reject("extern \"a.so\" fn f(cb:fn(view i32))\nfn main(){}", "E0131")
     must_reject("extern \"a.so\" fn f(cb:fn())\nfn g(){}\nfn main(){unsafe{f(g)}}", "E0131")
