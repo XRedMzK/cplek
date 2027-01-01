@@ -1,0 +1,86 @@
+#import from [standard] *
+#import from <st-memory> *
+
+record Row { code: i8, weight: u16, ready: bool }
+
+var head: i32 = 123456
+var digits: u8[257] = 0
+var temperatures: i16[5] = 0
+var mask: bool[3] = false
+var tail: i32 = 654321
+var table: Row[4] = Row { code: -8, weight: 65535, ready: false }
+
+fn move_bytes(data: mut view u8) {
+    for i in 0..len(data) { data[i] = u8(i) }
+}
+
+fn first_row(rows: view Row) -> Row
+    requires len(rows) > 0
+    ensures result.code == rows[0].code
+{
+    return rows[0]
+}
+
+fn rewrite(rows: mut view Row) {
+    rows[0] = Row { code: -128, weight: 2, ready: true }
+    rows[1].weight -= 3
+    let field = &rows[1].code
+    unsafe { *field = 127 }
+}
+
+fn edit(rows: mut view Row) {
+    rewrite(mut rows[1..3])
+    print(first_row(rows[1..3]).code)
+    print(rows[1].ready)
+    print(rows[2].code)
+    print(rows[2].weight)
+    print(rows[0].code)
+}
+
+fn scale(data: mut view i16) {
+    data[0] = -32768
+    data[1] = 32767
+    data[2] += -2
+}
+
+fn toggle(data: mut view bool) { data[0] = !data[0] }
+
+fn main() {
+    move_bytes(mut digits[1..257])
+    move_bytes(mut digits[257..257])
+    for i in 0..256 {
+        if i32(digits[i + 1]) != i { exit_process(2) }
+    }
+    print(digits[0])
+    let suffix = &temperatures[1]
+    scale(mut suffix[0..3])
+    for i in 0..5 { print(temperatures[i]) }
+    toggle(mut mask[1..2])
+    for i in 0..3 { print(mask[i]) }
+    print(head)
+    print(tail)
+
+    let unsigned: u32[3] = 0
+    unsigned[2] = 4294967295
+    print(unsigned[2])
+    for i in 0..2 {
+        let small: i8[5] = 0
+        let half: u16[3] = 0
+        print(small[4])
+        print(half[2])
+        small[4] -= 127
+        half[2] = 65535
+        print(small[4])
+        print(half[2])
+    }
+    edit(mut table)
+    let rows: Row[5] = Row { code: 5, weight: 65535, ready: false }
+    edit(mut rows[1..4])
+    print(rows[4].code)
+    let heap: ptr<Row> = malloc(4 * sizeof(Row), Row { code: 7, weight: 65535, ready: false })
+    edit(mut heap[1..4])
+    let local: bool[2] = false
+    toggle(mut local[1..2])
+    print(local[0])
+    print(local[1])
+}

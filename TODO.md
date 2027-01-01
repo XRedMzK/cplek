@@ -67,6 +67,27 @@ These examples are C# design references. C Plek syntax is open.
 - [ ] **Pattern matching.** Use `value switch { 0 => "Zero", 1 => "One", _ => "Other" }` as a reference. Check coverage, unreachable arms, the common result type and handling of every variant in a typed outcome.
 - [ ] **Lambda expressions.** In `values.Where(x => x > 10)`, check the parameter and predicate types, preserve element order and prevent captures from outliving borrowed data. Specify when the predicate runs.
 
+### Memory and resource management
+
+| C# capability | C Plek in v0.8.0 |
+| --- | --- |
+| Garbage collector (GC) | Missing |
+| Managed heap | No general managed heap. Typed buffers have explicit owners. |
+| `IDisposable` | Missing |
+| `using` / `IDisposable` | Missing |
+| Finalizers | Missing |
+| `WeakReference` | Missing |
+| `Memory<T>` | Missing |
+| `Span<T>` | Partial through `mut view i32` |
+| `ReadOnlySpan<T>` | Partial through `view i32` |
+| `ArrayPool<T>` | Missing |
+| `stackalloc` | No dedicated operation. Local arrays have a fixed size. |
+
+- [ ] **Pluggable memory strategies.** Keep explicit ownership and automatic scope cleanup available without a mandatory collector. Define how a program selects an allocator, arena, pool or optional tracing collector, and how the strategy appears in an API contract. Check that a program using only local arrays does not acquire a collector dependency. Compare the [.NET garbage collection model](https://learn.microsoft.com/en-us/dotnet/standard/garbage-collection/).
+- [ ] **Views and retained memory.** Keep [contiguous spans](https://learn.microsoft.com/en-us/dotnet/api/system.span-1) cheap. A local array of five integers passed as a mutable view should allow writing 42 to the first element without copying. For retained memory, specify the [owner, consumer and duration of the borrow](https://learn.microsoft.com/en-us/dotnet/standard/memory-and-spans/memory-t-usage-guidelines). Prove that a view cannot outlive a stack frame or a returned lease.
+- [ ] **Deterministic resource cleanup.** Generalize owner cleanup to files, sockets and mutex guards. Check reverse order and exactly one release on normal exit, `return`, `break`, `continue` and partial initialization. Make failures observable, including a failed file close. Use [IDisposable](https://learn.microsoft.com/en-us/dotnet/api/system.idisposable) as a reference.
+- [ ] **Reusable arrays.** Explore a native [buffer pool](https://learn.microsoft.com/en-us/dotnet/api/system.buffers.arraypool-1) with a checked lease, separate logical length and capacity, and an explicit clearing policy. Test repeated rentals, double returns, stale views, leaks and retained bytes. Count allocations and measure peak live memory against direct allocation.
+
 ## C feature backlog
 
 Track the capabilities available to C Plek programs. The baseline is the [v0.6.0 native compiler](https://github.com/XRedMzK/cplek/blob/v0.6.0/docs/bootstrap.md). Keep the compiler, runtime and tests native to C Plek. C interoperability must remain optional for programs and independent of the bootstrap.
@@ -218,6 +239,9 @@ def process(data, limit=100, *, strict=True):
   - [ ] Test empty and single-element slices, duplicates, sorted and reverse-sorted input, signed limits and randomized data. Check ordering, preservation of every element and unchanged data outside the slice. Verify stability with tagged equal keys for algorithms that promise it.
 
 ## Writing the compiler
+
+- [x] **Typed arrays and slices.** [Typed views](tests/programs/typed-views.plek) let the input example store one byte per byte and let functions borrow a record table. Previously the same byte stream occupied four times the payload space in an i32 buffer.
+- [ ] **Byte-oriented I/O.** Passing a `view u8` still requires an explicit conversion per `write_byte` and the command-line reader takes a `mut view i32`. Add checked bulk byte reads and writes with partial counts and recoverable errors.
 
 - [x] **Native heap allocations.** The [memory module](docs/memory.md#owning-a-heap-buffer) allocates, initializes and releases typed buffers. Tests force failed mappings and validate cleanup on control transfers.
 - [x] **Growing input.** [The input example](examples/grow.plek) grows with `realloc` and passes a checked prefix to an ordinary function. A failed resize preserves the original buffer.

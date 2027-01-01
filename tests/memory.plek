@@ -221,3 +221,37 @@ fn resize_tests() {
     expect_file("out", "65537\n257\n")
     expect_file("err", "")
 }
+
+fn typed_view_tests() {
+    begin("typed arrays, view strides, element identity and forwarding")
+    let answer = "0\n0\n-32768\n32767\n-2\n0\nfalse\ntrue\nfalse\n123456\n654321\n4294967295\n0\n0\n-127\n65535\n0\n0\n-127\n65535\n-128\ntrue\n127\n65532\n-8\n-128\ntrue\n127\n65532\n5\n5\n-128\ntrue\n127\n65532\n7\nfalse\ntrue\n"
+    for level in 0..2 {
+        if level == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("programs/typed-views.plek")
+        run("empty", 0)
+        expect_file("out", answer)
+        expect_file("err", "")
+    }
+    must_reject("fn f(a:view u8){}\nfn main(){let b:i8[4]=0\nf(b)}", "E0122")
+    must_reject("fn f(a:view u16){}\nfn main(){let b:u32[4]=0\nf(b[2..3])}", "E0122")
+    must_reject("fn f(a:mut view u8,b:view u8){}\nfn main(){let b:u8[4]=0\nf(mut b,b)}", "E0123")
+    must_reject("record R{x:i32}\nfn f(a:view R){a[0].x=0}\nfn main(){}", "E0106")
+    must_reject("#import from [standard] *\nrecord A{x:i32}\nfn f(a:mut view A)->i32 ensures result==(a[0]).x {return 1}\nfn main(){}", "E0120")
+    must_reject("#import from [standard] *\nfn main(){let a:u8[3]=0\nlet b=text_from(a)}", "E0122")
+    must_reject("#import from <st-system> *\nfn main(){let a:u8[3]=0\nlet b=arg_bytes(0,mut a)}", "E0122")
+    must_reject("#import from [standard] *\nfn main(){let a:str[2]=0}", "E0121")
+    must_reject("fn main(){let a:u8[2]=0\na[0]=256}", "E0201")
+    pointer_failure("fn f(a:view u32){}\nfn main(){let b:u8[4]=0\nf(b)}", "E0122")
+    expect("expected", "u32")
+    expect("received", "u8")
+    save("typed.plek", "#import from [standard] *\nfn side()->i16 {print(99)\nreturn 1}\nfn write(data:mut view i16){data[2]=side()}")
+    pointer_failure("#import from [typed] *\nfn call(v:mut view i16){write(mut v[1..3])}\nfn main(){let a:i16[8]=0\ncall(mut a[2..6])}", "E0204")
+    expect("file", "typed.plek")
+    expect("index", "2")
+    expect("length", "2")
+    expect_field(field(report, "declaration"), "file", "pointer.plek")
+    position(field(report, "declaration"), "3", "15")
+    pointer_failure("fn main(){let a:i8[5]=0\na[4]=-128\na[4]-=1}", "E0201")
+    expect("result", "-129")
+}
