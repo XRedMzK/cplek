@@ -1,0 +1,9 @@
+{
+  "code": "E0201",
+  "error": "INTEGER_OVERFLOW",
+  "file": "examples/overflow.plek",
+  "line": 4,
+  "column": 19,
+  "message": "Значение 260 вне диапазона u8.",
+  "suggestion": "Расширьте операнды до сложения или выберите wrapping_add либо saturating_add."
+}

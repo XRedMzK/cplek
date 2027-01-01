@@ -86,6 +86,8 @@ Combining different primitive types, such as `u8 + u16`, gives `E0102 TYPE_MISMA
 
 With `--format=json`, successful `check` and `build` commands write JSON to stdout. The `run` command reserves stdout for the program. The diagnostic format and level chosen at build time apply to runtime errors as well. Use a JSON reader that preserves large integers.
 
+The [error schema](docs/diagnostics/error.schema.json) covers all three levels. The [integration guide](docs/diagnostics/README.md) includes six complete reports and explains how to handle new fields. Use `code` and `error` for program logic. The wording of `message` and `suggestion` can change.
+
 ## Language reference
 
 - **Source files** use UTF-8 and the `.plek` extension. Identifiers start with a Latin letter or underscore and can also contain digits. Use `//` for comments. Separate simple statements with newlines. Semicolons are invalid.
@@ -148,7 +150,7 @@ The [lexer](src/lexer.c) and [parser](src/parser.c) build the syntax tree. The [
 make test
 ```
 
-Without `-o`, build artifacts go next to the source file. The [integration tests](tests/test_plekc.py) use Python 3 and its standard library.
+Without `-o`, build artifacts go next to the source file. The [integration tests](tests/test_plekc.py) and [example comparisons](tests/test_diagnostics.py) use Python 3 and its standard library. CI also validates JSON Schema. Install `python3-jsonschema` with Draft 2020-12 support to run those checks locally.
 
 The current prototype supports hosted programs. Contracts, general-purpose arrays, pointers, `fp16`, `bf16`, `fp128`, memory and register tracing at D3–D4, a package manager and bare-metal targets are outside this version.
 

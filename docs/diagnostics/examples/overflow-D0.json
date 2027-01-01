@@ -1,0 +1,7 @@
+{
+  "code": "E0201",
+  "error": "INTEGER_OVERFLOW",
+  "file": "examples/overflow.plek",
+  "line": 4,
+  "column": 19
+}
