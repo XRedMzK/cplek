@@ -1,0 +1,28 @@
+#import from [standard] *
+#import from <st-memory> *
+
+record Point { line: u32, column: u32 }
+record Span { start: Point, end: Point }
+union Reply { Waiting, Found: Span }
+record Job { id: u64, reply: Reply }
+
+fn advance(range: Span) -> Span
+    requires range.end.column < 4294967295
+    ensures result.end.column == range.end.column + 1
+{
+    range.end.column += 1
+    return range
+}
+
+fn main() {
+    let point = Point { line: 4, column: 7 }
+    let job = Job { id: 1, reply: Reply.Found(Span { start: point, end: point }) }
+    switch job.reply {
+        case Reply.Waiting { print("waiting") }
+        case Reply.Found(span) {
+            print(advance(span).end.column)
+            print(span.end.column)
+        }
+    }
+    print(offsetof(Span, end.column))
+}

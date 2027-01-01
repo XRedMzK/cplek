@@ -118,7 +118,26 @@ fn freeze(item: Symbol) -> Symbol
 
 In `let saved = freeze(symbols[2])`, the function receives a copy. Changing `item` leaves `symbols[2]` intact. The call returns an independent value. Read a field directly with `freeze(symbols[2]).fixed`. A postcondition sees the original argument and the returned value. Arguments are evaluated left to right, so a later argument can change a global without changing an earlier copy. The [executable tests](../tests/programs/record-values.plek) cover these guarantees with recursion, views and array elements.
 
-In native records, each field occupies a four-byte slot except `i64` and `u64`, which use naturally aligned eight-byte slots. The record size includes tail padding to keep array elements aligned. String and character cells refer to immutable process-lifetime data. The compiler reserves space for local copies and return storage in stack frames checked against the byte budget. Global initializers still require explicit constructors with literal fields. A [view of records](../tests/programs/typed-views.plek) borrows consecutive complete rows. Assigning a row copies its value. [Explicit scalar layout](layout.md) is available with `repr(C)`. Nested record fields remain open.
+Native records align scalar fields to four bytes or to eight for `i64` and `u64`. The record size includes tail padding to keep array elements aligned. String and character cells refer to immutable process-lifetime data. The compiler reserves space for local copies and return storage in stack frames checked against the byte budget. Global initializers still require explicit constructors with literal fields. A [view of records](../tests/programs/typed-views.plek) borrows consecutive complete rows. Assigning a row copies its value. See [field layout](layout.md) for native records and `repr(C)`.
+
+### Nested fields
+
+Declare an inner type before its container. In [the source range example](../examples/nested.plek), `Span` contains two `Point` values. A `Job` stores a tagged `Reply` that can carry a `Span`.
+
+```c
+record Point { line: u32, column: u32 }
+record Span { start: Point, end: Point }
+
+fn advance(range: Span) -> Span
+    requires range.end.column < 4294967295
+    ensures result.end.column == range.end.column + 1
+{
+    range.end.column += 1
+    return range
+}
+```
+
+`range.end = range.start` copies the whole point. `&range.end.column` borrows one scalar. The root record remains the unit for checking conflicting borrows. `switch job.reply` checks every alternative before the code can read a payload. A field cannot contain an instance of its enclosing record by value. Recursive storage needs an indirection with a defined lifetime.
 
 ## Public API check
 
