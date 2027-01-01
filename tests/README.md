@@ -16,7 +16,7 @@ The runners [native.plek](native.plek), [small-stack.plek](small-stack.plek), [s
 
 The [foreign call tests](ffi.plek) require glibc and `/lib64/ld-linux-x86-64.so.2` on the test host. The runner writes its own independent test library in the private directory and passes the search path only to that child. It checks all six integer registers, stack slots, alignment, narrow returns, by-value record spills and hidden result pointers. It also checks callbacks with deliberately changed register values, nested calls, depth limits, cross-module diagnostics and a real `qsort` call. The small-stack suite verifies that callback frames share the original budget. Bootstrap and ordinary programs keep the two-segment static ELF check.
 
-The [file driver tests](driver.plek) exercise executable output, source protection, argument forwarding, exit status, runtime arithmetic reports and a self-rebuild with D2 enabled.
+The [file driver tests](driver.plek) exercise executable output, source protection, argument forwarding, exit status, runtime arithmetic reports and a self-rebuild with D2 enabled. A second D2 compiler exceeds 1 MiB and rebuilds the exact original compiler. An image over the 4 MiB limit must fail before replacing an existing file.
 
 The [snapshot tests](api_tests.plek) exercise text and JSON exports, visibility, deterministic formatting, contract changes and review reports. The [text library tests](text_tests.plek) cover line recovery, malformed UTF-8 and signed decimal boundaries.
 

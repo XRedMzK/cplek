@@ -214,8 +214,18 @@ fn little(offset: i32) -> i32 {
 // Parse the ELF64 header and both program headers. Two PT_LOAD entries
 // leave no room for an interpreter or dynamic dependencies.
 fn elf(path: str) {
-    load(path)
-    check(size > 176, "short ELF image")
+    // Count the complete image without buffering a second copy of the code.
+    let fd = reader(path)
+    let total = 0
+    let b = read_from(fd)
+    while b >= 0 {
+        if total < 176 { bytes[total] = b }
+        total += 1
+        b = read_from(fd)
+    }
+    close_file(fd)
+    check(total > 176, "short ELF image")
+    size = 176
     check(little(0) == 1179403647, "ELF magic")
     check(little(4) == 65794, "ELF64 little endian")
     check(little(16) == 4063234, "x86-64 executable")
@@ -225,12 +235,12 @@ fn elf(path: str) {
     check(little(64) == 1, "code PT_LOAD")
     check(little(68) == 5, "code RX")
     check(little(72) == 0, "code offset")
-    check(little(96) == size, "code file size")
-    check(little(104) == size, "code memory size")
+    check(little(96) == total, "code file size")
+    check(little(104) == total, "code memory size")
     check(little(24) == little(80) + 176, "entry point")
     check(little(120) == 1, "data PT_LOAD")
     check(little(124) == 6, "data RW")
-    check(little(136) >= little(80) + size, "disjoint segments")
+    check(little(136) >= little(80) + total, "disjoint segments")
     check(little(152) == 0, "data file size")
     check(little(160) > 0, "data memory size")
 }
