@@ -4,6 +4,8 @@ You can open a pull request from a fork without a reviewer, an assigned issue or
 
 For a language change, start with a small example of the proposed syntax and describe what the compiler should accept or reject. A [proposal](https://github.com/XRedMzK/cplek/issues/new?template=proposal.yml) is useful when several designs are possible. You can send fixes, documentation and tests directly.
 
+For an [optimization](docs/optimization.md), show the original expression and its replacement, explain why they agree for every input covered by the rule and include a way to inspect the generated code. Test the boundaries where the rule starts or stops applying.
+
 ## From fork to pull request
 
 1. [Fork the repository](https://github.com/XRedMzK/cplek/fork) and clone your fork. Replace YOUR-LOGIN with your GitHub login.
