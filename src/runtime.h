@@ -37,6 +37,8 @@ typedef struct {
     Site at;
     const char *code, *error, *message, *suggestion;
     const char *expected, *received;
+    const char *function, *contract;
+    Site call;
     const Arithmetic *math;
     Sources sources;
 } Diagnostic;
@@ -141,6 +143,17 @@ static inline void p_math_details(const Arithmetic *m) {
     }
 }
 
+static inline void p_related(const char *key, Site at) {
+    if (!at.file) return;
+    if (p_json) {
+        fprintf(stderr, ",\"%s\":{\"file\":", key);
+        p_quote(stderr, at.file);
+        fprintf(stderr, ",\"line\":%u,\"column\":%u}", at.line, at.column);
+    } else {
+        fprintf(stderr, "  %s: %s:%u:%u\n", key, at.file, at.line, at.column);
+    }
+}
+
 [[noreturn]] static inline void p_fail(Diagnostic d) {
     if (p_json) {
         fprintf(stderr, "{\"code\":\"%s\",\"error\":\"%s\",\"file\":", d.code, d.error);
@@ -153,14 +166,23 @@ static inline void p_math_details(const Arithmetic *m) {
         p_detail("message", d.message);
         p_detail("expected", d.expected);
         p_detail("received", d.received);
+        p_detail("function", d.function);
+        p_detail("contract", d.contract);
         p_detail("suggestion", d.suggestion);
     }
     if (p_level >= 2) {
+        p_related("call", d.call);
         p_sources(&d.sources);
         if (d.math) p_math_details(d.math);
     }
     if (p_json) fputs("}\n", stderr);
     exit(1);
+}
+
+[[noreturn]] static inline void p_precondition(Site at, const char *fn, const char *text, Site call) {
+    p_fail((Diagnostic){.at = at, .code = "E0401", .error = "PRECONDITION_FAILED",
+        .message = "Нарушено предусловие функции.", .function = fn, .contract = text,
+        .suggestion = "Проверьте аргументы вызова и условие requires.", .call = call});
 }
 
 enum { P_CHECKED, P_WRAP, P_SATURATE };

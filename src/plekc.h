@@ -19,7 +19,7 @@ typedef enum { END, IDENT, OBJECT_ID, NUMBER, DECIMAL, STRING, CHARACTER, SYMBOL
 typedef struct {
     TokenKind kind;
     Site at;
-    const char *text;
+    const char *text, *start;
     uint32_t *chars;
     size_t length;
 } Token;
@@ -38,6 +38,7 @@ typedef struct Expr Expr;
 typedef struct Stmt Stmt;
 typedef struct Function Function;
 typedef struct Package Package;
+typedef struct Contract Contract;
 
 struct Rule {
     Token source;
@@ -91,9 +92,17 @@ struct Stmt {
     Stmt *body, *otherwise, *next;
 };
 
+struct Contract {
+    Site at;
+    const char *text;
+    Expr *predicate;
+    Contract *next;
+};
+
 struct Function {
     Token name, returns;
-    Variable *params;
+    Variable *params, *scope;
+    Contract *pre;
     Type *result, *owner;
     Stmt *body;
     unsigned id;
@@ -110,6 +119,7 @@ typedef struct {
 
 void parse(Program *program, const char *file, const char *source);
 void check(Program *program, const char *file, bool trace);
+void check_preconditions(const Function *fn, const Expr *args, Site call);
 void emit(FILE *out, Program *program);
 
 static inline IntType int_type(const Type *t) {

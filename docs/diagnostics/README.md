@@ -25,6 +25,8 @@ Each link shows the full stderr object, formatted for reading.
 - **D1** adds `message` and may include `suggestion`. Both are display text and can change or be translated. For `E0102`, `expected` and `received` name the types. For `E0010`, they describe the expected syntax and the token the parser saw.
 - **D2** can add `sources`. Each entry points to a declaration in its own file. Match by `operand` (0 or 1). A literal has no declaration, so the first entry can describe operand 1.
 
+For `E0401 PRECONDITION_FAILED`, the primary location points to `requires`. D1 adds the function name in `function` and the original clause in `contract`. D2 also identifies the offending call in `call`, with its own `file`, `line` and `column`. Static and runtime failures use the same fields.
+
 When D2 includes arithmetic details, `target`, `min` and `max` describe the destination type. The `operator` field uses `=` for a literal or conversion with one operand. Binary operations have two operands. A failed check sets `write_blocked` to true. A numeric overflow includes the exact `result` and `required_bits`. Division or remainder by zero has no result or width.
 
 Check for `operands` before using arithmetic details. The checker can reject an oversized literal before evaluating it or detect a zero divisor even when the dividend is unknown. Use a parser that preserves arbitrary-precision integers. For example, multiplying two maximum `u128` values produces a 256-bit result. Converting JSON numbers through floating point can lose digits.

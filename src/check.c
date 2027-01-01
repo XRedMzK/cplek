@@ -13,6 +13,7 @@ typedef struct {
     Program *program;
     Variable *scope;
     Function *fn;
+    bool predicate;
     Type *unit, *i32, *fp64;
     unsigned next_id, depth;
     Resolution *events, **tail;
@@ -165,6 +166,11 @@ static bool intrinsic(const char *s) {
     return eq(s, "checked_add") || eq(s, "wrapping_add") || eq(s, "saturating_add");
 }
 
+[[noreturn]] static void impure(Site at) {
+    error(at, "E0120", "INVALID_CONTRACT", "Условие контракта должно быть чистым.",
+          "Используйте параметры, литералы и встроенные операции без побочных эффектов.");
+}
+
 static void signatures(Checker *c, const char *file) {
     for (Function *f = c->program->functions; f; f = f->next) {
         const char *name = f->name.text;
@@ -314,6 +320,7 @@ static void arithmetic(Checker *c, Expr *e, Type *hint) {
                   "Проверьте типы операндов.");
         e->type = t;
         if (t->add && *e->op == '+' && !intrinsic(e->token.text)) {
+            if (c->predicate) impure(e->token.at);
             e->fn = t->add;
             if (!c->fn)
                 error(e->token.at, "E0117", "GLOBAL_CALL", "Оператор вызывает функцию при инициализации.",
@@ -344,6 +351,7 @@ static void call(Checker *c, Expr *e, Type *hint) {
     Token name = e->token;
     Expr *arg = e->left;
     Type *type = lookup(c, name.text);
+    if (c->predicate && !type && !intrinsic(name.text)) impure(name.at);
     if (type) {
         if (!arg || arg->next) arity(name);
         check_expr(c, arg, type);
@@ -381,6 +389,7 @@ static void call(Checker *c, Expr *e, Type *hint) {
         if (arg || v) arity(name);
         e->fn = fn;
         e->type = fn->result;
+        if (fn->pre) check_preconditions(fn, e->left, name.at);
         record(c, e, name.text, NULL);
     }
 }
@@ -393,6 +402,7 @@ static void check_expr(Checker *c, Expr *e, Type *hint) {
     case LITERAL: literal(c, e, hint, false); break;
     case NAME:
         e->var = variable(c, e->token);
+        if (c->predicate && e->var->global) impure(e->token.at);
         e->type = e->var->type;
         e->known = e->var->known;
         e->value = e->var->value;
@@ -500,10 +510,20 @@ void check(Program *program, const char *file, bool report) {
     signatures(&c, file);
     for (Variable *v = program->globals; v; v = v->next) declaration(&c, v);
     Variable *globals = c.scope;
+    // Resolve every predicate before a body can call a later function.
+    c.predicate = true;
     for (Function *f = program->functions; f; f = f->next) {
         c.fn = f;
         c.scope = globals;
         for (Variable *v = f->params; v; v = v->next) bind(&c, v);
+        f->scope = c.scope;
+        for (Contract *clause = f->pre; clause; clause = clause->next)
+            require(&c, clause->predicate, builtin(&c, clause->at, "bool"));
+    }
+    c.predicate = false;
+    for (Function *f = program->functions; f; f = f->next) {
+        c.fn = f;
+        c.scope = f->scope;
         if (!check_block(&c, f->body) && f->result != c.unit)
             error(f->name.at, "E0107", "MISSING_RETURN", "Не все пути возвращают значение.",
                   "Добавьте return для каждого пути выполнения.");

@@ -69,6 +69,7 @@ class CompilerTests(unittest.TestCase):
         for name, result in [
             ("main", "13.14\n"), ("neuron", "1.25\n0\n"),
             ("counter", "0\n1\n2\n"), ("pixel", "255\n"),
+            ("contracts", "4\n"),
         ]:
             with self.subTest(name=name):
                 self.assertEqual(self.invoke("run", file=EXAMPLES / (name + ".plek")).stdout, result)
@@ -393,6 +394,117 @@ object @sum {
             }
         """)
         self.assertEqual(self.invoke("run").stdout, "9\n")
+
+    def test_precondition_static_and_runtime(self):
+        program = """
+            #import from [standard] *
+            fn main() {
+                print(divide(number(), DIVISOR))
+            }
+            fn number() -> u32 { return 0 }
+            fn divide(x: u32, b: u32) -> u32
+                requires b != 0
+            {
+                print(99)
+                return x / b
+            }
+        """
+        self.source(program.replace("DIVISOR", "2 - 2"))
+        static = self.failure()
+        self.assertEqual((static["code"], static["error"]), ("E0401", "PRECONDITION_FAILED"))
+        self.assertEqual((static["function"], static["contract"]), ("divide", "requires b != 0"))
+        self.assertEqual((static["file"], static["line"], static["column"]), (str(self.file), 7, 5))
+        self.assertEqual(static["call"], dict(file=str(self.file), line=3, column=11))
+        self.assertEqual(set(self.failure(level="D0")), {"code", "error", "file", "line", "column"})
+        self.assertNotIn("call", self.failure(level="D1"))
+        self.source(program.replace("DIVISOR", "number()"))
+        self.invoke("check")
+        runtime = self.invoke("run", "--format=json", "--diagnostics=D2", status=1)
+        self.assertEqual(runtime.stdout, "")
+        self.assertEqual(json.loads(runtime.stderr), static)
+        text = self.invoke("run", "--diagnostics=D2", status=1).stderr
+        self.assertIn(":7:5: E0401 PRECONDITION_FAILED", text)
+        self.assertIn("requires b != 0", text)
+        self.assertIn(f"call: {self.file}:3:11", text)
+
+    def test_precondition_order_and_argument_effects(self):
+        self.source("""
+            #import from [standard] *
+            fn mark(n: i32) -> i32 {
+                print(n)
+                return n
+            }
+            fn f(x: i32, y: i32)
+                requires y != 0
+                requires x / y > 0
+            { print(99) }
+            fn main() {
+                f(mark(4), mark(2))
+                f(mark(5), mark(0))
+            }
+        """)
+        p = self.invoke("run", "--format=json", status=1)
+        self.assertEqual(p.stdout, "4\n2\n99\n5\n0\n")
+        self.assertEqual(json.loads(p.stderr)["contract"], "requires y != 0")
+
+    def test_precondition_constant_predicates(self):
+        for kind, predicate, arg in [
+            ("bool", "x", "false"), ("char", "x != 'Ж'", "'Ж'"),
+            ("fp32", "x > 0.0", "0.0"), ("u128", "x < 100", str(2**128 - 1)),
+            ("u8", "wrapping_add(x, 1) != 0", "255"),
+            ("i32", "(x + 1) * 2 >= 1_000", "-1"),
+        ]:
+            with self.subTest(predicate=predicate):
+                self.source(f"""
+                    #import from [standard] *
+                    fn f(x: {kind}) requires {predicate} {{}}
+                    fn main() {{ f({arg}) }}
+                """)
+                report = self.failure()
+                self.assertEqual((report["code"], report["contract"]), ("E0401", "requires " + predicate))
+
+    def test_precondition_declarations(self):
+        for predicate, code in [
+            ("n", "E0102"), ("local == n", "E0104"), ("global > 0", "E0120"),
+            ("other()", "E0120"), ("print(n)", "E0120"),
+        ]:
+            with self.subTest(predicate=predicate):
+                self.source(f"""
+                    #import from [standard] *
+                    var const global: i32 = 1
+                    fn other() -> bool {{ return true }}
+                    fn f(n: i32)
+                        requires {predicate}
+                    {{ let local = n }}
+                    fn main() {{}}
+                """)
+                report = self.failure()
+                self.assertEqual((report["code"], report["line"], report["column"]), (code, 5, 14))
+                if code == "E0102":
+                    self.assertEqual((report["expected"], report["received"]), ("bool", "i32"))
+        self.source("""
+            #import from [standard] *
+            object @n {
+                storage: u8
+                operator +(a: @n, b: @n) -> @n { return a }
+            }
+            fn f(x: @n) requires x + x > 0 {}
+            fn main() {}
+        """)
+        self.assertEqual(self.failure()["code"], "E0120")
+
+    def test_contract_words_remain_identifiers(self):
+        self.source("""
+            #import from [standard] *
+            fn requires(ensures: i32) -> i32 { return ensures }
+            fn valid() requires true {}
+            fn main() {
+                valid()
+                let result = requires(7)
+                print(result)
+            }
+        """)
+        self.assertEqual(self.invoke("run").stdout, "7\n")
 
     def test_argument_order(self):
         self.source("""

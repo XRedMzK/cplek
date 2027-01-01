@@ -31,6 +31,8 @@
       "properties": {
         "message": { "type": "string", "description": "Human-readable text. Use code and error for program logic." },
         "suggestion": { "type": "string" },
+        "function": { "type": "string", "minLength": 1 },
+        "contract": { "type": "string", "minLength": 1, "description": "Original clause including its keyword." },
         "expected": { "type": "string", "description": "Expected type or syntax." },
         "received": { "type": "string", "description": "Actual type or token." }
       },
@@ -38,8 +40,16 @@
         "expected": ["received"],
         "received": ["expected"]
       },
-      "if": { "properties": { "code": { "enum": ["E0010", "E0102"] } } },
-      "then": { "required": ["expected", "received"] }
+      "allOf": [
+        {
+          "if": { "properties": { "code": { "enum": ["E0010", "E0102"] } } },
+          "then": { "required": ["expected", "received"] }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0401" } } },
+          "then": { "required": ["function", "contract"] }
+        }
+      ]
     },
     "source": {
       "$ref": "#/$defs/location",
@@ -89,18 +99,22 @@
     "D0": {
       "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }],
       "properties": {
-        "message": false, "suggestion": false, "expected": false, "received": false, "sources": false
+        "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
+        "function": false, "contract": false, "call": false
       }
     },
     "D1": {
       "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }],
-      "properties": { "sources": false }
+      "properties": { "sources": false, "call": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
       "properties": {
+        "call": { "$ref": "#/$defs/location", "description": "Call that violated the precondition." },
         "sources": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/source" } }
       },
+      "if": { "properties": { "code": { "const": "E0401" } } },
+      "then": { "required": ["call"] },
       "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }]
     }
   }
