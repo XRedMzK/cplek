@@ -493,6 +493,143 @@ object @sum {
         """)
         self.assertEqual(self.failure()["code"], "E0120")
 
+    def test_postcondition_static_and_runtime(self):
+        program = """
+            #import from [standard] *
+            fn zero() -> i32 { return 0 }
+            fn positive() -> i32
+                ensures result > 0
+            {
+                return VALUE
+            }
+            fn main() { print(positive()) }
+        """
+        self.source(program.replace("VALUE", "2 - 2"))
+        static = self.failure()
+        self.assertEqual((static["code"], static["error"]), ("E0402", "POSTCONDITION_FAILED"))
+        self.assertEqual((static["function"], static["contract"]), ("positive", "ensures result > 0"))
+        self.assertEqual((static["file"], static["line"], static["column"]), (str(self.file), 4, 5))
+        self.assertEqual(static["return_site"], dict(file=str(self.file), line=6, column=5))
+        self.source(program.replace("VALUE", "zero()"))
+        self.invoke("check")
+        runtime = self.invoke("run", "--format=json", "--diagnostics=D2", status=1)
+        self.assertEqual(runtime.stdout, "")
+        self.assertEqual(json.loads(runtime.stderr), static)
+        text = self.invoke("run", "--diagnostics=D2", status=1).stderr
+        self.assertIn(":4:5: E0402 POSTCONDITION_FAILED", text)
+        self.assertIn("ensures result > 0", text)
+        self.assertIn(f"return_site: {self.file}:6:5", text)
+
+    def test_postcondition_return_paths_and_entry_values(self):
+        program = """
+            #import from [standard] *
+            fn increment(x: i32) -> i32
+                requires x >= 0
+                ensures result >= x
+                ensures result == x + 1
+            {
+                if x == 0 {
+                    return EARLY
+                }
+                x += 1
+                return LATE
+            }
+            fn main() {
+                print(increment(0))
+                print(increment(2))
+            }
+        """
+        self.source(program.replace("EARLY", "1").replace("LATE", "x"))
+        self.assertEqual(self.invoke("run").stdout, "1\n3\n")
+        for early, late, line, column, output in [("0", "x", 8, 9, ""), ("1", "x - 1", 11, 5, "1\n")]:
+            with self.subTest(line=line):
+                self.source(program.replace("EARLY", early).replace("LATE", late))
+                self.invoke("check")
+                p = self.invoke("run", "--diagnostics=D2", "--format=json", status=1)
+                self.assertEqual(p.stdout, output)
+                report = json.loads(p.stderr)
+                self.assertEqual((report["code"], report["line"]), ("E0402", 5))
+                self.assertEqual(report["return_site"], dict(file=str(self.file), line=line, column=column))
+
+    def test_postcondition_return_expression_runs_once(self):
+        self.source("""
+            #import from [standard] *
+            var count: i32 = 0
+            fn next() -> i32 {
+                count += 1
+                return count
+            }
+            fn sample() -> @int
+                ensures result > 0
+                ensures result < 3
+            { return next() }
+            fn main() {
+                print(sample())
+                print(sample())
+                print(count)
+            }
+        """)
+        self.assertEqual(self.invoke("run").stdout, "1\n2\n2\n")
+
+    def test_contract_declaration_errors(self):
+        for declaration, code in [
+            ("fn f() ensures true {}", "E0120"),
+            ("fn f(result: i32) -> i32 ensures result > 0 { return 1 }", "E0120"),
+            ("fn f() -> i32 requires result == 0 { return 0 }", "E0104"),
+            ("fn f() -> i32 ensures result { return 0 }", "E0102"),
+            ("fn f() -> i32 ensures true requires true { return 0 }", "E0120"),
+            ("fn f() -> i32 ensures print(result) { return 0 }", "E0120"),
+            ("fn f() -> i32 ensures true { return result }", "E0104"),
+            ("fn f() -> i32 ensures result > n { let n = 1\nreturn 2 }", "E0104"),
+            ("object @n { storage: u8 operator +(a: @n, b: @n) -> @n requires true { return a } }", "E0120"),
+        ]:
+            with self.subTest(declaration=declaration):
+                self.source(f"#import from [standard] *\n{declaration}\nfn main() {{}}")
+                self.assertEqual(self.failure()["code"], code)
+        self.source("#import from [standard] *\nfn main() requires true {}")
+        self.assertEqual(self.failure()["code"], "E0120")
+        self.source("fn f(n: i32) requires n > 0 {}\nfn main() {}")
+        self.assertIn("st-bool", self.failure()["suggestion"])
+
+    def test_contract_arithmetic_and_source_text(self):
+        for value, command in [("255", "check"), ("get()", "run")]:
+            self.source(f"""
+                #import from [standard] *
+                fn get() -> u8 {{ return 255 }}
+                fn f() -> u8 ensures result + 1 > 0 {{ return {value} }}
+                fn main() {{ print(f()) }}
+            """)
+            failure = self.failure(command)
+            self.assertEqual((failure["code"], failure["result"]), ("E0201", 256))
+        self.source("""
+            #import from [standard] *
+            fn f(x: char) -> char
+                ensures (result != 'Ж') // only the expression is part of the clause
+            { return x }
+            fn main() { print(f('Ж')) }
+        """)
+        self.assertEqual(self.failure("run")["contract"], "ensures (result != 'Ж')")
+
+    def test_postcondition_recursion_and_native_build(self):
+        self.source("""
+            #import from [standard] *
+            fn sum(n: u32) -> u32
+                requires n <= 10
+                ensures result >= n
+            {
+                if n == 0 { return 0 }
+                return n + sum(n - 1)
+            }
+            fn main() { print(sum(5)) }
+        """)
+        exe = self.directory / "result"
+        self.invoke("build", "-o", exe)
+        self.assertEqual(subprocess.check_output([exe], text=True, timeout=5), "15\n")
+        for kind in ("c", "llvm"):
+            output = self.directory / ("sum." + kind)
+            self.invoke("build", "--emit=" + kind, "-o", output)
+            self.assertTrue(output.stat().st_size)
+
     def test_contract_words_remain_identifiers(self):
         self.source("""
             #import from [standard] *

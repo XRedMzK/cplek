@@ -38,7 +38,7 @@ typedef struct {
     const char *code, *error, *message, *suggestion;
     const char *expected, *received;
     const char *function, *contract;
-    Site call;
+    Site call, return_site;
     const Arithmetic *math;
     Sources sources;
 } Diagnostic;
@@ -172,6 +172,7 @@ static inline void p_related(const char *key, Site at) {
     }
     if (p_level >= 2) {
         p_related("call", d.call);
+        p_related("return_site", d.return_site);
         p_sources(&d.sources);
         if (d.math) p_math_details(d.math);
     }
@@ -183,6 +184,12 @@ static inline void p_related(const char *key, Site at) {
     p_fail((Diagnostic){.at = at, .code = "E0401", .error = "PRECONDITION_FAILED",
         .message = "Нарушено предусловие функции.", .function = fn, .contract = text,
         .suggestion = "Проверьте аргументы вызова и условие requires.", .call = call});
+}
+
+[[noreturn]] static inline void p_postcondition(Site at, const char *fn, const char *text, Site returned_at) {
+    p_fail((Diagnostic){.at = at, .code = "E0402", .error = "POSTCONDITION_FAILED",
+        .message = "Нарушено постусловие функции.", .function = fn, .contract = text,
+        .suggestion = "Проверьте возвращаемое значение и условие ensures.", .return_site = returned_at});
 }
 
 enum { P_CHECKED, P_WRAP, P_SATURATE };

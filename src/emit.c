@@ -6,6 +6,7 @@ static const char runtime[] = {
 
 typedef struct {
     FILE *out;
+    Function *fn;
     unsigned next_id;
 } Emitter;
 
@@ -159,7 +160,14 @@ static void block(Emitter *gen, Stmt *s) {
         case RETURN:
             if (s->expr) {
                 expression(gen, s->expr);
-                fprintf(out, "return t%u;\n", s->expr->id);
+                if (gen->fn->post) {
+                    fprintf(out, "return post%u(", gen->fn->id);
+                    site(out, s->token.at);
+                    fprintf(out, ",t%u", s->expr->id);
+                    for (Variable *v = gen->fn->params; v; v = v->next)
+                        fprintf(out, ",entry%u", v->id);
+                    fputs(");\n", out);
+                } else fprintf(out, "return t%u;\n", s->expr->id);
             } else fputs("return;\n", out);
             break;
         case EVAL: expression(gen, s->expr); break;
@@ -193,16 +201,29 @@ static void signature(FILE *out, Function *f) {
     fputc(')', out);
 }
 
-static void preconditions(Emitter *gen, Function *f) {
+static void conditions(Emitter *gen, Contract *clauses, bool post) {
     FILE *out = gen->out;
-    for (Contract *clause = f->pre; clause; clause = clause->next) {
+    for (Contract *clause = clauses; clause; clause = clause->next) {
         expression(gen, clause->predicate);
-        fprintf(out, "if (!t%u) p_precondition(", clause->predicate->id);
+        fprintf(out, "if (!t%u) p_%scondition(", clause->predicate->id, post ? "post" : "pre");
         site(out, clause->at);
-        fprintf(out, ",\"%s\",", f->name.text);
+        fprintf(out, ",\"%s\",", gen->fn->name.text);
         c_string(out, clause->text);
-        fputs(",called_at);\n", out);
+        fputs(post ? ",returned_at);\n" : ",called_at);\n", out);
     }
+}
+
+// All return paths share one checker. It receives the converted result and
+// copies of the original parameters, even if the body reassigned them.
+static void postcondition_helper(Emitter *gen, Function *f) {
+    FILE *out = gen->out;
+    const char *result = ctype(f->result);
+    fprintf(out, "static %s post%u(Site returned_at, %s v%u", result, f->id, result, f->returned->id);
+    for (Variable *v = f->params; v; v = v->next)
+        fprintf(out, ", %s v%u", ctype(v->type), v->id);
+    fputs(") {\n", out);
+    conditions(gen, f->post, true);
+    fprintf(out, "return v%u;\n}\n", f->returned->id);
 }
 
 void emit(FILE *out, Program *program) {
@@ -216,9 +237,15 @@ void emit(FILE *out, Program *program) {
         fputs(";\n", out);
     }
     for (Function *f = program->functions; f; f = f->next) {
+        gen.fn = f;
+        if (f->post) postcondition_helper(&gen, f);
         signature(out, f);
         fputs(" {\n", out);
-        preconditions(&gen, f);
+        conditions(&gen, f->pre, false);
+        if (f->post) {
+            for (Variable *v = f->params; v; v = v->next)
+                fprintf(out, "const %s entry%u = v%u;\n", ctype(v->type), v->id, v->id);
+        }
         block(&gen, f->body);
         fputs("}\n", out);
     }

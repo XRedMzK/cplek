@@ -46,7 +46,7 @@
           "then": { "required": ["expected", "received"] }
         },
         {
-          "if": { "properties": { "code": { "const": "E0401" } } },
+          "if": { "properties": { "code": { "enum": ["E0401", "E0402"] } } },
           "then": { "required": ["function", "contract"] }
         }
       ]
@@ -100,21 +100,30 @@
       "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }],
       "properties": {
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
-        "function": false, "contract": false, "call": false
+        "function": false, "contract": false, "call": false, "return_site": false
       }
     },
     "D1": {
       "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }],
-      "properties": { "sources": false, "call": false }
+      "properties": { "sources": false, "call": false, "return_site": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
       "properties": {
         "call": { "$ref": "#/$defs/location", "description": "Call that violated the precondition." },
+        "return_site": { "$ref": "#/$defs/location", "description": "Return that violated the postcondition." },
         "sources": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/source" } }
       },
-      "if": { "properties": { "code": { "const": "E0401" } } },
-      "then": { "required": ["call"] },
+      "allOf": [
+        {
+          "if": { "properties": { "code": { "const": "E0401" } } },
+          "then": { "required": ["call"], "properties": { "return_site": false } }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0402" } } },
+          "then": { "required": ["return_site"], "properties": { "call": false } }
+        }
+      ],
       "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }]
     }
   }

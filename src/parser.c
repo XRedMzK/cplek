@@ -235,19 +235,31 @@ static Function *function(Parser *p, Type *owner) {
     }
     expect(p, ")");
     if (accept(p, "->")) f->returns = type_name(p);
-    Contract **pre = &f->pre;
-    while (is(p, "requires")) {
+    Contract **pre = &f->pre, **post = &f->post;
+    while (is(p, "requires") || is(p, "ensures")) {
+        bool after = is(p, "ensures");
         Token keyword = take(p);
         if (owner || eq(f->name.text, "main"))
             error(keyword.at, "E0120", "INVALID_CONTRACT",
                   "Контракты недоступны для main и операторов.", NULL);
+        if (after && !f->returns.text)
+            error(keyword.at, "E0120", "INVALID_CONTRACT",
+                  "Для ensures функция должна возвращать значение.", NULL);
+        if (!after && f->post)
+            error(keyword.at, "E0120", "INVALID_CONTRACT",
+                  "Условие requires должно идти перед ensures.", NULL);
         Contract *clause = NEW(Contract);
         clause->at = keyword.at;
         clause->predicate = expression(p, 0);
         // Keep the original spelling, including grouping and digit separators.
         clause->text = slice(keyword.start, (size_t)(p->previous_end - keyword.start));
-        *pre = clause;
-        pre = &clause->next;
+        if (after) {
+            *post = clause;
+            post = &clause->next;
+        } else {
+            *pre = clause;
+            pre = &clause->next;
+        }
     }
     f->body = block(p);
     Program *prog = p->program;

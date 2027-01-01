@@ -82,18 +82,23 @@ class DiagnosticSchema(unittest.TestCase):
     def test_contract_locations(self):
         with tempfile.TemporaryDirectory() as directory:
             source = Path(directory) / "contract.plek"
-            source.write_text("#import from <st-bool> *\nfn f(n: i32) requires n > 0 {}\n"
-                              "fn main() { f(0) }\n", encoding="utf-8")
-            for level in LEVELS:
-                report = check_error(source, level, "E0401")
-                self.schema.validate(report)
-                self.levels[level].validate(report)
-                if level != "D0":
-                    self.assertFalse(self.levels[level].is_valid({**report, "contract": ""}))
-                if level == "D2":
-                    self.assertFalse(self.levels[level].is_valid({**report, "call": {}}))
-                    del report["call"]
-                    self.assertFalse(self.levels[level].is_valid(report))
+            for clause, code, location in [
+                ("requires n > 0", "E0401", "call"),
+                ("ensures result > 0", "E0402", "return_site"),
+            ]:
+                source.write_text(f"#import from <st-bool> *\nfn f(n: i32) -> i32 {clause} {{ return 0 }}\n"
+                                  "fn main() { let x = f(0) }\n", encoding="utf-8")
+                for level in LEVELS:
+                    with self.subTest(clause=clause, level=level):
+                        report = check_error(source, level, code)
+                        self.schema.validate(report)
+                        self.levels[level].validate(report)
+                        if level != "D0":
+                            self.assertFalse(self.levels[level].is_valid({**report, "contract": ""}))
+                        if level == "D2":
+                            self.assertFalse(self.levels[level].is_valid({**report, location: {}}))
+                            del report[location]
+                            self.assertFalse(self.levels[level].is_valid(report))
 
     def test_arithmetic_details(self):
         maximum = 2**128 - 1

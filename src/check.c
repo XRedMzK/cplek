@@ -479,6 +479,7 @@ static bool check_block(Checker *c, Stmt *s) {
                 error(s->token.at, "E0107", "INVALID_RETURN", "Возврат не соответствует сигнатуре.",
                       c->fn->result == c->unit ? "Уберите значение после return." : "Верните значение.");
             if (s->expr) require(c, s->expr, c->fn->result);
+            if (c->fn->post) check_postconditions(c->fn, s->expr, s->token.at);
             returns = true;
             break;
         case EVAL:
@@ -503,6 +504,27 @@ static bool check_block(Checker *c, Stmt *s) {
     return returns;
 }
 
+static void check_contracts(Checker *c, Function *f) {
+    for (Contract *clause = f->pre; clause; clause = clause->next)
+        require(c, clause->predicate, builtin(c, clause->at, "bool"));
+    if (!f->post) return;
+
+    for (Variable *v = f->params; v; v = v->next)
+        if (eq(v->name.text, "result"))
+            error(v->name.at, "E0120", "INVALID_CONTRACT",
+                  "В ensures имя result обозначает результат функции.",
+                  "Переименуйте параметр result.");
+    // Only postconditions see this binding. The body keeps its own scope.
+    f->returned = NEW(Variable);
+    f->returned->name = (Token){.at = f->returns.at, .text = "result"};
+    f->returned->type = f->result;
+    f->returned->id = ++c->next_id;
+    f->returned->outer = c->scope;
+    c->scope = f->returned;
+    for (Contract *clause = f->post; clause; clause = clause->next)
+        require(c, clause->predicate, builtin(c, clause->at, "bool"));
+}
+
 void check(Program *program, const char *file, bool report) {
     Checker c = {.program = program};
     if (report && p_level >= 2) c.tail = &c.events;
@@ -517,8 +539,7 @@ void check(Program *program, const char *file, bool report) {
         c.scope = globals;
         for (Variable *v = f->params; v; v = v->next) bind(&c, v);
         f->scope = c.scope;
-        for (Contract *clause = f->pre; clause; clause = clause->next)
-            require(&c, clause->predicate, builtin(&c, clause->at, "bool"));
+        check_contracts(&c, f);
     }
     c.predicate = false;
     for (Function *f = program->functions; f; f = f->next) {
