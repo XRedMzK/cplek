@@ -1,0 +1,94 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+
+// Package programs keep their real paths so the compiler must resolve
+// sibling imports exactly as it does outside the test harness.
+fn exercise(path: str, input: str, status: i32, stdout: str, stderr: str) {
+    argument("./plekc")
+    argument("run")
+    argument(path)
+    run(input, status)
+    expect_file("out", stdout)
+    expect_file("err", stderr)
+}
+
+fn text_suite() {
+    begin("text package, arena boundaries and binary demo streams")
+    exercise("packages/text/test.plek", "empty", 0, "text tests OK, checks: 262574\n", "")
+    let demo = "packages/text/demo.plek"
+    save("input", "  hello \n")
+    exercise(demo, "input", 0, "5\n202068656c6c6f200a\nICBoZWxsbyAK\n", "")
+    save("input", "🌱")
+    exercise(demo, "input", 0, "1\nf09f8cb1\n8J+MsQ==\n", "")
+    save("input", "A\0B")
+    exercise(demo, "input", 0, "3\n410042\nQQBC\n", "")
+    let fd = writer("input")
+    write_to(fd, 255)
+    close_file(fd)
+    exercise(demo, "input", 1, "", "invalid UTF-8\n")
+    print("text tests OK, checks: 262574")
+}
+
+fn contract_error(body: str) {
+    let fd = writer("invalid.plek")
+    write_text(fd, "#import from [standard] *\n#import from \"packages/collections/collections.plek\" *\nfn main(){\n")
+    write_text(fd, body)
+    write_text(fd, "\n}\n")
+    close_file(fd)
+    exercise("invalid.plek", "empty", 1, "", "E0401\n")
+}
+
+fn bad_number(input: str) {
+    save("input", input)
+    exercise("packages/collections/demo.plek", "input", 2, "", "")
+}
+
+fn collections_suite() {
+    begin("bounded collections, sorted counts and malformed input")
+    exercise("packages/collections/test.plek", "empty", 0, "22061\n", "")
+    let demo = "packages/collections/demo.plek"
+    save("input", "5 2 5\n9\t2 2 -3 -2147483648 5")
+    exercise(demo, "input", 0, "-2147483648 1\n-3 1\n2 3\n5 3\n9 1\n", "")
+    save("input", "+2147483647 -0 0 +0 -2147483648")
+    exercise(demo, "input", 0, "-2147483648 1\n0 3\n2147483647 1\n", "")
+    bad_number("1-2")
+    bad_number("1\0-2")
+    bad_number("2147483648")
+    bad_number("-2147483649")
+    bad_number("99999999999999999999")
+    bad_number("-")
+    let fd = writer("input")
+    for i in 0..1025 { write_text(fd, "1 ") }
+    close_file(fd)
+    exercise(demo, "input", 3, "", "")
+
+    begin("collection contracts survive module import")
+    contract_error("if col_stack_push(0, 1) { print(1) }")
+    contract_error("print(col_stack_pop(65))")
+    contract_error("print(col_queue_peek(1, -1))")
+    contract_error("print(col_map_get(0, 3))")
+    replace("packages/collections/collections.plek", "return col_st_top[s]", "return 2000")
+    save("post.plek", "#import from [standard] *\n#import from [changed] *\nfn main(){let s=col_stack_new()\nprint(col_stack_size(s))}")
+    exercise("post.plek", "empty", 1, "", "E0402\n")
+    print("collections tests OK (22061 assertions)")
+}
+
+fn selected(name: str) -> bool {
+    if arg_count() == 1 { return true }
+    let raw: i32[32] = 0
+    if arg_count() != 2 || arg_bytes(1, mut raw) != str_len(name) { return false }
+    for i in 0..str_len(name) {
+        if raw[i] != code_at(name, i) { return false }
+    }
+    return true
+}
+
+fn main() {
+    save("empty", "")
+    if selected("text") { text_suite() }
+    if selected("collections") { collections_suite() }
+    if groups == 0 { fail("expected text or collections") }
+    done()
+}

@@ -37,6 +37,7 @@ make test
 - [Динамическая память](docs/memory.md#owning-a-heap-buffer) освобождается при выходе из области видимости или явно через `free`. В [примере с вводом](examples/grow.plek) буфер растёт по мере поступления данных.
 - [Записи и массивы записей](docs/reviewable-code.md#records-by-value) с именованными полями. Функции принимают и возвращают записи по значению.
 - [Библиотека для работы с текстом](docs/text.md) читает строки, собирает текст и разбирает целые числа. Попробуйте `printf '42\n' | ./plekc run examples/input.plek`.
+- Пакеты [для работы с байтовыми строками](packages/text/) и [коллекциями](packages/collections/) подключаются через обычные импорты. Их примеры и контракты проверяет `make test-packages`.
 - [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает библиотеку с эталоном.
 - [Контракты функций](docs/contracts.md), [операции с файлами и процессами](docs/bootstrap.md#linux-file-and-process-operations) и [тесты на самом C|](tests/README.md).
 

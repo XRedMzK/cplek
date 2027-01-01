@@ -1,37 +1,24 @@
 # `txt` — dynamic byte-slice strings on an arena
 
-A high-level text library written entirely in C Plek. It runs on the full
-compiler (`plekc`) and on the standalone compiler (`plekc-native`) built from
-this repository. It needs no C library, Python or external tools at run time.
+This native C Plek package stores immutable byte slices in an append-only arena. Integer handles identify slices until `txt_reset()`. Slicing and trimming share existing bytes. Building or concatenating a string appends new bytes. The separate [text module](../../docs/text.md) provides line input, checked decimal parsing and per-call status records.
 
-Today C Plek has no runtime constructor for `str` (strings come only from
-literals) and functions cannot take buffers as parameters. `txt` works around
-both limits with a small, explicit abstraction:
+From a source file at the repository root, import the package by path.
 
-- A **string value is an integer handle** `h >= 1` that you can store in `let`
-  and globals, pass to functions and return from them.
-- A handle names an **immutable UTF-8 byte slice** in an append-only arena.
-  Creating slices (`txt_slice`, `txt_trim`) copies no bytes and takes O(1) time.
-  Creating concatenations or new strings appends bytes without touching any
-  byte owned by an older handle.
+```c
+#import from [standard] *
+#import from "packages/text/text.plek" *
 
-`text.plek` carries `#import from [standard] *` at its first line and must be
-**concatenated first** with your program (the same pattern `Makefile` uses for
-`tests/support.plek`):
-
-```sh
-cat packages/text/text.plek your-program.plek > program.plek
-./build/plekc-native < program.plek > program   # standalone, no C/Python
-chmod +x program && ./program
+fn main() {
+    let message = txt_from_str(" C Plek ")
+    txt_write(txt_trim(message))
+}
 ```
-
-To run the self-tests and demo checks with only a seed (no C or Python):
 
 ```sh
 make bootstrap
+printf '  hello \n' | ./plekc run packages/text/demo.plek
+./plekc run packages/text/test.plek
 packages/text/test.sh
-# or from an existing seed:
-SEED=/absolute/path/to/plekc-native packages/text/test.sh
 ```
 
 ## API
@@ -88,25 +75,8 @@ Following [docs/stability.md](../../docs/stability.md):
 | Errors | Failures are reported by return value plus `txt_last_error`; no call prints or exits on bad arguments. Allocation failures are atomic. | Groups 2, 5, 7, 8, 9 and 10 (arena and handle-table exhaustion) check error codes and post-failure validity of old handles. |
 | Memory | The library owns `txt_data` and the handle arrays internally; callers never index them directly. Handles remain valid until `txt_reset()`. After `txt_reset()`, old integer values may be reused for new strings and must not be read. Bytes are never freed individually. An open `txt_begin_bytes` session must be closed with `txt_take_bytes()` before other handle-producing calls so its byte range stays contiguous. Capacity is bounded: 262,144 arena bytes and 16,384 live handles per epoch. | Group 10 checks atomic exhaustion of both bounds and recovery via `txt_reset()`. |
 | Thread safety | Not thread-safe and not reentrant. All state lives in global arrays in one address space. | Single-threaded design; documented limitation. |
-| Compatibility | Uses the intersection of the full language and the current standalone subset (`i32`, `bool`, `str`, global `i32` buffers, `+=`, functions, `if`/`while`, `[standard]`). No packages, `object` types, floats or `st-system`. Public names use the `txt_` prefix (globals `txt_` prefix) to reduce collisions on concatenation. | Same `test.plek` binary is compiled by `plekc` (C backend), `plekc` (`--backend=native`) and `plekc-native`, all giving the same result (262,574 assertions). |
+| Compatibility | The [test](test.plek) and [demo](demo.plek) import the package as a source module. | The [native runner](../../tests/packages.plek) checks all 262,574 assertions, byte output and invalid UTF-8 handling in CI. |
 
-## Observed language friction (high-level library view)
+## Language friction observed
 
-1. **Buffers cannot cross function boundaries.** A byte-slice type needs
-   `(buffer, offset, length)` triples, so library-owned global storage plus
-   integer handles is the only way to keep internal buffer ownership and let
-   callers mix many slices freely. Records or slice types with borrowed
-   lifetimes would remove the global-state limitation.
-2. **No runtime `str` construction.** Even `trim` or `concat` cannot return a
-   `str`; text I/O must round-trip through `write_byte` and `read_byte`.
-   Returning slices for string-returning functions is a practical workaround.
-3. **Concatenation instead of module import.** `text.plek` must be textually
-   concatenated before callers (and `text.plek` has the `#import` line so the
-   final file has it at the top). Source-relative function imports or standard
-   library module embedding would let callers write `import` instead of `cat`.
-4. **Expression statements and predicates in the subset.** Both compilers
-   reject dropping a non-void return value (`E0119` or subset equivalent), so
-   byte pushes in tests need wrappers. Inside `requires`/`ensures` predicates
-   globals and user functions cannot be read, so contracts cannot directly
-   express arena invariants and the library checks arguments in its body
-   instead.
+`view u8` can borrow a typed byte buffer, and `text_from` constructs a `str` from Unicode scalars. A borrowed slice still cannot escape its owner's scope. Integer handles let this library return multiple overlapping slices backed by the same arena. A future retained memory type should give callers a way to check the lifetime directly. Read `txt_last_error` before another call can overwrite it.

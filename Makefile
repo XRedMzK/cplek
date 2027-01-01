@@ -2,7 +2,7 @@
 DEFAULT_SEED := bootstrap/seed/linux-x86_64
 SEED ?= ./$(DEFAULT_SEED)
 SOURCE := bootstrap/plekc.plek
-.PHONY: all bootstrap verify-seed test test-native test-limits check-api update-diagnostics clean
+.PHONY: all bootstrap verify-seed test test-native test-packages test-limits check-api update-diagnostics clean
 .DELETE_ON_ERROR:
 
 all: bootstrap
@@ -34,6 +34,9 @@ bootstrap: verify-seed $(SOURCE)
 build/test-native: bootstrap tests/native.plek
 	PATH=/nonexistent ./plekc build tests/native.plek -o $@
 
+build/test-packages: bootstrap tests/packages.plek
+	PATH=/nonexistent ./plekc build tests/packages.plek -o $@
+
 build/test-stack: bootstrap tests/small-stack.plek
 	PATH=/nonexistent ./plekc build tests/small-stack.plek -o $@
 
@@ -49,11 +52,17 @@ check-api: build/api-check
 
 test: test-native test-limits check-api
 
-test-native: build/test-native build/api-check
+test-native: build/test-native build/api-check test-packages
 	@set -eu; work=$$(mktemp -d build/native.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
 	cp -R plekc build/stage[123] build/api-check bootstrap tests/programs examples docs lib api "$$work/"; \
 	(cd "$$work" && timeout 120 env PATH=/nonexistent ../test-native)
+
+test-packages: build/test-packages
+	@set -eu; work=$$(mktemp -d build/packages.XXXXXXXX); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	cp -R plekc packages "$$work/"; \
+	(cd "$$work" && timeout 60 env PATH=/nonexistent ../test-packages $${CPLEK_PACKAGE:+"$$CPLEK_PACKAGE"})
 
 test-limits: build/test-stack build/test-heap
 	@set -eu; work=$$(mktemp -d build/stack.XXXXXXXX); \
@@ -72,7 +81,7 @@ update-diagnostics: bootstrap tests/update.plek
 
 clean:
 	$(RM) plekc plekc.tmp build/plekc-native build/stage[0123] build/stage[0123].tmp
-	$(RM) build/test-native
+	$(RM) build/test-native build/test-packages
 	$(RM) build/test-stack
 	$(RM) build/test-heap
 	$(RM) build/fixtures

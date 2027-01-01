@@ -1,3 +1,6 @@
+#import from [standard] *
+#import from [collections] *
+
 var colt_checks: i32 = 0
 var colt_group: i32 = 0
 

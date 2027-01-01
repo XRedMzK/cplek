@@ -6,6 +6,7 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 | --- | --- |
 | `make bootstrap` | Verify the seed and compare stages 1, 2 and 3. |
 | `make test-native` | Compile and run independent programs, malformed inputs, JSON reports and a changed compiler. |
+| `make test-packages` | Run both contributed [package suites](packages.plek), demos, invalid input checks and a postcondition mutation. Also runs under `make test-native`. |
 | `make test-limits` | Test recursion under a 1 MiB stack limit and [allocation failures and cleanup](small-heap.plek) under a 32 MiB address-space limit. |
 | `make test SEED=/path/to/plekc` | Repeat with another trusted native seed. |
 | `make update-diagnostics` | Regenerate six native JSON reports and validate them. |

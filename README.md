@@ -64,6 +64,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - [Records](docs/reviewable-code.md#records-by-value) group typed fields in one binding or table. Functions accept and return records by value.
 - [Text and decimal input](docs/text.md) use caller-owned buffers and return a status with each result. Try `printf '42\n' | ./plekc run examples/input.plek`.
 - [Contracts](docs/contracts.md) check `requires` at entry and `ensures` on return. [Diagnostics](docs/diagnostics/README.md) have stable codes and source ranges.
+- [Arena-backed text](packages/text/) and [bounded collections](packages/collections/) are native source modules. Run their demos and contract tests with `make test-packages`.
 - [API snapshots](docs/api.md) show public signatures and contracts. Run `./plekc api lib/text.plek --format=json` for machine-readable output or `make check-api` to compare the text library to its reviewed baseline.
 - The [Linux system module](docs/bootstrap.md#linux-file-and-process-operations) provides file and process operations. [Tests](tests/README.md) run in C Plek.
 

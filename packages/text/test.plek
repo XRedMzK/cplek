@@ -1,3 +1,6 @@
+#import from [standard] *
+#import from [text] *
+
 var t_checks: i32 = 0
 var t_group: i32 = 0
 var t_step: i32 = 0
