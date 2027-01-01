@@ -1,0 +1,212 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+#import from [support] *
+#import from [rejections] *
+#import from [schema] *
+#import from [json] *
+#import from [diagnostics] *
+
+private fn count_text(words: ...str) -> i32 {
+    let n = 0
+    for i in 0..len(words) { n += str_len(words[i]) }
+    return n
+}
+
+private fn sum_bytes(xs: ...u8) -> i32 {
+    let n = 0
+    for i in 0..len(xs) { n += i32(xs[i]) }
+    return n
+}
+
+private fn encode_values(xs: ...i32) -> i32 {
+    let n = 0
+    for i in 0..len(xs) { n = n * 10 + xs[i] }
+    return n
+}
+
+private fn forward(first: i32, op: fn(...i32) -> i32, xs: ...i32) -> i32
+    requires len(xs) <= 8
+    ensures result >= first
+{
+    return first + op(...xs)
+}
+
+private var sequence: i32 = 0
+
+private fn tick() -> i32 {
+    sequence += 1
+    return sequence
+}
+
+private record Line repr(C) align(64) { x: i32, y: i32 }
+
+private fn inspect_lines(xs: ...Line) -> Line
+    requires len(xs) == 3
+    ensures result.x == xs[0].x
+{
+    let p = &xs[1]
+    check(is_aligned(p, 64), "aligned record element")
+    return Line { x: xs[0].x, y: xs[1].y + xs[2].x }
+}
+
+private fn change_line(xs: mut view Line) -> Line {
+    xs[0].x = 99
+    return xs[0]
+}
+
+private fn positive(xs: ...fp64) -> bool {
+    for i in 0..len(xs) { if xs[i] <= 0.0 { return false } }
+    return true
+}
+
+private fn apply_steps(x: i32, steps: ...fn(i32) -> i32) -> i32 {
+    for i in 0..len(steps) { x = steps[i](x) }
+    return x
+}
+
+private fn double(x: i32) -> i32 { return x * 2 }
+private fn increment(x: i32) -> i32 { return x + 1 }
+
+private enum Empty { List }
+
+private fn first_value(items: ...i32) -> i32 or Empty {
+    if len(items) == 0 { return Err(Empty.List) }
+    return Ok(items[0])
+}
+
+private fn arguments_and_storage() {
+    begin("empty lists, typed values, nested calls and aligned snapshots")
+    check(count_text() == 0 && count_text("ab", "🌱", ",", "}", "(") == 6, "text scalars")
+    check(sum_bytes(0, 0xff, 1, 0b10) == 258, "packed bytes")
+    check(positive(0.125, 1e4) && !positive(0.0), "floating elements")
+    check(encode_values(tick(), tick(), tick()) == 123 && sequence == 3, "left to right")
+    check(encode_values(1, encode_values(2, 3), 4) == 334, "nested lists")
+    check(forward(7, &encode_values) == 7, "no optional arguments")
+    check(forward(7, &encode_values, 1, 2, 3) == 130, "forward typed list")
+    check(apply_steps(20, &increment, &double) == 42, "list of function values")
+    let data: Line[1] = Line { x:7, y:10 }
+    let select_line = &inspect_lines
+    let row = select_line(data[0], change_line(mut data), Line { x:32, y:5 })
+    check(row.x == 7 && row.y == 42 && data[0].x == 99, "argument snapshot")
+    let read = &first_value
+    switch read() {
+        case Ok(_) { fail("unexpected value") }
+        case Err(e) { check(e == Empty.List, "empty list error") }
+    }
+    switch read(42, 0) {
+        case Ok(n) { check(n == 42, "nonempty list") }
+        case Err(_) { fail("unexpected error") }
+    }
+
+    begin("all intervals of fixed arrays and owner forwarding")
+    let values: u8[33] = 0
+    let heap: ptr<u8> = malloc(33)
+    check(!is_null(heap), "allocate spread")
+    for i in 0..33 {
+        values[i] = u8(i)
+        unsafe { heap[i] = u8(i) }
+    }
+    let sum: fn(...u8) -> i32 = &sum_bytes
+    for start in 0..34 {
+        let expected = 0
+        for end in start..34 {
+            if end > start { expected += end - 1 }
+            check(sum_bytes(...values[start..end]) == expected, "fixed spread")
+            check(sum(...heap[start..end]) == expected, "owner spread")
+        }
+    }
+}
+
+private fn call_report(source: str, code: str) {
+    save("varcall.plek", source)
+    detailed_flags()
+    argument("run")
+    argument("varcall.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", code)
+}
+
+private fn variadic_reports() {
+    begin("variadic call origins and type diagnostics")
+    save("sum.plek", "fn sum(base:i32, xs:...i32){}")
+    call_report("#import from [sum] *\nfn main(){sum(0,1,2,u8(3))}", "E0102")
+    expect("argument_index", "3")
+    expect("variadic_index", "2")
+    expect("expected", "i32")
+    expect("received", "u8")
+    let formal = field(report, "parameter")
+    expect_field(formal, "file", "sum.plek")
+    expect_field(formal, "name", "xs")
+    position(formal, "1", "18")
+    call_report("fn f(xs:...i32){}\nfn main(){let g=&f\ng(u8(1))}", "E0102")
+    expect("argument_index", "0")
+    expect("variadic_index", "0")
+    check(field(report, "parameter") == 0, "no invented name for function value")
+    call_report("fn f(xs:...i32){let x=xs[0]}\nfn main(){f()}", "E0204")
+    expect("index", "0")
+    expect("length", "0")
+    position(field(report, "declaration"), "2", "11")
+    call_report("fn f(xs:...i32){let x=xs[1]}\nfn g(z:...i32){f(...z)}\nfn main(){let a:i32[3]=0\ng(...a[1..2])}", "E0204")
+    expect("length", "1")
+    position(field(report, "declaration"), "3", "15")
+    call_report("fn f(xs:...u8){}\nfn main(){f(1,256)}", "E0201")
+    expect("target", "u8")
+    expect("result", "256")
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/variadic.plek")
+        run("empty", 0)
+        expect_file("out", "10\n42\n21\n")
+        expect_file("err", "")
+    }
+    let fd = writer("many.plek")
+    write_text(fd, "#import from [standard] *\nfn total(xs:...u16)->i32{let s=0\nfor i in 0..len(xs){s+=i32(xs[i])}\nreturn s}\nfn main(){print(total(")
+    for i in 0..4096 {
+        if i != 0 { write_to(fd, 44) }
+        write_u32(fd, u32(i))
+    }
+    write_text(fd, "))}")
+    close_file(fd)
+    detailed_flags()
+    argument("run")
+    argument("many.plek")
+    run("empty", 0)
+    expect_file("out", "8386560\n")
+    expect_file("err", "")
+    argument("./plekc")
+    argument("api")
+    argument("examples/variadic.plek")
+    run("empty", 0)
+    expect_file("out", "fn reduce(op: fn(i32, ...i32) -> i32, items: ...i32) -> i32\nfn sum(base: i32, values: ...i32) -> i32\n")
+}
+
+private fn bad_lists() {
+    begin("non-final packs, aliasing, lifetime and call shape")
+    must_reject("fn f(a:...u8,b:i32){}\nfn main(){}", "E0144")
+    must_reject("fn f(a:...view i32){}\nfn main(){}", "E0144")
+    must_reject("fn f(a:...ptr<i32>){}\nfn main(){}", "E0144")
+    must_reject("fn f(a:fn(...i32,i32)){}\nfn main(){}", "E0144")
+    must_reject("fn f(a:...i32){a[0]=1}\nfn main(){}", "E0106")
+    must_reject("fn f(a:...i32)->i32{return a}\nfn main(){}", "E0122")
+    must_reject("fn f(a:...i32){}\nfn main(){let g:fn(view i32)=&f}", "E0102")
+    must_reject("fn f(a:...i32){}\nfn main(){f(1,)}", "E0144")
+    must_reject("fn f(a:i32,b:...i32){}\nfn main(){f(1,)}", "E0144")
+    must_reject("fn f(a:...i32){}\nfn main(){let x:i32[2]=0\nf(...x,1)}", "E0144")
+    must_reject("fn f(a:...i32){}\nfn main(){let x:i32[2]=0\nf(1,...x)}", "E0144")
+    must_reject("fn f(a:...i32){}\nfn main(){let x:u8[2]=0\nf(...x)}", "E0122")
+    must_reject("fn f(a:mut view i32,b:...i32){}\nfn main(){let x:i32[2]=0\nf(mut x,...x)}", "E0123")
+    must_reject("var data:i32[2]=0\nfn f(a:...i32){data[0]=1}\nfn main(){f(...data)}", "E0123")
+    must_reject("fn f(a:...i32){}\nfn main(){let atomic x:i32[2]=0\nf(...x)}", "E0142")
+    must_reject("#import from <st-memory> *\nfn f(xs:...i32){}\nfn main(){let p:ptr<i32>=malloc(4)\nunsafe{free(p)}\nf(...p)}", "E0208")
+    must_reject("extern \"libc.so.6\" fn f(xs:...i32)\nfn main(){}", "E0131")
+}
+
+fn variadic_tests() {
+    arguments_and_storage()
+    variadic_reports()
+    bad_lists()
+}

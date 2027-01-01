@@ -28,6 +28,7 @@
 #import from [workers] *
 #import from [explain] *
 #import from [simd] *
+#import from [variadic] *
 #import from [nested] *
 #import from [functions] *
 #import from [sort_cli] *
@@ -688,6 +689,7 @@ fn main() {
     worker_tests()
     explain_tests()
     simd_tests()
+    variadic_tests()
     nested_tests()
     function_tests()
     sort_cli_tests()

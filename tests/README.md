@@ -29,6 +29,8 @@ The [snapshot tests](api_tests.plek) exercise text and JSON exports, visibility,
 
 Run `make test-vector` to compare the library with an [independent scalar implementation](../tools/scalar-vector.plek). [Reference cases](vector_reference.plek) check result bits across both widths, shifted starts, subnormals, zeros, infinities, NaNs, separately rounded products and dense ReLU outputs. The default and D2 binaries run under a 1 MiB stack. The [benchmark](../tools/vector-bench.plek) checks every result, and CI verifies that only the library loops select SIMD.
 
+[Variadic tests](variadic.plek) check list construction, record snapshots, forwarding, invalid lifetimes and complete D2 source locations. A generated 4,096-argument call checks the count and packed stride.
+
 [SIMD tests](simd.plek) verify every byte of the reported packed loops in a D2 build, including unaligned reads and scalar additions. They exercise all tail lengths and check that a weaker precondition still gives a bounds error.
 
 [Optimization tests](explain.plek) compare the raw shift bytes in a fresh build against the offset returned by `plekc explain`. They keep unproven indices, signed rounding, zero divisors and side effects under independent checks.

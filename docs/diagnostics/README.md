@@ -100,3 +100,7 @@ E0130 (`INVALID_LAYOUT`) identifies invalid [alignment requests](../layout.md#ex
 ## Memory access diagnostics
 
 E0141 (`INVALID_VOLATILE`) and E0142 (`INVALID_ATOMIC`) identify invalid storage types or accesses that lose a binding's guarantees. E0143 (`INVALID_MEMORY_ORDER`) reports an unsupported [order or order combination](../atomics.md#memory-order). D1 and D2 provide `expected` and `received`. Checked atomic addition and subtraction keep the normal E0201 fields at D2, including `operands`, the exact `result` and `write_blocked`.
+
+## Variadic calls
+
+E0144 (`INVALID_VARIADIC`) reports an invalid [typed variadic declaration or list](../variadic.md). A mismatched element reports E0102. D2 includes `argument_index` in the complete call and `variadic_index` in the trailing list, both zero-based. For direct calls, `parameter` gives the name and source location of the variadic declaration. A function value can have multiple compatible targets, so an indirect call has no single named parameter to report.

@@ -111,7 +111,7 @@ var arg_start: i32[8193] = 0
 var arity: i32[8193] = 0
 var arg_names: i32[8192] = 0
 var arg_types: i32[24576] = 0
-// Parameter modes: 0 value, 1/2 read/write view, 3/4 read/write pointer, 5 callback.
+// Parameter modes: 0 value, 1/2 read/write view, 3/4 read/write pointer, 5 callback, 6 variadic view.
 var arg_mode: i32[24576] = 0
 var arg_slot: i32[8192] = 0
 var arg_slots: i32[8193] = 0
@@ -1062,7 +1062,10 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 next_key("maximum_alignment")
                 decimal(maximum_alignment)
             }
-            if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
+            if same_text(code, "E0102") {
+                operand_sources(evidence.left_id, evidence.right_id)
+                variadic_evidence()
+            }
             if uncovered_kind < 0 { enum_header(-uncovered_kind) }
             if tagged(uncovered_kind) { union_details(uncovered_kind - record_base) }
             if failed_union != 0 { union_details(failed_union) }
@@ -1423,6 +1426,7 @@ fn tokenize(n: i32) {
                             if pair(c, source[i]) {
                                 i += 1
                                 if (c == 60 || c == 62) && source[i - 1] == c && source[i] == 61 { i += 1 }
+                                if c == 46 && source[i] == 46 { i += 1 }
                             } else {
                                 if punctuation(c) == false {
                                     invalid_scalar(i - 1, "E0008", "INVALID_TOKEN", "invalid character")
@@ -3623,8 +3627,9 @@ fn append_type(n: i32, kind: i32) -> i32 {
         if mode == 2 { n = append_spelling(n, "mut view ") }
         if mode == 3 { n = append_spelling(n, "ptr<const ") }
         if mode == 4 { n = append_spelling(n, "ptr<") }
+        if mode == 6 { n = append_spelling(n, "...") }
         n = append_type(n, arg_types[a])
-        if mode >= 3 { n = append_spelling(n, ">") }
+        if mode == 3 || mode == 4 { n = append_spelling(n, ">") }
     }
     n = append_spelling(n, ")")
     if types[id] == 0 { return n }
@@ -4403,6 +4408,7 @@ fn read_library() -> i32 {
 }
 
 fn foreign_type(t: i32, kind: i32, mode: i32) {
+    if mode == 6 { foreign_error(t, "a typed variadic parameter uses the native calling convention") }
     if mode == 1 || mode == 2 { foreign_error(t, "pass a pointer and a separate length instead of a view") }
     if kind == 0 || integer(kind) || floating(kind) || kind == 2 { return }
     if kind > record_base && c_layout[kind - record_base] != 0 { return }
@@ -4575,6 +4581,14 @@ fn function_fill(kind: i32, destination: i32, count: i32) {
 }
 
 fn parameter_type() -> Parameter {
+    if eat("...") {
+        if at(")") || at("mut") || at("view") || pointer_type() {
+            variadic_error(pos, "expected a variadic element type passed by value")
+        }
+        let element = layout_type()
+        if !at(")") { variadic_error(pos, "a variadic parameter must be last") }
+        return Parameter { kind: element, mode: 6 }
+    }
     let mode = 0
     if pointer_type() {
         pos += 2
@@ -4944,6 +4958,7 @@ fn api_token(t: i32) {
 fn api_space(t: i32) -> bool {
     let c = source[first[t]]
     let prev = source[first[t - 1]]
+    if matches(t, "...") { return prev != 40 }
     if c == 60 && matches(t - 1, "ptr") { return false }
     if prev == 60 && t >= 3 && matches(t - 2, "ptr") { return false }
     if pointer_end[t] { return false }
@@ -6723,6 +6738,98 @@ fn call_suffix(value: i32) -> i32 {
     return value
 }
 
+fn variadic_error(t: i32, reason: str) {
+    problem(t, "E0144", "INVALID_VARIADIC", reason)
+}
+
+// Count top-level arguments to reserve one aligned, contiguous frame
+// region. Nested calls, slices and named record constructors may contain
+// commas. The ordinary parser still validates every expression.
+fn pack_count() -> i32 {
+    if at(")") { return 0 }
+    let nesting = 0
+    let count = 1
+    for t in pos..tokens + 1 {
+        if matches(t, ")") && nesting == 0 { return count }
+        if matches(t, "(") || matches(t, "[") || matches(t, "{") { nesting += 1 }
+        if matches(t, ")") || matches(t, "]") || matches(t, "}") {
+            if nesting == 0 { break }
+            nesting -= 1
+        }
+        if nesting == 0 && matches(t, ",") { count += 1 }
+    }
+    syntax("closing parenthesis")
+    return 0
+}
+
+var failed_argument: i32 = -1
+var failed_element: i32 = -1
+var failed_parameter: i32 = 0
+
+fn variadic_evidence() {
+    if failed_element < 0 { return }
+    next_key("argument_index")
+    decimal(failed_argument)
+    next_key("variadic_index")
+    decimal(failed_element)
+    if failed_parameter != 0 {
+        next_key("parameter")
+        message("{")
+        json_position(failed_parameter)
+        next_key("name")
+        token_text(failed_parameter)
+        message("}")
+    }
+}
+
+fn pack_argument(t: i32, id: i32, a: i32) {
+    let kind = arg_types[a]
+    let prefix = arity[id] - 1
+    if prefix > 0 && !at(")") {
+        expect(",")
+        if at(")") { variadic_error(pos, "expected a value after the comma") }
+    }
+    if eat("...") {
+        view_argument(id, 1, kind)
+        if !at(")") { variadic_error(pos, "a spread supplies the entire variadic argument list") }
+        return
+    }
+
+    let count = pack_count()
+    let stride = element_bytes(kind)
+    if count > storage_limit / stride { limit("variadic argument storage limit") }
+    let offset = reserve_aligned((count * stride + 3) / 4, natural_alignment(kind))
+    // Copy each argument before the next expression can change its source.
+    for i in 0..count {
+        if i > 0 { expect(",") }
+        let start = pos
+        if at("...") { variadic_error(start, "a spread supplies the entire variadic argument list") }
+        if at(")") || at(",") { variadic_error(start, "expected a variadic argument") }
+        let actual = typed(1, kind)
+        if actual != kind {
+            failed_argument = prefix + i
+            failed_element = i
+            if id <= symbol_limit { failed_parameter = arg_names[a] }
+            require_at(start, actual, kind)
+        }
+        let address = offset + i * stride
+        if kind > record_base {
+            ins("488dbd")
+            word(address)
+            copy_record(kind, 1)
+        } else {
+            memory_op(kind, true)
+            byte(133)
+            word(address)
+        }
+    }
+    if diagnostic_level >= 2 { push_location(t) }
+    constant(count)
+    ins("50")
+    local_address(offset)
+    ins("50")
+}
+
 fn invocation(t: i32, id: i32) -> i32 {
     // A hidden slot before the arguments points to the caller's result.
     if types[id] > record_base {
@@ -6732,8 +6839,12 @@ fn invocation(t: i32, id: i32) -> i32 {
     let saved = loans
     let i = 0
     while i < arity[id] {
-        if i > 0 { expect(",") }
         let a = arg_start[id] + i
+        if arg_mode[a] == 6 {
+            pack_argument(t, id, a)
+            break
+        }
+        if i > 0 { expect(",") }
         if arg_mode[a] == 5 {
             callback_argument(t, a)
             i += 1
@@ -8918,8 +9029,8 @@ fn compile_function(id: i32) {
         locations[param] = 16 + 8 * (arg_slots[id] - arg_slot[a])
         if arg_mode[a] != 0 {
             lengths[param] = -1
-            if arg_mode[a] > 2 { lengths[param] = -2 }
-            if arg_mode[a] == 1 || arg_mode[a] == 3 { fixed[param] = 1 }
+            if arg_mode[a] == 3 || arg_mode[a] == 4 { lengths[param] = -2 }
+            if arg_mode[a] == 1 || arg_mode[a] == 3 || arg_mode[a] == 6 { fixed[param] = 1 }
         }
         i = i + 1
     }

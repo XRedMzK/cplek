@@ -78,6 +78,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - [Text and decimal input](docs/text.md) use caller-owned buffers and return a status with each result. Try `printf '42\n' | ./plekc run examples/input.plek`.
 - [Contracts](docs/contracts.md) check `requires` at entry and `ensures` on return. [Diagnostics](docs/diagnostics/README.md) have stable codes and source ranges.
 - [Arena-backed text](packages/text/) and [bounded collections](packages/collections/) are native source modules. Run their demos and contract tests with `make test-packages`.
+- [Typed variadic functions](docs/variadic.md) accept individual values or an existing slice. Try `./plekc run examples/variadic.plek`.
 - [Ordered SIMD](docs/optimization.md#ordered-dot-products) computes four `fp32` or two `fp64` products at a time and accumulates in source order. Compare with a scalar reference using `make test-vector` and `./plekc run tools/vector-bench.plek`.
 - [Optimization reports](docs/optimization.md#inspect-the-implementation) show source ranges, proof conditions and emitted bytes. Try `./plekc explain examples/divide-by-eight.plek --format=json`.
 - [API snapshots](docs/api.md) show public signatures and contracts. Run `./plekc api lib/text.plek --format=json` for machine-readable output or `make check-api` to compare the text, decimal, input, sort and vector modules to their reviewed baselines.
