@@ -239,9 +239,12 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Native atomics.** [Integer and boolean operations](docs/atomics.md) enforce valid ordering combinations and preserve checked arithmetic under updates.
+- [ ] **Typed ordering choices.** Memory orders currently accept contextual names. A typed compile-time parameter would let a library wrapper expose an order without duplicating branches. Diagnose invalid instantiations with both the caller and the operation site.
+
 - [x] **Observable access.** [Volatile bindings and explicit loads and stores](docs/memory.md#volatile-access) have independent machine instruction checks for all four widths.
 - [ ] **Volatile parameters.** A named volatile array cannot be passed to a helper as an ordinary view because the access guarantee would disappear. Design a qualified pointer or view that keeps the qualifier through forwarding. Include it in `plekc api`.
-- [ ] **Negative test diagnostics.** A rejected program can fail on an earlier missing import and hide the operation being tested. Teach `must_reject` to print the actual diagnostic and the input whenever the expected code is absent.
+- [x] **Negative test diagnostics.** `must_reject` prints the actual diagnostic and the input when a different error masks the expected code.
 
 - [x] **Storage alignment.** [Explicit requests](docs/layout.md#explicit-alignment) now cover local and global storage, record types and fields. The [ABI probes](tests/ffi.plek) check padding-only chunks and aligned stack arguments.
 - [ ] **Constant alignment expressions.** Sharing a boundary between a type declaration and `is_aligned` currently repeats a literal. Allow named compile-time integers and layout queries. Detect cycles, point to the original declaration and retain evaluated values in API snapshots.

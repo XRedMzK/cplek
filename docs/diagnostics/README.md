@@ -96,3 +96,7 @@ E0216 (`FLOAT_TO_INTEGER`) reports an invalid [floating-point conversion](../flo
 ## Alignment diagnostics
 
 E0130 (`INVALID_LAYOUT`) identifies invalid [alignment requests](../layout.md#explicit-alignment). For a numeric request outside the permitted range or with multiple bits set, D2 adds `requested_alignment`, `minimum_alignment` and `maximum_alignment`, in bytes. For a field, D1 and D2 include its name. For example, `time: u64 align(4)` requires at least eight bytes of alignment on this target.
+
+## Memory access diagnostics
+
+E0141 (`INVALID_VOLATILE`) and E0142 (`INVALID_ATOMIC`) identify invalid storage types or accesses that lose a binding's guarantees. E0143 (`INVALID_MEMORY_ORDER`) reports an unsupported [order or order combination](../atomics.md#memory-order). D1 and D2 provide `expected` and `received`. Checked atomic addition and subtraction keep the normal E0201 fields at D2, including `operands`, the exact `result` and `write_blocked`.

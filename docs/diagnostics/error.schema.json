@@ -52,7 +52,7 @@
       },
       "allOf": [
         {
-          "if": { "properties": { "code": { "enum": ["E0010", "E0102"] } } },
+          "if": { "properties": { "code": { "enum": ["E0010", "E0102", "E0143"] } } },
           "then": { "required": ["expected", "received"] }
         },
         {

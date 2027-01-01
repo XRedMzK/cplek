@@ -2774,7 +2774,7 @@ fn bind(t: i32, kind: i32) -> i32 {
     symbols = symbols + 1
     hidden[symbols] = 0
     unhandled[symbols] = false
-    observable[symbols] = false
+    access_mode[symbols] = StorageAccess.Plain
     fixed[symbols] = 0
     pointed[symbols] = 0
     addressed[symbols] = 0
@@ -4240,18 +4240,18 @@ fn indexed(id: i32) -> bool {
 // allocate global storage and emit initializers in declaration order.
 fn global_binding() {
     let immutable = eat("const")
-    let qualified = volatile_qualifier(immutable)
+    let qualified = access_qualifier(immutable)
     let t = identifier()
     expect(":")
     let kind = layout_type()
-    if qualified { volatile_type(t, kind) }
+    access_type(t, kind, qualified)
     if kind > record_base {
         record_binding(t, kind, immutable, true)
         end_line()
         return
     }
     let id = bind(t, kind)
-    observable[id] = qualified
+    access_mode[id] = qualified
     if immutable { fixed[id] = 1 }
     let size = 4
     if wide(kind) || kind == 13 || function_kind(kind) { size = 8 }
@@ -5448,6 +5448,16 @@ fn memory_name(t: i32) -> i32 {
     if matches(t, "offsetof") { return 31 }
     if matches(t, "volatile_load") { return 40 }
     if matches(t, "volatile_store") { return 41 }
+    if matches(t, "atomic_load") { return 42 }
+    if matches(t, "atomic_store") { return 43 }
+    if matches(t, "atomic_exchange") { return 44 }
+    if matches(t, "atomic_compare_exchange") { return 45 }
+    if matches(t, "atomic_fetch_add") { return 46 }
+    if matches(t, "atomic_fetch_sub") { return 47 }
+    if matches(t, "atomic_fetch_and") { return 48 }
+    if matches(t, "atomic_fetch_or") { return 49 }
+    if matches(t, "atomic_fetch_xor") { return 50 }
+    if matches(t, "atomic_fence") { return 51 }
     return 0
 }
 
@@ -5823,37 +5833,53 @@ fn release_scope(outer: i32) {
 
 // A named volatile object stays observable for its entire lifetime.
 // A single explicit access can also target ordinary scalar storage.
-var observable: bool[4097] = false
+enum StorageAccess { Plain, Volatile, Atomic }
+var access_mode: StorageAccess[4097] = StorageAccess.Plain
 
 fn observable_error(t: i32, reason: str) {
     problem(t, "E0141", "INVALID_VOLATILE", reason)
 }
 
-fn volatile_qualifier(immutable: bool) -> bool {
-    // Keep an existing variable named volatile valid.
-    if !at("volatile") || pos == tokens || !letter(source[first[pos + 1]]) { return false }
-    if immutable || matches(pos + 1, "const") { observable_error(pos, "volatile storage cannot be const") }
-    pos += 1
-    return true
+fn atomic_error(t: i32, reason: str) {
+    problem(t, "E0142", "INVALID_ATOMIC", reason)
 }
 
-fn volatile_type(t: i32, kind: i32) {
-    if !integer(kind) && !floating(kind) && kind != 2 {
-        observable_error(t, "volatile access requires an integer, float or bool")
+fn access_qualifier(immutable: bool) -> StorageAccess {
+    // Keep an existing variable named volatile or atomic valid.
+    if (!at("volatile") && !at("atomic")) || pos == tokens || !letter(source[first[pos + 1]]) {
+        return StorageAccess.Plain
     }
+    let qualifier = StorageAccess.Volatile
+    if at("atomic") { qualifier = StorageAccess.Atomic }
+    if immutable || matches(pos + 1, "const") {
+        if qualifier == StorageAccess.Atomic { atomic_error(pos, "atomic storage cannot be const") }
+        observable_error(pos, "volatile storage cannot be const")
+    }
+    pos += 1
+    return qualifier
+}
+
+fn access_type(t: i32, kind: i32, qualifier: StorageAccess) {
+    if qualifier == StorageAccess.Plain || integer(kind) || kind == 2 { return }
+    if qualifier == StorageAccess.Atomic { atomic_error(t, "atomic access requires an integer or bool") }
+    if !floating(kind) { observable_error(t, "volatile access requires an integer, float or bool") }
 }
 
 // Evaluate one address exactly once and keep it on the machine stack
 // across any value expression. The corresponding loan protects the owner
 // from free/realloc until the access is complete. Always check element zero
 // when a pointer or a possibly empty view supplies the address.
-fn memory_operand(writing: bool) -> i32 {
+var memory_source: i32 = 0
+fn memory_operand(writing: bool, operation: StorageAccess) -> i32 {
     let taking = eat("&")
     if eat("mut") != writing { pointer_error(pos, "use mut exactly for writable memory operands") }
     let site = identifier()
     let id = lookup(site)
     let mode = 1
     if writing { mode = 2 }
+    if access_mode[id] == StorageAccess.Atomic && operation != StorageAccess.Atomic {
+        atomic_error(site, "a volatile access cannot replace an atomic operation")
+    }
     if lengths[id] <= -2 { need_unsafe(site) }
     let kind = types[id]
     if taking {
@@ -5870,14 +5896,16 @@ fn memory_operand(writing: bool) -> i32 {
     }
     ins("50")
     borrow_argument(site, id, mode, 0)
+    memory_source = 0
+    if !indexed(id) { memory_source = id }
     return kind
 }
 
 fn volatile_call(op: i32, t: i32) -> i32 {
     let writing = op == 41
     let saved = loans
-    let kind = memory_operand(writing)
-    volatile_type(t, kind)
+    let kind = memory_operand(writing, StorageAccess.Volatile)
+    access_type(t, kind, StorageAccess.Volatile)
     if writing {
         expect(",")
         let start = pos
@@ -5894,7 +5922,145 @@ fn volatile_call(op: i32, t: i32) -> i32 {
     return kind
 }
 
+// Orders are contextual, compile-time operands. A failed comparison is
+// a load, so its order cannot release or exceed the success order.
+enum Order { Relaxed, Acquire, Release, Both, Sequential }
+
+fn read_order(op: i32, success: Order, failure: bool) -> Order {
+    let order = Order.Sequential
+    let recognized = true
+    if at("relaxed") { order = Order.Relaxed }
+    if at("acquire") { order = Order.Acquire }
+    if at("release") { order = Order.Release }
+    if at("acq_rel") { order = Order.Both }
+    if order == Order.Sequential && !at("seq_cst") { recognized = false }
+    let choices = "relaxed, acquire, release, acq_rel, seq_cst"
+    let valid = recognized
+    if op == 42 || failure {
+        choices = "relaxed, acquire, seq_cst"
+        if order == Order.Release || order == Order.Both { valid = false }
+        if failure && success != Order.Sequential {
+            choices = "relaxed, acquire"
+            if order == Order.Sequential { valid = false }
+            if success == Order.Relaxed || success == Order.Release {
+                choices = "relaxed"
+                if order != Order.Relaxed { valid = false }
+            }
+        }
+    }
+    if op == 43 {
+        choices = "relaxed, release, seq_cst"
+        if order == Order.Acquire || order == Order.Both { valid = false }
+    }
+    if !valid {
+        report(pos, "E0143", "INVALID_MEMORY_ORDER", "invalid memory order for this operation", choices, "")
+    }
+    pos += 1
+    return order
+}
+
+// All addresses have the alignment of the underlying scalar. The native
+// ABI canonicalizes narrow results in eax before any wider operation.
+fn atomic_result(kind: i32) {
+    if kind == 7 { ins("0fbec0") } else {
+        if kind == 8 { ins("0fbfc0") } else { normalize_scalar(kind) }
+    }
+}
+
+fn atomic_exchange_code(kind: i32) {
+    let width_bytes = element_bytes(kind)
+    if width_bytes == 2 { byte(102) }
+    if width_bytes == 8 { byte(72) }
+    if width_bytes == 1 { ins("8602") } else { ins("8702") } // xchg [rdx], rax
+}
+
+fn compare_exchange_code(kind: i32) {
+    // lock cmpxchg [rdx], rsi. Expected in rax, observed value out.
+    let width_bytes = element_bytes(kind)
+    byte(240)
+    if width_bytes == 1 { ins("400fb032") } else {
+        if width_bytes == 2 { byte(102) }
+        if width_bytes == 8 { byte(72) }
+        ins("0fb132")
+    }
+}
+
+fn atomic_fetch(t: i32, op: i32, kind: i32, source_id: i32) {
+    // The address and operand are stable across retries. A checked
+    // calculation must fail before any write, even under contention.
+    ins("4889c1") // rcx = operand
+    let retry = pc
+    memory_op(kind, false)
+    byte(2)
+    ins("4889c6") // rsi = observed
+    if op == 46 || op == 47 {
+        let operator_byte = 43
+        if op == 47 { operator_byte = 45 }
+        checked_math(t, kind, source_id, operator_byte)
+    } else {
+        if wide(kind) { byte(72) }
+        if op == 48 { ins("21c8") }
+        if op == 49 { ins("09c8") }
+        if op == 50 { ins("31c8") }
+    }
+    ins("4896") // rax = expected, rsi = desired
+    compare_exchange_code(kind)
+    guard(133, retry)
+}
+
+fn atomic_call(op: i32, t: i32) -> i32 {
+    let order = Order.Sequential
+    if op == 51 {
+        if !at(")") { order = read_order(op, order, false) }
+        expect(")")
+        if order == Order.Sequential { ins("0faef0") } // mfence
+        return 0
+    }
+    let saved = loans
+    let kind = memory_operand(op != 42, StorageAccess.Atomic)
+    let original = memory_source
+    access_type(t, kind, StorageAccess.Atomic)
+    if op >= 46 && !integer(kind) { atomic_error(t, "fetch operations require an integer") }
+    if op != 42 {
+        expect(",")
+        let start = pos
+        require_at(start, typed(1, kind), kind)
+        if op == 45 {
+            ins("50") // save the expected value while evaluating desired
+            expect(",")
+            start = pos
+            require_at(start, typed(1, kind), kind)
+        }
+    }
+    if eat(",") {
+        order = read_order(op, order, false)
+        if op == 45 && eat(",") {
+            let on_failure = read_order(op, order, true)
+        }
+    }
+    expect(")")
+    loans = saved
+    if op == 45 { ins("4889c658") } // desired to rsi, expected to rax
+    ins("5a") // pop rdx, destination
+    if op == 42 || (op == 43 && order != Order.Sequential) {
+        memory_op(kind, op == 43)
+        byte(2)
+    } else {
+        if op <= 44 {
+            atomic_exchange_code(kind)
+        } else {
+            if op == 45 { compare_exchange_code(kind) } else { atomic_fetch(t, op, kind, original) }
+        }
+        if op != 43 { atomic_result(kind) }
+    }
+    known = 0
+    operand_id = 0
+    if op == 43 { return 0 }
+    return kind
+}
+
 fn memory_call(kind: i32, t: i32) -> i32 {
+    if kind >= 42 { return atomic_call(kind, t) }
     if kind == 40 || kind == 41 { return volatile_call(kind, t) }
     if kind == 29 {
         resize_owner(t)
@@ -5975,7 +6141,8 @@ fn borrow_argument(t: i32, id: i32, mode: i32, target: i32) {
 // Evaluate the index exactly once. An address into a table carries its
 // remaining length. Selecting a field narrows the address to one element.
 fn take_address(t: i32, id: i32, mode: i32, direct: bool) -> i32 {
-    if observable[id] && !direct { observable_error(t, "an ordinary pointer cannot preserve volatile access") }
+    if access_mode[id] == StorageAccess.Atomic && !direct { atomic_error(t, "an ordinary pointer cannot preserve atomic access") }
+    if access_mode[id] == StorageAccess.Volatile && !direct { observable_error(t, "an ordinary pointer cannot preserve volatile access") }
     pointer_permission(t, id, mode)
     check_owner(id, t, false, true)
     if lengths[id] == 0 && mode == 2 {
@@ -6176,7 +6343,8 @@ fn view_argument(target: i32, mode: i32, wanted: i32) {
     }
     let t = identifier()
     let id = lookup(t)
-    if observable[id] { observable_error(t, "an ordinary view cannot preserve volatile access") }
+    if access_mode[id] == StorageAccess.Atomic { atomic_error(t, "an ordinary view cannot preserve atomic access") }
+    if access_mode[id] == StorageAccess.Volatile { observable_error(t, "an ordinary view cannot preserve volatile access") }
     if lengths[id] == 0 { invalid_view(t, "expected an array or view") }
     if types[id] != wanted {
         report(t, "E0122", "INVALID_VIEW", "view element types do not match", type_name(wanted), type_name(types[id]))
@@ -6388,6 +6556,7 @@ fn checked_index(t: i32, id: i32, star: bool) {
 
 fn subscript(id: i32, mode: i32, star: bool) -> i32 {
     let t = pos - 1
+    if access_mode[id] == StorageAccess.Atomic { atomic_error(t, "use an explicit atomic operation for this binding") }
     if enums[id].count != 0 { problem(t, "E0132", "INVALID_ENUM", "expected an enum value") }
     if field_count[id] != 0 { problem(t, "E0124", "INVALID_RECORD", "expected a record value") }
     if bodies[id] != 0 { problem(t, "E0104", "UNKNOWN_VARIABLE", "function requires a call") }
@@ -6747,7 +6916,7 @@ fn zero_error(t: i32) {
 }
 
 fn remember(id: i32) {
-    if lengths[id] != 0 || addressed[id] != 0 || observable[id] { return }
+    if lengths[id] != 0 || addressed[id] != 0 || access_mode[id] != StorageAccess.Plain { return }
     if id <= globals { return }
     facts[id] = fact
     has_fact[id] = known
@@ -6790,7 +6959,10 @@ fn divide_wide(kind: i32, remainder: bool, range_error: i32, divisor_error: i32)
 
 fn math(t: i32, kind: i32, left_id: i32) {
     if !integer(kind) { problem(t, "E0113", "INVALID_OPERATION", "expected integer operands") }
-    let op = source[first[t]]
+    checked_math(t, kind, left_id, source[first[t]])
+}
+
+fn checked_math(t: i32, kind: i32, left_id: i32, op: i32) {
     let remainder = op == 37
     let division = op == 47 || remainder
     save_operands(kind, false)
@@ -7372,12 +7544,12 @@ fn expression(min_order: i32) -> i32 { return typed(min_order, 0) }
 
 fn local_binding() {
     let immutable = eat("const")
-    let qualified = volatile_qualifier(immutable)
+    let qualified = access_qualifier(immutable)
     let t = identifier()
     let annotation = 0
     if eat(":") {
         if pointer_type() {
-            if qualified { observable_error(t, "a pointer descriptor cannot be volatile") }
+            access_type(t, 0, qualified)
             pos += 2
             let readonly = eat("const")
             annotation = layout_type()
@@ -7390,7 +7562,7 @@ fn local_binding() {
             return
         }
         annotation = layout_type()
-        if qualified && at("or") { observable_error(t, "a checked result cannot be volatile") }
+        if at("or") { access_type(t, 0, qualified) }
         if eat("or") {
             let failure = layout_type()
             expect("=")
@@ -7403,7 +7575,7 @@ fn local_binding() {
             return
         }
     }
-    if qualified { volatile_type(t, annotation) }
+    access_type(t, annotation, qualified)
     if annotation == 0 && at("=") && pos < tokens && matches(pos + 1, "&") && bodies[find(pos + 2)] == 0 {
         pos += 1
         pointer_binding(t, 0, immutable)
@@ -7423,7 +7595,7 @@ fn local_binding() {
         let location = reserve_aligned(cells, alignment)
         if function_kind(annotation) { function_fill(annotation, location, n) }
         let buffer = bind(t, annotation)
-        observable[buffer] = qualified
+        access_mode[buffer] = qualified
         if immutable { fixed[buffer] = 1 }
         lengths[buffer] = n
         // Keep the frame aligned. Initialize on every execution, including
@@ -7456,7 +7628,7 @@ fn local_binding() {
         return
     }
     let id = bind(t, kind)
-    observable[id] = qualified
+    access_mode[id] = qualified
     if immutable { fixed[id] = 1 }
     if kind > record_base {
         locations[id] = local_copy(kind)
