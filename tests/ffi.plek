@@ -141,6 +141,11 @@ private fn record_abi() {
     machine("4889f80500000100c3")
     run_probe("#import from [standard] *\nrecord Tiny repr(C){x:u8,y:u8,z:u8}\nextern \"libplekprobe.so\" fn probe(a:Tiny)->Tiny\nfn main(){let t=Tiny{x:1,y:2,z:3}\nunsafe{let r=probe(t)\nprint(r.x)\nprint(r.y)\nprint(r.z)}}", "1\n2\n4\n")
     start_probe()
+    verify("4881ff09010203") // three-byte child aligned to one byte after the prefix
+    verify("4883fe2a")       // u64 starts at offset 8
+    machine("4889f8488d5601c3")
+    run_probe("#import from [standard] *\nrecord RGB repr(C){r:u8,g:u8,b:u8}\nrecord Row repr(C){id:u8,shade:RGB,x:u64}\nextern \"libplekprobe.so\" fn probe(a:Row)->Row\nfn main(){let a=Row{id:9,shade:RGB{r:1,g:2,b:3},x:42}\nunsafe{let b=probe(a)\nprint(b.shade.b)\nprint(b.x)}}", "3\n43\n")
+    start_probe()
     machine("4889d04889f2c3") // return the pair reversed in rax and rdx
     run_probe("#import from [standard] *\nrecord Pair repr(C){lo:i64,hi:i64}\nextern \"libplekprobe.so\" fn probe(a:u8,p:Pair,c:i32)->Pair\nfn change(p:ptr<Pair>)->i32{unsafe{p[0].lo=12}\nreturn 1}\nfn main(){let p=Pair{lo:-9,hi:9900000000}\nunsafe{let r=probe(1,p,change(&mut p))\nprint(r.lo)\nprint(r.hi)\nprint(p.lo)}}", "9900000000\n-9\n12\n")
     start_probe()

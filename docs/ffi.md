@@ -36,7 +36,7 @@ extern "libc.so.6" fn ldiv(n: i64, d: i64) -> Division
 
 Run `./plekc run examples/ffi-records.plek` to see `-3333333333` and `-2`. A value argument snapshots every field before evaluating the next argument. A `ptr<Division>` passes one address instead. Distinct record names remain distinct types even with identical layouts.
 
-These records contain only integer-class fields. Under the [AMD64 parameter and return rules](https://jyywiki.cn/OS/manuals/sysv-abi.pdf#page=24), up to eight bytes take one register. Nine through sixteen bytes take two. If the remaining registers cannot hold the entire record, it goes on the stack and later scalars can use the unused registers. Larger records always go on the stack. For results of up to sixteen bytes the adapter reads RAX and, when needed, RDX. For larger results it passes a hidden destination in RDI, shifting the explicit arguments by one register.
+Nested `repr(C)` records follow the same rules as their containing record. All fields at every level must be in the integer class. The [ABI tests](../tests/ffi.plek) check a three-byte child at offset one followed by a `u64` at offset eight. Under the [AMD64 parameter and return rules](https://jyywiki.cn/OS/manuals/sysv-abi.pdf#page=24), up to eight bytes take one register. Nine through sixteen bytes take two. If the remaining registers cannot hold the entire record, it goes on the stack and later scalars can use the unused registers. Larger records always go on the stack. For results of up to sixteen bytes the adapter reads RAX and, when needed, RDX. For larger results it passes a hidden destination in RDI, shifting the explicit arguments by one register.
 
 ## Synchronous callbacks
 

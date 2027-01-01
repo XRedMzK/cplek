@@ -1,0 +1,145 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+#import from [support] *
+#import from [schema] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [rejections] *
+
+private record RGB repr(C) { r: u8, g: u8, b: u8 }
+private record Frame repr(C) { id: u8, shade: RGB, count: u64 }
+private union Status { Empty, Current: Frame }
+private record Box { tag: u8, data: Frame, state: Status, last: RGB }
+private var boxes: Box[3] = Box {
+    tag: 1
+    data: Frame { id: 2, shade: RGB { r: 3, g: 4, b: 5 }, count: 4294967296 }
+    state: Status.Current(Frame { id: 6, shade: RGB { r: 7, g: 8, b: 9 }, count: 10 })
+    last: RGB { r: 11, g: 12, b: 13 }
+}
+
+private fn mutate_box(out: mut view Box) {
+    out[0].data.shade.g += 1
+    out[0].last = out[0].data.shade
+    out[0].state = Status.Empty
+}
+
+private fn increment(b: Box) -> Box
+    requires b.data.shade.r < 255 && is_variant(b.state, Status.Current)
+    ensures result.data.shade.r == b.data.shade.r + 1 && is_variant(b.state, Status.Current)
+{
+    b.data.shade.r += 1
+    b.state = Status.Empty
+    return b
+}
+
+private fn box_storage() {
+    check(sizeof(Frame) == 16 && alignof(Frame) == 8, "nested C size")
+    check(offsetof(Frame, shade.b) == 3 && offsetof(Frame, count) == 8, "C child has alignment one")
+    check(sizeof(Box) == 56 && alignof(Box) == 8, "native record tail padding")
+    check(offsetof(Box, data.shade.g) == 10 && offsetof(Box, last.b) == 50, "absolute offsets")
+    check(boxes[1].data.count == 4294967296 && boxes[1].last.b == 13, "global fill")
+    switch boxes[1].state {
+        case Status.Empty { check(false, "global tag") }
+        case Status.Current(c) { check(c.shade.g == 8, "nested payload") }
+    }
+    let rows: Box[3] = boxes[1]
+    mutate_box(mut rows[1..3])
+    check(rows[1].last.g == 5 && rows[2].last.g == 12 && boxes[1].last.g == 12, "slice projection and copy")
+    check(is_variant(rows[1].state, Status.Empty), "tagged field assignment")
+    let fresh = increment(rows[0]).data
+    check(fresh.shade.r == 4 && rows[0].data.shade.r == 3, "postcondition and independent return")
+    let shade: RGB = Frame { id: 8, shade: rows[0].last, count: 9 }.shade
+    check(shade.r == 11, "projected initializer")
+    let p = &rows[0].data.shade.g
+    check(len(p) == 1, "field borrow extent")
+    unsafe { *p = 91 }
+    check(rows[0].data.shade.g == 91, "field borrow offset")
+    let q = &rows[2].data
+    unsafe {
+        check((*q).shade.b == 5, "record borrow read")
+        q[0].shade.b = 55
+    }
+    check(rows[2].data.shade.b == 55, "record borrow write")
+    let heap: ptr<Box> = malloc(2 * sizeof(Box), rows[2])
+    unsafe {
+        heap[1].data.shade = shade
+        check(realloc(mut heap, 128 * sizeof(Box), heap[1]), "nested heap resize")
+        check(heap[0].data.shade.b == 55 && heap[127].data.shade.b == 13, "heap fill snapshot")
+        free(heap)
+    }
+}
+
+// 26 doublings of four bytes reach exactly 256 MiB with only 53 fields.
+private fn size_case(suffix: str, status: i32) {
+    let fd = writer("doubling.plek")
+    write_text(fd, "record R0{x:i32}\n")
+    for i in 1..27 {
+        write_text(fd, "record R")
+        write_u32(fd, u32(i))
+        write_text(fd, "{a:R")
+        write_u32(fd, u32(i - 1))
+        write_text(fd, ",b:R")
+        write_u32(fd, u32(i - 1))
+        write_text(fd, "}\n")
+    }
+    write_text(fd, suffix)
+    write_text(fd, "\nfn main(){}")
+    close_file(fd)
+    detailed_flags()
+    argument("check")
+    argument("doubling.plek")
+    run("empty", status)
+    if status != 0 {
+        check_report("D2")
+        expect("code", "E0130")
+    }
+}
+
+fn nested_tests() {
+    begin("nested layout, projection, value contracts, borrows and heap relocation")
+    box_storage()
+    detailed_flags()
+    argument("run")
+    argument("examples/nested.plek")
+    run("empty", 0)
+    expect_file("out", "8\n7\n12\n")
+    expect_file("err", "")
+    detailed_flags()
+    argument("api")
+    argument("examples/nested.plek")
+    run("empty", 0)
+    read_report("out")
+    let job = head[field(report, "exports")]
+    expect_field(job, "signature", "record Job { id: u64, reply: Reply }")
+    let reply = link[head[field(field(job, "layout"), "fields")]]
+    expect_field(reply, "type", "Reply")
+    expect_field(reply, "offset", "8")
+    expect_field(reply, "size", "20")
+    expect_field(reply, "alignment", "4")
+    begin("recursive, oversized, malformed and incomplete aggregates")
+    size_case("", 0)
+    size_case("record Huge { value:R26, extra:u8 }", 1)
+    size_case("union Huge { Value:R26 }", 1)
+    size_case("fn huge()->R26 or i32 {return Err(1)}", 1)
+    must_reject("record R{x:R} fn main(){}", "E0130")
+    must_reject("record R{x:u8,y:R} fn main(){}", "E0130")
+    must_reject("record R{x:S} record S{y:i32} fn main(){}", "E0101")
+    must_reject("union U{A} record R repr(C){u:U} fn main(){}", "E0130")
+    must_reject("record A{x:i32} record B{a:A} fn main(){let b=B{a:A{x:1}}\nb.a.x.x=1}", "E0130")
+    must_reject("record A{x:i32} record B{a:A} fn main(){let b=B{a:A{x:1}}\nb.a.y=1}", "E0125")
+    must_reject("record A{x:i32} record B{a:A} fn main(){let const b=B{a:A{x:1}}\nb.a.x=2}", "E0106")
+    must_reject("record A{x:i32} record B{a:A} fn main(){let b=B{a:A{x:1,x:2}}}", "E0103")
+    must_reject("record A{x:i32} record C{x:i32} record B{a:A} fn main(){let b=B{a:C{x:1}}}", "E0102")
+    must_reject("union U{A:i32} record B{u:U} fn main(){let b=B{u:U.A(1)}\nlet a=b.u.A}", "E0138")
+    save("inner.plek", "record Pair { x:i32, y:i32 }\nrecord Row { point:Pair }")
+    save("outer.plek", "#import from [inner] *\nfn main(){let row=Row{point:Pair{x:1}}}")
+    detailed_flags()
+    argument("check")
+    argument("outer.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0126")
+    expect("field", "y")
+    expect_field(field(report, "previous_declaration"), "file", "inner.plek")
+}

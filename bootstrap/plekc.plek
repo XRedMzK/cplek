@@ -497,7 +497,9 @@ fn json_position(t: i32) {
 }
 
 fn token_text(t: i32) {
-    if t > tokens {
+    // Each unit has an empty end token. A later unit's declaration can
+    // be referenced while reporting an error in an earlier one.
+    if first[t] == last[t] {
         json_string("<eof>")
         return
     }
@@ -2745,13 +2747,23 @@ fn align_up(value: i32, alignment: i32) -> i32 {
     return (value + alignment - 1) / alignment * alignment
 }
 
-// Native fields keep their existing four-byte slots. Wide fields need
-// eight bytes and tail padding to preserve alignment in arrays.
+// A nested value carries its full stride, including tail padding.
+// Its alignment can be much smaller than its size.
 fn place_field(id: i32, f: i32) {
-    let size = element_bytes(field_type[f])
-    if c_layout[id] == 0 && size < 4 { size = 4 }
-    if size > record_alignment[id] { record_alignment[id] = size }
-    field_offset[f] = align_up(record_bytes[id], size)
+    let kind = field_type[f]
+    let size = element_bytes(kind)
+    let alignment = size
+    if kind > record_base { alignment = record_alignment[kind - record_base] }
+    if c_layout[id] == 0 {
+        if size < 4 { size = 4 }
+        if alignment < 4 { alignment = 4 }
+    }
+    if alignment > record_alignment[id] { record_alignment[id] = alignment }
+    field_offset[f] = align_up(record_bytes[id], alignment)
+    if size > storage_limit - field_offset[f] {
+        field_problem = field_token[f]
+        layout_error(pos - 1, "record exceeds the 256 MiB storage limit")
+    }
     record_bytes[id] = field_offset[f] + size
 }
 
@@ -3144,6 +3156,9 @@ fn union_layout(id: i32) {
         if a > alignment { alignment = a }
         if bytes > size { size = bytes }
     }
+    if size > storage_limit - alignment {
+        layout_error(pos - 1, "tagged value exceeds the 256 MiB storage limit")
+    }
     tagged_layout[id] = true
     record_alignment[id] = alignment
     record_bytes[id] = alignment + align_up(size, alignment)
@@ -3280,13 +3295,18 @@ fn record_declaration() {
             problem(name, "E0103", "DUPLICATE_NAME", "duplicate record field")
         }
         expect(":")
-        if c_layout[id] != 0 && number_type(pos) == 0 && !at("bool") {
+        let nested = find(pos)
+        if nested == id {
             field_problem = name
-            layout_error(pos, "repr(C) requires fixed-width integers or bool")
+            layout_error(pos, "a record cannot contain itself by value")
         }
-        field_type[fields] = read_type()
-        place_field(id, fields)
+        if c_layout[id] != 0 && number_type(pos) == 0 && !at("bool") && c_layout[nested] == 0 {
+            field_problem = name
+            layout_error(pos, "repr(C) requires fixed-width integers, bool or another repr(C) record")
+        }
+        field_type[fields] = layout_type()
         field_token[fields] = name
+        place_field(id, fields)
         fields = fields + 1
         field_count[id] = field_count[id] + 1
         field_end()
@@ -3307,6 +3327,21 @@ fn require_field(layout: i32, t: i32) -> i32 {
         problem(t, "E0125", "UNKNOWN_FIELD", "unknown record field")
     }
     return f
+}
+
+record FieldPath { kind: i32, offset: i32 }
+
+// The caller has consumed the first dot (or the comma in offsetof).
+fn field_path(kind: i32) -> FieldPath {
+    let offset = 0
+    while true {
+        if kind <= record_base { layout_error(pos, "expected a record before this field") }
+        let f = require_field(kind - record_base, identifier())
+        offset += field_offset[f]
+        kind = field_type[f]
+        if !eat(".") { break }
+    }
+    return FieldPath { kind: kind, offset: offset }
 }
 
 fn global_field(kind: i32) {
@@ -3380,6 +3415,32 @@ fn local_copy(kind: i32) -> i32 {
     return offset
 }
 
+fn initialize_member(kind: i32, offset: i32) {
+    if offset > 0 {
+        if kind > record_base {
+            enter()
+            construct(kind - record_base, offset)
+            depth -= 1
+        } else {
+            global_field(kind)
+            memory_op(kind, true)
+            ins("0425")
+            word(offset)
+        }
+        return
+    }
+    require_at(pos, typed(1, kind), kind)
+    if kind > record_base {
+        ins("488dbd")
+        word(offset)
+        copy_record(kind, 1)
+    } else {
+        memory_op(kind, true)
+        byte(133)
+        word(offset)
+    }
+}
+
 fn union_construct(layout: i32, f: i32, destination: i32) {
     if destination < 0 {
         // Clear all unused payload bytes on each execution. Global storage
@@ -3400,31 +3461,7 @@ fn union_construct(layout: i32, f: i32, destination: i32) {
         if at("(") { union_problem(pos, layout, "this alternative carries no payload") }
     } else {
         if !eat("(") { union_problem(pos, layout, "expected a payload in parentheses") }
-        let start = pos
-        let offset = destination + field_offset[f]
-        if destination > 0 {
-            if kind > record_base {
-                enter()
-                construct(kind - record_base, offset)
-                depth -= 1
-            } else {
-                global_field(kind)
-                memory_op(kind, true)
-                ins("0425")
-                word(offset)
-            }
-        } else {
-            require_at(start, typed(1, kind), kind)
-            if kind > record_base {
-                ins("488dbd")
-                word(offset)
-                copy_record(kind, 1)
-            } else {
-                memory_op(kind, true)
-                byte(133)
-                word(offset)
-            }
-        }
+        initialize_member(kind, destination + field_offset[f])
         expect(")")
     }
     if destination > 0 { constant(destination) } else { local_address(destination) }
@@ -3492,18 +3529,7 @@ fn construct(layout: i32, destination: i32) {
         init_owner[t] = start
         initialized[f] = t
         expect(":")
-        let kind = field_type[f]
-        let value = pos
-        if destination > 0 {
-            global_field(kind)
-            memory_op(kind, true)
-            ins("0425")
-        } else {
-            require_at(value, typed(1, kind), kind)
-            memory_op(kind, true)
-            byte(133)
-        }
-        word(destination + field_offset[f])
+        initialize_member(field_type[f], destination + field_offset[f])
         field_end()
     }
     for i in field_start[layout]..field_start[layout] + field_count[layout] {
@@ -3523,11 +3549,12 @@ fn construct(layout: i32, destination: i32) {
 fn assign_record(kind: i32, copies: i32) {
     let start = pos
     let layout = find(start)
-    if field_count[layout] != 0 && layout != kind - record_base && !tagged_layout[layout] {
+    ins("50")
+    let actual = typed(1, kind)
+    if actual != kind && field_count[layout] != 0 && !tagged_layout[layout] {
         problem(start, "E0124", "INVALID_RECORD", "expected the declared record constructor")
     }
-    ins("50")
-    require_at(start, typed(1, kind), kind)
+    require_at(start, actual, kind)
     ins("5f")
     copy_record(kind, copies)
 }
@@ -4155,6 +4182,10 @@ fn api_layout(id: i32) {
         decimal(field_offset[f])
         next_key("size")
         decimal(element_bytes(field_type[f]))
+        if field_type[f] > record_base {
+            next_key("alignment")
+            decimal(record_alignment[field_type[f] - record_base])
+        }
         message("}")
     }
     message("]}")
@@ -4660,8 +4691,7 @@ fn layout_value(kind: i32) -> i32 {
     if kind == 31 {
         if element <= record_base { layout_error(t, "offsetof expects a record type") }
         expect(",")
-        let f = require_field(element - record_base, identifier())
-        value = field_offset[f]
+        value = field_path(element).offset
     }
     expect(")")
     constant(value)
@@ -5119,13 +5149,12 @@ fn take_address(t: i32, id: i32, mode: i32) -> i32 {
     }
     if eat(".") {
         if kind <= record_base { pointer_error(t, "expected a record field") }
-        let layout = kind - record_base
-        let f = require_field(layout, identifier())
+        let path = field_path(kind)
         ins("4805")
-        word(field_offset[f])
+        word(path.offset)
         ins("48c7042401000000") // overwrite visible length with 1
         extent = 1
-        kind = field_type[f]
+        kind = path.kind
     }
     ins("50")
     address_extent = extent
@@ -5483,30 +5512,21 @@ fn subscript(id: i32, mode: i32, star: bool) -> i32 {
         checked_index(t, id, star)
     }
     if types[id] <= record_base { return types[id] }
-    let layout = types[id] - record_base
+    let kind = types[id]
     if lengths[id] == 0 { constant(0) }
     ins("69c0")               // element index to byte offset
-    word(element_bytes(types[id]))
-    if star || !at(".") {
-        if lengths[id] == 0 {
-            buffer_base(id)
-        } else {
-            if indirect(id) {
-                ins("488b8d")
-                word(locations[id])
-                ins("488d0401")
-            } else {
-                if locations[id] < 0 { ins("488d8405") } else { ins("488d0405") }
-                word(locations[id])
-            }
-        }
-        return types[id]
+    word(element_bytes(kind))
+    if !star && eat(".") {
+        let path = field_path(kind)
+        ins("05")
+        word(path.offset)
+        kind = path.kind
+        if kind <= record_base { return kind }
     }
-    expect(".")
-    let field = require_field(layout, identifier())
-    ins("05")
-    word(field_offset[field])
-    return field_type[field]
+    ins("89c1")
+    buffer_base(id)
+    ins("4801c8")
+    return kind
 }
 
 // Prefer a declared operand type to the default i32 for bare literals.
@@ -5529,12 +5549,15 @@ fn number_hint(hint: i32) -> i32 {
 
 fn project(kind: i32) -> i32 {
     if kind <= record_base || !eat(".") { return kind }
-    let layout = kind - record_base
-    let f = require_field(layout, identifier())
-    memory_op(field_type[f], false)
-    byte(128)
-    word(field_offset[f])
-    return field_type[f]
+    let path = field_path(kind)
+    if path.kind > record_base {
+        ins("4805")
+    } else {
+        memory_op(path.kind, false)
+        byte(128)
+    }
+    word(path.offset)
+    return path.kind
 }
 
 fn primary(hint: i32) -> i32 {

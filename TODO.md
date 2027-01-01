@@ -248,7 +248,8 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Sparse flow tracking.** The current compiler reserves two 129 × 4,097 boolean tables for branch joins. Benchmark a list of live obligations against this baseline before lifting source and nesting limits.
 
 - [x] **Native tagged unions.** [The storage tests](tests/unions.plek) exercise nested alternatives, record payloads, checked binding and relocation. The active member is explicit. Untagged C-compatible unions still need a separate foreign layout and access policy.
-- [ ] **Nested aggregate fields.** A union can carry a record, but `record Job { reply: Reply }` cannot yet contain the union. Unify field layout, deep projection and checked assignment before replacing the compiler's parallel metadata tables.
+- [x] **Nested aggregate fields.** [Nested records and tagged unions](tests/nested.plek) support deep reads, writes, borrowing, layout queries and value copies. Nested `repr(C)` records have an independent ABI test.
+- [ ] **Report complete field paths.** A missing nested field now names the member and points to its declaration across modules. When both ends of a range have a `column` field, include `start.column` or `end.column` in D2 so an agent can patch the right constructor directly.
 - [ ] **Reserved names.** A numeric helper named `convert` in the union tests failed even though the old type-object syntax is gone. Audit unused reserved words and include the actual keyword and a rename hint in diagnostics.
 
 - [x] **Post-test loops.** The [digit counter](examples/do-while.plek) counts zero without a special branch. A `continue` reaches the trailing condition and drops any owners that leave scope.
