@@ -1,0 +1,33 @@
+#import from [standard] *
+var values: i32[2] = 0
+var tick: i32 = 0
+
+fn main() {
+    let i = 0
+    while i < 2 {
+        values[i] = combine(next(), next())
+        print(values[i])
+        i = i + 1
+    }
+    print(factorial(5))
+    print(-values[0] / 5)
+    print(-values[0] % 5)
+    let text = "abc"
+    print(str_len(text))
+    print(code_at(text, 2))
+    let byte = read_byte()
+    while byte != -1 {
+        write_byte(byte)
+        byte = read_byte()
+    }
+    write_error_byte(33)
+    exit_process(7)
+}
+fn combine(a: i32, b: i32) -> i32 { return a * 10 + b }
+fn next() -> i32 {
+    tick = tick + 1
+    return tick
+}
+fn factorial(n: i32) -> i32 {
+    if n <= 1 { return 1 } else { return n * factorial(n - 1) }
+}

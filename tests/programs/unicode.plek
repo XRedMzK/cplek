@@ -1,0 +1,13 @@
+#import from <st-string> *
+#import from <st-io> *
+#import from <st-bool> *
+fn text() -> str { return "Си \"Плек\"\n🌱" }
+fn main() {
+    print(text())
+    print('Ж')
+    print("")
+    print("a\0b")
+    print(code_at("aл🐱", 2))
+    print('Ж' == 'Ж')
+    print('Ж' < 'a')
+}

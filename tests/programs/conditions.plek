@@ -1,0 +1,28 @@
+#import from [standard] *
+var calls: i32 = 0
+fn once(x: i32) -> i32 {
+    calls += 1
+    return x
+}
+fn original(x: i32) -> i32
+    requires x != 0
+    requires 7 / x > 0
+    ensures result == x
+    ensures result > 0
+{
+    let y = x
+    x = 0
+    return once(y)
+}
+fn sum(n: u32) -> u32
+    requires n <= 10
+    ensures result >= n
+{
+    if n == 0 { return 0 }
+    return n + sum(n - 1)
+}
+fn main() {
+    print(original(7))
+    print(calls)
+    print(sum(5))
+}

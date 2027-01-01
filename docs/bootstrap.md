@@ -35,7 +35,7 @@ To skip the C23 build entirely, run `make bootstrap SEED=/absolute/path/to/plekc
 | 2 | `build/stage1` | Same file | `build/stage2` |
 | 3 | `build/stage2` | Same file | `build/stage3` |
 
-Make compares stages 2 and 3 byte for byte before copying the final compiler to `build/plekc-native`. This is a fixed point for the given source and target. [CI tests](../tests/test_bootstrap.py) also compare stage 1, check ELF segments, compile a modified compiler with a different diagnostic, run independent programs and reject malformed input. Reproducibility alone cannot establish that the initial seed is trustworthy.
+Make compares stages 2 and 3 byte for byte before copying the final compiler to `build/plekc-native`. This is a fixed point for the given source and target. [CI tests](../tests/native.plek) also compare stage 1, check ELF segments, compile a modified compiler with a different diagnostic, run independent programs and reject malformed input. Reproducibility alone cannot establish that the initial seed is trustworthy.
 
 ## Standalone language subset
 
@@ -68,3 +68,24 @@ Both runs print `42`. The [native emitter](../src/native.c) writes ELF64 headers
 Static checks still use the full front end. Runtime failures exit with status 1 and write a code to stderr. Codes include `E0201` for overflow, `E0202` for zero division, `E0204` for indexing and `E0304` for byte I/O. With `--format=json`, the native seed emits D0 runtime diagnostics, including a source location. The shared integer printer uses the entry point for I/O failures. D1 and D2 runtime details are available on the full backend.
 
 `--backend=native` rejects unsupported features with `E0305`. It never falls back to another backend. For other widths, floats, type objects, contracts, wrapping and saturating arithmetic or the full output format, use the default `--backend=c`. That path still uses C and Clang, including for `--emit=llvm`.
+
+## Native test programs
+
+Run `make test-native SEED=/absolute/path/to/plekc-native` on Linux x86-64 to rebuild and test with a standalone seed. The Makefile uses a POSIX shell and common Linux utilities including `cmp`, `mktemp` and `timeout`. The test executable runs with `PATH=/nonexistent`. A source checkout and an existing seed are sufficient. Omit `SEED` to build the initial compiler from C instead.
+
+The [runner](../tests/support.plek) and [tests](../tests/native.plek) are compiled together. They work in a private copy of the fixtures, create child processes directly and inspect exit status, byte streams and ELF headers. A failure reports the group, check number and expected condition.
+
+### Linux file and process operations
+
+The standalone compiler supports an explicit `#import from <st-system> *` in addition to the standard import. This experimental module is specific to the Linux x86-64 standalone path. Programs using it have the same file and process access as their caller. Run only trusted programs.
+
+| Call | Behavior |
+| --- | --- |
+| `open_read(path)` | Open an existing file for reading. |
+| `open_write(path)`, `open_executable(path)` | Create or truncate a file. New files use mode 0600 or 0700 subject to umask. Existing permissions are preserved. |
+| `read_from(fd)`, `write_to(fd, byte)` | Read or write one byte. A read returns −1 at EOF. |
+| `close_file(fd)` | Release a descriptor. |
+| `argument(text)` | Append one UTF-8 argument. Start with the executable path. The limit is 31 strings including the path. |
+| `execute(input, output, error)` | Consume the arguments and run the exact path with three open descriptors. Wait for the child and return its exit status, 128 plus its signal, or 127 if execution failed. |
+
+Paths and arguments are `str` without embedded NUL. All file descriptors, statuses and bytes are `i32`. Open operations return a nonnegative descriptor or a negative Linux error. Use distinct descriptors opened by the module for child streams. The child inherits the environment. No shell expansion or PATH search occurs. Other stream failures terminate with E0304.
