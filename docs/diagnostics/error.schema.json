@@ -1,0 +1,107 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "C Plek error diagnostic",
+  "description": "One stderr object from plekc or a generated program. Select D0, D1 or D2 in $defs when the requested level is known. Ignore unfamiliar fields.",
+  "anyOf": [
+    { "$ref": "#/$defs/D0" },
+    { "$ref": "#/$defs/D1" },
+    { "$ref": "#/$defs/D2" }
+  ],
+  "$defs": {
+    "location": {
+      "type": "object",
+      "required": ["file", "line", "column"],
+      "properties": {
+        "file": { "type": "string", "description": "Source path or built-in module name." },
+        "line": { "type": "integer", "minimum": 1, "description": "One-based line." },
+        "column": { "type": "integer", "minimum": 1, "description": "One-based Unicode scalar position. A tab counts as one scalar." }
+      }
+    },
+    "base": {
+      "$ref": "#/$defs/location",
+      "required": ["code", "error"],
+      "properties": {
+        "code": { "type": "string", "pattern": "^E[0-9]{4}$" },
+        "error": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$" }
+      }
+    },
+    "explained": {
+      "$ref": "#/$defs/base",
+      "required": ["message"],
+      "properties": {
+        "message": { "type": "string", "description": "Human-readable text. Use code and error for program logic." },
+        "suggestion": { "type": "string" },
+        "expected": { "type": "string", "description": "Expected type or syntax." },
+        "received": { "type": "string", "description": "Actual type or token." }
+      },
+      "dependentRequired": {
+        "expected": ["received"],
+        "received": ["expected"]
+      },
+      "if": { "properties": { "code": { "enum": ["E0010", "E0102"] } } },
+      "then": { "required": ["expected", "received"] }
+    },
+    "source": {
+      "$ref": "#/$defs/location",
+      "description": "Declaration of a variable used by the failing expression.",
+      "required": ["operand", "name", "type"],
+      "properties": {
+        "operand": { "enum": [0, 1], "description": "Zero-based operand index, independent of the order in sources." },
+        "name": { "type": "string" },
+        "type": { "type": "string" }
+      }
+    },
+    "integer": {
+      "type": "integer",
+      "description": "Exact decimal JSON integer. Preserve all digits, including products of two 128-bit operands."
+    },
+    "arithmetic": {
+      "required": ["target", "operator", "operands", "min", "max", "write_blocked"],
+      "properties": {
+        "target": { "type": "string" },
+        "operator": { "enum": ["+", "-", "*", "/", "%", "="] },
+        "operands": { "type": "array", "items": { "$ref": "#/$defs/integer" } },
+        "min": { "$ref": "#/$defs/integer" },
+        "max": { "$ref": "#/$defs/integer" },
+        "write_blocked": { "const": true },
+        "result": { "$ref": "#/$defs/integer" },
+        "required_bits": { "type": "integer", "minimum": 1 }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "operator": { "const": "=" } } },
+          "then": { "properties": { "operands": { "minItems": 1, "maxItems": 1 } } },
+          "else": { "properties": { "operands": { "minItems": 2, "maxItems": 2 } } }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0202" } } },
+          "then": { "properties": { "operator": { "enum": ["/", "%"] }, "result": false, "required_bits": false } },
+          "else": { "required": ["result", "required_bits"] }
+        }
+      ]
+    },
+    "noArithmetic": {
+      "properties": {
+        "target": false, "operator": false, "operands": false, "min": false,
+        "max": false, "write_blocked": false, "result": false, "required_bits": false
+      }
+    },
+    "D0": {
+      "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }],
+      "properties": {
+        "message": false, "suggestion": false, "expected": false, "received": false, "sources": false
+      }
+    },
+    "D1": {
+      "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }],
+      "properties": { "sources": false }
+    },
+    "D2": {
+      "$ref": "#/$defs/explained",
+      "properties": {
+        "sources": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/source" } }
+      },
+      "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }]
+    }
+  }
+}

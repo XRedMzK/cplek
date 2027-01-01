@@ -22,7 +22,7 @@ For a language change, start with a small example of the proposed syntax and des
    git diff --check
    ```
 
-   The tests need Python 3 and Clang on your PATH. For compiler changes, add a small regression case in [tests/test_plekc.py](tests/test_plekc.py). Assert stable error identifiers, locations and structured fields where possible. If you cannot run a check locally, say which one in the pull request. CI also runs for documentation changes.
+   The tests need Python 3 and Clang on your PATH. Install `python3-jsonschema` with Draft 2020-12 support to include the schema checks that run in CI. For compiler changes, add a small regression case in [tests/test_plekc.py](tests/test_plekc.py). Assert stable error identifiers, locations and structured fields where possible. For diagnostic changes, [refresh and review the examples](docs/diagnostics/README.md#maintaining-the-examples). If you cannot run a check locally, say which one in the pull request. CI also runs for documentation changes.
 
 3. Stage the files you changed, commit and push. For example, a test-only fix might use these commands.
 

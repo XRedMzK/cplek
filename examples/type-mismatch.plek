@@ -1,0 +1,5 @@
+fn main() {
+    let a: u8 = 250
+    let b: u16 = 10
+    let c: u16 = a + b
+}
