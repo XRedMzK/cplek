@@ -1,0 +1,121 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from <st-system> *
+#import from [support] *
+#import from [instructions] *
+#import from [rejections] *
+#import from [diagnostics] *
+#import from [schema] *
+#import from [json] *
+
+private var volatile port: u8[3] = 0
+private var reads: i32 = 0
+
+private fn index_once() -> i32 {
+    reads += 1
+    return 1
+}
+
+private fn verify_volatile(source: str, expected: str) {
+    save("volatile-fail.plek", source)
+    detailed_flags()
+    argument("run")
+    argument("volatile-fail.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", expected)
+}
+
+private fn volatile_slots() {
+    begin("volatile arrays, order of evaluation, narrow and floating accesses")
+    port[0] = 25
+    port[2] = 19
+    port[index_once()] += 5
+    check(reads == 1 && port[1] == 5, "index evaluated twice")
+    volatile_store(&mut port[index_once()], 129)
+    check(reads == 2 && volatile_load(&port[1]) == 129, "explicit store")
+    check(port[0] == 25 && port[2] == 19, "adjacent bytes")
+    let volatile reading: i8 = -128
+    check(reading == -128, "signed load")
+    reading += 1
+    check(reading == -127, "narrow read-modify-write")
+    let volatile ready: bool = false
+    volatile_store(&mut ready, true)
+    check(ready && volatile_load(&ready), "boolean")
+    let volatile x: fp32 = -0.0
+    check(fp_bits(volatile_load(&x)) == 0x80000000, "signed zero")
+    let y: fp64 = 0.0
+    volatile_store(&mut y, fp64_from_bits(0x7ff8_0000_0000_1234))
+    check(fp_bits(volatile_load(&y)) == 0x7ff8_0000_0000_1234, "NaN payload")
+    let p: ptr<u64> = malloc(16, 0)
+    unsafe {
+        volatile_store(mut p, 18446744073709551615)
+        volatile_store(&mut p[1], 42)
+        check(volatile_load(p) == 18446744073709551615 && volatile_load(&p[1]) == 42, "heap access")
+        free(p)
+    }
+}
+
+private fn volatile_code() {
+    begin("observable loads and stores in the emitted ELF")
+    inspect_image("var volatile value:u32=0\nfn main(){value=7\nvalue=7\nlet a=value\nlet b=value\nvalue+=1}")
+    instruction_count("89042500000010", 4)
+    instruction_count("8b042500000010", 3)
+    inspect_image("#import from <st-memory> *\nfn main(){let x:u8=0\nlet y:i16=0\nlet z:i32=0\nlet w:u64=0\nvolatile_store(&mut x,1)\nvolatile_store(&mut x,1)\nvolatile_store(&mut y,2)\nvolatile_store(&mut z,3)\nvolatile_store(&mut w,4)\nlet a=volatile_load(&x)\nlet b=volatile_load(&x)\nlet c=volatile_load(&y)\nlet d=volatile_load(&z)\nlet e=volatile_load(&w)}")
+    instruction_count("5a8802", 2)
+    instruction_count("5a668902", 1)
+    instruction_count("5a8902", 1)
+    instruction_count("5a488902", 1)
+    instruction_count("5a0fb602", 2)
+    instruction_count("5a0fbf02", 1)
+    instruction_count("5a8b02", 1)
+    instruction_count("5a488b02", 1)
+}
+
+fn volatile_tests() {
+    volatile_slots()
+    volatile_code()
+    begin("volatile diagnostics, access permissions and lifetimes")
+    must_reject("var volatile a:i32=1\nfn main(){let p=&a}", "E0141")
+    must_reject("fn g(a:view u8){}\nfn main(){let volatile a:u8[2]=0\ng(a)}", "E0141")
+    must_reject("fn main(){let volatile value=42}", "E0141")
+    must_reject("fn main(){let const volatile x:i32=0}", "E0141")
+    must_reject("record R{x:i8}\nvar volatile v:R=R{x:0}\nfn main(){}", "E0141")
+    must_reject("fn main(){let v=1\nlet x=volatile_load(&v)}", "E0032")
+    must_reject("#import from <st-memory> *\nfn main(){let x=0\nvolatile_store(&x,1)}", "E0127")
+    must_reject("#import from <st-memory> *\nfn main(){let const x=0\nvolatile_store(&mut x,1)}", "E0127")
+    must_reject("#import from <st-memory> *\nfn main(){let x:i32=0\nvolatile_store(&mut x,u8(1))}", "E0102")
+    must_reject("#import from <st-memory> *\nfn main(){let x=0\nlet p=&x\nlet y=volatile_load(p)}", "E0128")
+    must_reject("#import from <st-memory> *\nfn main(){let x=0\nlet p:ptr<const i32>=&x\nunsafe{volatile_store(mut p,1)}}", "E0127")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<bool>=malloc(4)\nunsafe{volatile_store(mut p,realloc(mut p,8))}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn f(p:ptr<i32>) requires volatile_load(p)>0 {}\nfn main(){}", "E0120")
+    verify_volatile("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(0)\nunsafe{let x=volatile_load(p)}}", "E0207")
+    verify_volatile("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nunsafe{free(p)\nvolatile_store(mut p,42)}}", "E0208")
+    verify_volatile("#import from <st-memory> *\nfn read(a:view i32)->i32{return volatile_load(&a)}\nfn main(){let a:i32[1]=0\nlet x=read(a[0..0])}", "E0204")
+    expect("length", "0")
+    expect("index", "0")
+    verify_volatile("fn main(){let volatile x:u8=255\nx+=1}", "E0201")
+    expect("result", "256")
+    expect("write_blocked", "true")
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/volatile.plek")
+        run("empty", 0)
+        expect_file("out", "1\n2\n-1234\n7\n")
+        expect_file("err", "")
+    }
+    argument("./plekc")
+    argument("api")
+    argument("examples/volatile.plek")
+    run("empty", 0)
+    load("out")
+    contains("var volatile status: u32 = 0")
+    // Treat volatile as contextual to preserve older variable names.
+    save("word.plek", "fn main(){let volatile=2\nlet x=volatile}")
+    argument("./plekc")
+    argument("check")
+    argument("word.plek")
+    run("empty", 0)
+}
