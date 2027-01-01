@@ -761,7 +761,100 @@ fn literal_value(start: i32, end: i32) {
     }
 }
 
+// Convert at most 28 input bits at a time into little-endian groups
+// of nine decimal digits. Even the largest group product fits in i64.
+// A short destination detects overflow without truncating the literal.
+fn radix_groups(t: i32, radix: i32, groups: mut view i32) -> i32 {
+    let n = 1
+    let scale = 1
+    let block_value = 0
+    for i in first[t] + 2..last[t] {
+        let c = source[i]
+        if c == 95 { continue }
+        block_value = block_value * radix + digit_value(c)
+        scale *= radix
+        if scale < 268435456 && i + 1 != last[t] { continue }
+        let carry = i64(block_value)
+        for j in 0..n {
+            let v = i64(groups[j]) * i64(scale) + carry
+            groups[j] = i32(v % 1000000000)
+            carry = v / 1000000000
+        }
+        if carry != 0 {
+            if n == len(groups) { return 0 }
+            groups[n] = i32(carry)
+            n += 1
+        }
+        scale = 1
+        block_value = 0
+    }
+    return n
+}
+
+fn write_groups(groups: view i32) {
+    if evidence.negative { message("-") }
+    let i = len(groups) - 1
+    decimal(groups[i])
+    while i > 0 {
+        i -= 1
+        let place = 100000000
+        while place > 0 {
+            diagnostic_byte(48 + groups[i] / place % 10)
+            place = place / 10
+        }
+    }
+}
+
+fn radix_width(t: i32, radix: i32) -> i32 {
+    let step = 1
+    if radix == 16 { step = 4 }
+    let bits = 0
+    let power = true
+    for i in first[t] + 2..last[t] {
+        if source[i] == 95 { continue }
+        let v = digit_value(source[i])
+        if bits == 0 {
+            while v != 0 {
+                if v > 1 && v % 2 != 0 { power = false }
+                bits += 1
+                v = v / 2
+            }
+        } else {
+            if v != 0 { power = false }
+            bits += step
+        }
+    }
+    if evidence.negative {
+        if !power { bits += 1 }
+    } else {
+        if signed_type(evidence.target) { bits += 1 }
+    }
+    return bits
+}
+
+fn radix_details(t: i32, radix: i32) {
+    // At most 262144 source scalars, four bits each, in base 10^9.
+    let groups: i32[35080] = 0
+    let n = radix_groups(t, radix, mut groups)
+    next_key("radix")
+    decimal(radix)
+    next_key("literal")
+    token_text(t)
+    arithmetic_header(evidence.target, 61)
+    write_groups(groups[0..n])
+    message("]")
+    next_key("result")
+    write_groups(groups[0..n])
+    next_key("required_bits")
+    decimal(radix_width(t, radix))
+}
+
 fn literal_details(t: i32) {
+    let radix = radix_at(first[t])
+    if radix != 10 {
+        radix_details(t, radix)
+        return
+    }
     let start = first[t]
     let end = last[t]
     while start < end && (source[start] == 48 || source[start] == 95) { start += 1 }
@@ -971,6 +1064,47 @@ fn digit(c: i32) -> bool {
     return c <= 57
 }
 
+fn radix_at(i: i32) -> i32 {
+    if source[i] != 48 { return 10 }
+    let c = source[i + 1]
+    if c == 120 || c == 88 { return 16 }
+    if c == 98 || c == 66 { return 2 }
+    return 10
+}
+
+fn digit_value(c: i32) -> i32 {
+    if digit(c) { return c - 48 }
+    if c >= 65 && c <= 70 { return c - 55 }
+    if c >= 97 && c <= 102 { return c - 87 }
+    return 16
+}
+
+fn scan_integer(start: i32) -> i32 {
+    let radix = radix_at(start)
+    let i = start
+    if radix != 10 {
+        i += 2
+        if !name_byte(source[i]) {
+            width[pos] = 2
+            problem(pos, "E0004", "INVALID_NUMBER", "expected digits after the base prefix")
+        }
+    }
+    let begin = i
+    while name_byte(source[i]) {
+        if source[i] == 95 {
+            if i == begin || digit_value(source[i + 1]) >= radix {
+                invalid_scalar(i, "E0004", "INVALID_NUMBER", "expected a separator between digits")
+            }
+        } else {
+            if digit_value(source[i]) >= radix {
+                invalid_scalar(i, "E0004", "INVALID_NUMBER", "invalid digit for this base")
+            }
+        }
+        i += 1
+    }
+    return i
+}
+
 fn name_byte(c: i32) -> bool {
     if digit(c) { return true }
     return letter(c)
@@ -1151,18 +1285,7 @@ fn scan() {
                     while name_byte(source[i]) { i = i + 1 }
                 } else {
                     if digit(c) {
-                        while name_byte(source[i]) {
-                            if source[i] == 95 {
-                                i = i + 1
-                                if digit(source[i]) == false {
-                                    invalid_scalar(i - 1, "E0004", "INVALID_NUMBER", "expected digit after separator")
-                                }
-                            }
-                            if digit(source[i]) == false {
-                                invalid_scalar(i, "E0004", "INVALID_NUMBER", "invalid number")
-                            }
-                            i = i + 1
-                        }
+                        i = scan_integer(first[pos])
                     } else {
                         if quote(c) {
                             i = quoted(i, c)
@@ -2298,17 +2421,30 @@ fn literal(kind: i32, negative: bool) -> Bits {
         evidence.negative = negative
     }
     let i = last[pos]
-    if !digit(source[first[pos]]) { syntax("a decimal integer") }
+    if !digit(source[first[pos]]) { syntax("an integer") }
     let d: i32[20] = 0
-    let j = 0
-    while i > first[pos] {
-        i -= 1
-        if source[i] == 95 { continue }
-        if j < len(d) { d[j] = source[i] - 48 } else {
-            if source[i] != 48 { bad_range(pos) }
+    let radix = radix_at(first[pos])
+    if radix == 10 {
+        let j = 0
+        while i > first[pos] {
+            i -= 1
+            if source[i] == 95 { continue }
+            if j < len(d) { d[j] = source[i] - 48 } else {
+                if source[i] != 48 { bad_range(pos) }
+            }
+            j += 1
         }
-        j += 1
+    } else {
+        let groups: i32[3] = 0
+        let n = radix_groups(pos, radix, mut groups)
+        if n == 0 || groups[2] >= 100 { bad_range(pos) }
+        for k in 0..20 {
+            let j = k / 9
+            d[k] = groups[j] % 10
+            groups[j] = groups[j] / 10
+        }
     }
+
     let sign = 1
     if negative { sign = -1 }
     let v = checked_bits(pos, kind, d, sign)
@@ -2433,6 +2569,16 @@ fn identifier() -> i32 {
     if reserved() { syntax("a non-keyword name") }
     pos = pos + 1
     return pos - 1
+}
+
+fn zero_initializer(kind: i32) {
+    if kind == 2 {
+        expect("false")
+        return
+    }
+    let t = pos
+    let v = literal(kind, false)
+    if v.lo != 0 || v.hi != 0 { problem(t, "E0121", "INVALID_BUFFER", "expected a zero array initializer") }
 }
 
 fn array_length(kind: i32) -> i32 {
@@ -2731,7 +2877,7 @@ fn global_binding() {
     global_bytes = global_bytes + size
     expect("=")
     if lengths[id] > 0 {
-        if kind == 2 { expect("false") } else { expect("0") }
+        zero_initializer(kind)
     } else {
         if integer(kind) {
             let initial = literal(kind, eat("-"))
@@ -5037,7 +5183,7 @@ fn local_binding() {
     if eat("[") {
         let n = array_length(annotation)
         expect("=")
-        if annotation == 2 { expect("false") } else { expect("0") }
+        zero_initializer(annotation)
         let buffer = bind(t, annotation)
         if immutable { fixed[buffer] = 1 }
         lengths[buffer] = n

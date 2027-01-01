@@ -226,7 +226,7 @@ fn inspect_keyword(v: i32) {
         return
     }
     if scalar_is(name, "minLength") {
-        check(numeric(v) == 1, "unsupported minimum length")
+        check(numeric(v) == 1 || numeric(v) == 3, "unsupported minimum length")
         return
     }
     if scalar_is(name, "minItems") {
