@@ -117,9 +117,17 @@
     "D2": {
       "$ref": "#/$defs/explained",
       "properties": {
+        "index": { "type": "integer" },
+        "length": { "type": "integer", "minimum": 0 },
+        "declaration": { "$ref": "#/$defs/location" },
         "call": { "$ref": "#/$defs/location", "description": "Call that violated the precondition." },
         "return_site": { "$ref": "#/$defs/location", "description": "Return that violated the postcondition." },
         "sources": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/source" } }
+      },
+      "dependentRequired": {
+        "index": ["length", "declaration"],
+        "length": ["index", "declaration"],
+        "declaration": ["index", "length"]
       },
       "allOf": [
         {

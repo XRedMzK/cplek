@@ -1,0 +1,32 @@
+#import from [standard] *
+
+fn fill(out: mut view i32, value: i32) {
+    for i in 0..len(out) {
+        out[i] = value
+    }
+}
+
+fn sort(data: mut view i32) {
+    for i in 1..len(data) {
+        let key = data[i]
+        let j = i
+        while j > 0 && data[j - 1] > key {
+            data[j] = data[j - 1]
+            j -= 1
+        }
+        data[j] = key
+    }
+}
+
+fn show(data: view i32) {
+    for i in 0..len(data) { print(data[i]) }
+}
+
+fn main() {
+    let data: i32[8] = 0
+    fill(mut data[2..6], 7)
+    data[3] = 9
+    data[4] = -2
+    sort(mut data[2..6])
+    show(data)
+}

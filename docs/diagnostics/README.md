@@ -12,6 +12,8 @@ The [JSON Schema](error.schema.json) uses Draft 2020-12. Its root accepts an err
 
 The compiler and generated runtime use English for their own explanations and suggestions. Source paths, identifiers and original contract clauses retain their spelling. Tools should match the stable `code` and `error` fields.
 
+For native array and view indexing, a D2 E0204 report can include `index`, `length` and `declaration`. The length belongs to the failing view. The declaration points to the original backing array even when the caller passed a subrange through another function. An empty view has length zero.
+
 ## Complete reports
 
 Each link shows the full stderr object, formatted for reading.
