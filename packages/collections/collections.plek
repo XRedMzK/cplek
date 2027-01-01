@@ -1,0 +1,422 @@
+#import from [standard] *
+
+// Bounded collections on fixed global slabs, addressed by 1-based instance
+// handles. Each instance holds up to 1024 i32 elements; up to 64 instances of
+// each kind exist. Contracts (requires/ensures) enforce handle bounds and
+// size ranges at call boundaries. Integer-returning functions return 0 on
+// failure and set col_last_error; *_new functions return -1 on exhaustion.
+// col_last_error: 0 ok, 2 capacity full, 3 empty, 4 key not found,
+// 5 offset out of range.
+
+var col_last_error: i32 = 0
+
+// --- Bounded stacks: 64 instances x 1024 elements ---
+var col_st_data: i32[65536] = 0
+var col_st_top: i32[65] = 0
+var col_st_count: i32 = 0
+
+fn col_stack_new() -> i32
+    ensures result >= -1
+    ensures result <= 64
+{
+    if col_st_count >= 64 {
+        col_last_error = 2
+        return -1
+    }
+    col_st_count += 1
+    col_st_top[col_st_count] = 0
+    col_last_error = 0
+    return col_st_count
+}
+
+fn col_stack_push(s: i32, value: i32) -> bool
+    requires s >= 1
+    requires s <= 64
+{
+    if col_st_top[s] >= 1024 {
+        col_last_error = 2
+        return false
+    }
+    let pos = (s - 1) * 1024 + col_st_top[s]
+    col_st_data[pos] = value
+    col_st_top[s] = col_st_top[s] + 1
+    col_last_error = 0
+    return true
+}
+
+fn col_stack_pop(s: i32) -> i32
+    requires s >= 1
+    requires s <= 64
+{
+    if col_st_top[s] == 0 {
+        col_last_error = 3
+        return 0
+    }
+    col_st_top[s] = col_st_top[s] - 1
+    let pos = (s - 1) * 1024 + col_st_top[s]
+    col_last_error = 0
+    return col_st_data[pos]
+}
+
+fn col_stack_peek(s: i32) -> i32
+    requires s >= 1
+    requires s <= 64
+{
+    if col_st_top[s] == 0 {
+        col_last_error = 3
+        return 0
+    }
+    let pos = (s - 1) * 1024 + col_st_top[s] - 1
+    col_last_error = 0
+    return col_st_data[pos]
+}
+
+fn col_stack_size(s: i32) -> i32
+    requires s >= 1
+    requires s <= 64
+    ensures result >= 0
+    ensures result <= 1024
+{
+    return col_st_top[s]
+}
+
+// --- Ring FIFO queues: 64 instances x 1024 elements ---
+var col_q_data: i32[65536] = 0
+var col_q_head: i32[65] = 0
+var col_q_size: i32[65] = 0
+var col_q_count: i32 = 0
+
+fn col_queue_new() -> i32
+    ensures result >= -1
+    ensures result <= 64
+{
+    if col_q_count >= 64 {
+        col_last_error = 2
+        return -1
+    }
+    col_q_count += 1
+    col_q_head[col_q_count] = 0
+    col_q_size[col_q_count] = 0
+    col_last_error = 0
+    return col_q_count
+}
+
+fn col_queue_push(q: i32, value: i32) -> bool
+    requires q >= 1
+    requires q <= 64
+{
+    if col_q_size[q] >= 1024 {
+        col_last_error = 2
+        return false
+    }
+    let slot = (col_q_head[q] + col_q_size[q]) % 1024
+    col_q_data[(q - 1) * 1024 + slot] = value
+    col_q_size[q] = col_q_size[q] + 1
+    col_last_error = 0
+    return true
+}
+
+fn col_queue_pop(q: i32) -> i32
+    requires q >= 1
+    requires q <= 64
+{
+    if col_q_size[q] == 0 {
+        col_last_error = 3
+        return 0
+    }
+    let value = col_q_data[(q - 1) * 1024 + col_q_head[q]]
+    col_q_head[q] = (col_q_head[q] + 1) % 1024
+    col_q_size[q] = col_q_size[q] - 1
+    col_last_error = 0
+    return value
+}
+
+fn col_queue_peek(q: i32, offset: i32) -> i32
+    requires q >= 1
+    requires q <= 64
+    requires offset >= 0
+{
+    if offset >= col_q_size[q] {
+        col_last_error = 5
+        return 0
+    }
+    let slot = (col_q_head[q] + offset) % 1024
+    col_last_error = 0
+    return col_q_data[(q - 1) * 1024 + slot]
+}
+
+fn col_queue_size(q: i32) -> i32
+    requires q >= 1
+    requires q <= 64
+    ensures result >= 0
+    ensures result <= 1024
+{
+    return col_q_size[q]
+}
+
+// --- Min-heaps: 64 instances x 1024 keys ---
+var col_h_data: i32[65536] = 0
+var col_h_size: i32[65] = 0
+var col_h_count: i32 = 0
+
+fn col_heap_new() -> i32
+    ensures result >= -1
+    ensures result <= 64
+{
+    if col_h_count >= 64 {
+        col_last_error = 2
+        return -1
+    }
+    col_h_count += 1
+    col_h_size[col_h_count] = 0
+    col_last_error = 0
+    return col_h_count
+}
+
+fn col_h_swap(base: i32, a: i32, b: i32) {
+    let t = col_h_data[base + a]
+    col_h_data[base + a] = col_h_data[base + b]
+    col_h_data[base + b] = t
+}
+
+fn col_heap_push(h: i32, key: i32) -> bool
+    requires h >= 1
+    requires h <= 64
+{
+    if col_h_size[h] >= 1024 {
+        col_last_error = 2
+        return false
+    }
+    let base = (h - 1) * 1024
+    let n = col_h_size[h]
+    col_h_data[base + n] = key
+    col_h_size[h] = n + 1
+    let i = n
+    while i > 0 {
+        let parent = (i - 1) / 2
+        if col_h_data[base + parent] <= col_h_data[base + i] {
+            i = 0
+        } else {
+            col_h_swap(base, parent, i)
+            i = parent
+        }
+    }
+    col_last_error = 0
+    return true
+}
+
+fn col_heap_pop(h: i32) -> i32
+    requires h >= 1
+    requires h <= 64
+{
+    if col_h_size[h] == 0 {
+        col_last_error = 3
+        return 0
+    }
+    let base = (h - 1) * 1024
+    let top = col_h_data[base]
+    let last = col_h_size[h] - 1
+    col_h_data[base] = col_h_data[base + last]
+    col_h_size[h] = last
+    let i = 0
+    let moving = true
+    while moving {
+        let left = 2 * i + 1
+        if left < last {
+            let smallest = left
+            if left + 1 < last {
+                if col_h_data[base + left + 1] < col_h_data[base + left] {
+                    smallest = left + 1
+                }
+            }
+            if col_h_data[base + smallest] < col_h_data[base + i] {
+                col_h_swap(base, i, smallest)
+                i = smallest
+            } else {
+                moving = false
+            }
+        } else {
+            moving = false
+        }
+    }
+    col_last_error = 0
+    return top
+}
+
+fn col_heap_peek(h: i32) -> i32
+    requires h >= 1
+    requires h <= 64
+{
+    if col_h_size[h] == 0 {
+        col_last_error = 3
+        return 0
+    }
+    col_last_error = 0
+    return col_h_data[(h - 1) * 1024]
+}
+
+fn col_heap_size(h: i32) -> i32
+    requires h >= 1
+    requires h <= 64
+    ensures result >= 0
+    ensures result <= 1024
+{
+    return col_h_size[h]
+}
+
+fn col_heap_valid(h: i32) -> bool
+    requires h >= 1
+    requires h <= 64
+{
+    let base = (h - 1) * 1024
+    let n = col_h_size[h]
+    let i = 1
+    while i < n {
+        let parent = (i - 1) / 2
+        if col_h_data[base + i] < col_h_data[base + parent] { return false }
+        i += 1
+    }
+    return true
+}
+
+// --- Hash map i32 -> i32: 64 instances x 1024 open-addressing slots ---
+// State per slot: 0 never used, 1 live key, 2 tombstone. Linear probing is
+// bounded to 1024 slots per operation so full tables cannot loop forever.
+var col_m_keys: i32[65536] = 0
+var col_m_vals: i32[65536] = 0
+var col_m_state: i32[65536] = 0
+var col_m_size: i32[65] = 0
+var col_m_count: i32 = 0
+
+fn col_hash(key: i32) -> i32 {
+    let r = key % 65521
+    if r < 0 { r = -r }
+    return (r * 131 + 17) % 1024
+}
+
+fn col_map_new() -> i32
+    ensures result >= -1
+    ensures result <= 64
+{
+    if col_m_count >= 64 {
+        col_last_error = 2
+        return -1
+    }
+    col_m_count += 1
+    let base = (col_m_count - 1) * 1024
+    let i = 0
+    while i < 1024 {
+        col_m_state[base + i] = 0
+        i += 1
+    }
+    col_m_size[col_m_count] = 0
+    col_last_error = 0
+    return col_m_count
+}
+
+fn col_map_find(m: i32, key: i32) -> i32 {
+    let base = (m - 1) * 1024
+    let i = col_hash(key)
+    let probes = 0
+    while probes < 1024 {
+        let slot = base + i
+        if col_m_state[slot] == 0 { return -1 }
+        if col_m_state[slot] == 1 {
+            if col_m_keys[slot] == key { return slot }
+        }
+        i = (i + 1) % 1024
+        probes += 1
+    }
+    return -1
+}
+
+fn col_map_put(m: i32, key: i32, value: i32) -> bool
+    requires m >= 1
+    requires m <= 64
+{
+    let existing = col_map_find(m, key)
+    if existing >= 0 {
+        col_m_vals[existing] = value
+        col_last_error = 0
+        return true
+    }
+    let base = (m - 1) * 1024
+    let i = col_hash(key)
+    let tomb = -1
+    let probes = 0
+    while probes < 1024 {
+        let slot = base + i
+        if col_m_state[slot] == 2 {
+            if tomb < 0 { tomb = slot }
+        } else {
+            if col_m_state[slot] == 0 {
+                let target = slot
+                if tomb >= 0 { target = tomb }
+                col_m_state[target] = 1
+                col_m_keys[target] = key
+                col_m_vals[target] = value
+                col_m_size[m] = col_m_size[m] + 1
+                col_last_error = 0
+                return true
+            }
+        }
+        i = (i + 1) % 1024
+        probes += 1
+    }
+    if tomb >= 0 {
+        col_m_state[tomb] = 1
+        col_m_keys[tomb] = key
+        col_m_vals[tomb] = value
+        col_m_size[m] = col_m_size[m] + 1
+        col_last_error = 0
+        return true
+    }
+    col_last_error = 2
+    return false
+}
+
+fn col_map_get(m: i32, key: i32) -> i32
+    requires m >= 1
+    requires m <= 64
+{
+    let slot = col_map_find(m, key)
+    if slot < 0 {
+        col_last_error = 4
+        return 0
+    }
+    col_last_error = 0
+    return col_m_vals[slot]
+}
+
+fn col_map_has(m: i32, key: i32) -> bool
+    requires m >= 1
+    requires m <= 64
+{
+    let slot = col_map_find(m, key)
+    if slot < 0 { return false }
+    return true
+}
+
+fn col_map_remove(m: i32, key: i32) -> bool
+    requires m >= 1
+    requires m <= 64
+{
+    let slot = col_map_find(m, key)
+    if slot < 0 {
+        col_last_error = 4
+        return false
+    }
+    col_m_state[slot] = 2
+    col_m_size[m] = col_m_size[m] - 1
+    col_last_error = 0
+    return true
+}
+
+fn col_map_size(m: i32) -> i32
+    requires m >= 1
+    requires m <= 64
+    ensures result >= 0
+    ensures result <= 1024
+{
+    return col_m_size[m]
+}
