@@ -1,3 +1,6 @@
+#import from [standard] *
+#import from [text] *
+
 // Read UTF-8 text from stdin, trim ASCII whitespace and report the number of
 // Unicode scalars, hex bytes and canonical Base64.
 fn main() {

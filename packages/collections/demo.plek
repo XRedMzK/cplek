@@ -1,3 +1,6 @@
+#import from [standard] *
+#import from [collections] *
+
 // Read whitespace-separated i32 values from stdin and print each distinct
 // value in ascending order with its frequency: "<value> <count>" per line.
 var demo_ch: i32 = 0
@@ -7,39 +10,30 @@ fn demo_next() {
     demo_ch = read_byte()
 }
 
+fn separator(c: i32) -> bool {
+    return c == 32 || (c >= 9 && c <= 13)
+}
+
 fn read_number() -> bool {
-    let skipping = true
-    while skipping {
-        if demo_ch < 0 {
-            skipping = false
-        } else {
-            if demo_ch <= 32 { demo_next() } else { skipping = false }
-        }
-    }
+    while separator(demo_ch) { demo_next() }
     if demo_ch < 0 { return false }
-    let neg = false
-    if demo_ch == 45 {
-        neg = true
+    let neg = demo_ch == 45
+    if neg || demo_ch == 43 { demo_next() }
+    if demo_ch < 48 || demo_ch > 57 { exit_process(2) }
+    // Accumulate a negative magnitude so the signed minimum is valid.
+    let value = 0
+    let final_digit = 7
+    if neg { final_digit = 8 }
+    while demo_ch >= 48 && demo_ch <= 57 {
+        let digit = demo_ch - 48
+        if value < -214748364 || (value == -214748364 && digit > final_digit) {
+            exit_process(2)
+        }
+        value = value * 10 - digit
         demo_next()
     }
-    let value = 0
-    let digits = 0
-    let reading = true
-    while reading {
-        if demo_ch >= 48 {
-            if demo_ch <= 57 {
-                value = value * 10 - (demo_ch - 48)
-                digits += 1
-                demo_next()
-            } else {
-                reading = false
-            }
-        } else {
-            reading = false
-        }
-    }
-    if digits == 0 { exit_process(2) }
-    if neg == false { value = -value }
+    if demo_ch >= 0 && !separator(demo_ch) { exit_process(2) }
+    if !neg { value = -value }
     demo_value = value
     return true
 }

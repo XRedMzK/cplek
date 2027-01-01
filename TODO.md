@@ -287,6 +287,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing native tests
 
+- [x] **Package entry points.** The [package runner](tests/packages.plek) exercises the arena text and bounded collections modules, including negative contract tests. Each demo imports its library directly. The original shell commands now launch the native checks.
+- [ ] **Numeric token readers.** A frequency counter had to reject `1-2` and oversized decimal input manually. Factor a streaming integer reader out of the demo and share its range tests with the text module. Preserve the separator for the next field and return the error location with the value.
+
 - [x] **Independent checks for diagnostic examples.** Changing a fixture used to hide missing arithmetic facts. The native test and refresh tool now check the public CLI, exact numbers and declaration sites independently of the files they compare.
 
 - [ ] **Byte strings and UTF-8.** Both the emitter and the test harness implement a scalar-to-UTF-8 loop. A shared text writer and a byte-slice type would make file output and binary comparisons shorter.
