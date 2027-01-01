@@ -9,7 +9,7 @@ Run `./plekc run examples/wide.plek` to sum three byte counts in a `view u64`. T
 | 32 | `i32` | `u32` | 4 |
 | 64 | `i64` | `u64` | 8 |
 
-An unsigned N-bit type covers 0 through 2ⁿ − 1. Its signed counterpart covers −2ⁿ⁻¹ through 2ⁿ⁻¹ − 1. Numeric literals are decimal and accept underscores between digits. A binding, parameter, return or typed operand supplies the context. An unconstrained literal defaults to `i32`. Make a type explicit with a conversion when inference would be ambiguous.
+An unsigned N-bit type covers 0 through 2ⁿ − 1. Its signed counterpart covers −2ⁿ⁻¹ through 2ⁿ⁻¹ − 1. Integer literals accept decimal, binary and hexadecimal digits. A binding, parameter, return or typed operand supplies the context. An unconstrained literal defaults to `i32`. Make a type explicit with a conversion when inference would be ambiguous.
 
 ```c
 let limit: u64 = 18_446_744_073_709_551_615
@@ -23,6 +23,20 @@ let count = u32(high)
 - Comparisons use the declared signedness. Unary minus is checked, including unsigned underflow. Compound assignment evaluates an index once, checks the operation and stores only on success.
 - `print` writes every digit. Functions, contracts, record copies, arrays, views, pointers and heap growth preserve all 64 bits. Array indices, `len`, loop bounds and allocation byte counts still use `i32`. Check the value before narrowing a large count.
 - Known errors fail during compilation, including in an unreachable branch. For values known only at runtime, the program stops before writing an invalid result. Overflow reports E0201 and a zero divisor reports E0202.
+
+## Literal bases
+
+Use `0x` or `0X` for hexadecimal and `0b` or `0B` for binary. Both cases of A through F work in hexadecimal. The prefix choices follow [C integer constants](https://en.cppreference.com/w/c/language/integer_constant.html). In C Plek a leading zero alone keeps decimal notation, so `09` means nine. An underscore separates two digits of the selected base. A missing digit, a misplaced separator or an invalid digit reports E0004. A minus sign is a separate token.
+
+```c
+let mask: u8 = 0b1111_0000
+let low: i64 = -0x8000_0000_0000_0000
+let high: u64 = 0xFFFF_FFFF_FFFF_FFFF
+```
+
+The mathematical value must fit its type. For example, `0xff` fits a `u8` and overflows an `i8`. The base supplies no implicit type or sign change. The same rules apply to [globals and locals](../examples/literals.plek), array lengths, indices, function arguments, contracts and record fields. Zero-filled arrays accept zero in all three bases.
+
+D2 reports `0x1_00` assigned to a `u8` as E0201 with `literal` equal to `"0x1_00"`, `radix` equal to 16, `operands` equal to `[256]` and `required_bits` equal to 9. The original token preserves spelling and separators. The result and operands are exact decimal JSON numbers even for values wider than 64 bits.
 
 ## Overflow evidence
 

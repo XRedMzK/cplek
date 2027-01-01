@@ -1,0 +1,13 @@
+#import from [standard] *
+
+var const MAGIC: u32 = 0x7F_45_4C_46
+
+fn main() {
+    let mask: u8 = 0b1111_0000
+    let low: i64 = -0x8000_0000_0000_0000
+    let high: u64 = 0xFFFF_FFFF_FFFF_FFFF
+    print(MAGIC)
+    print(mask)
+    print(low)
+    print(high)
+}
