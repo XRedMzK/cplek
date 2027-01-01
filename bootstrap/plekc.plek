@@ -1754,7 +1754,7 @@ fn system_call(kind: i32, t: i32) -> i32 {
         ins("50")
         expect(",")
         let saved = loans
-        view_argument(0, 2)
+        view_argument(0, 2, 1)
         loans = saved
         expect(")")
         incoming_argument()
@@ -1846,35 +1846,67 @@ fn indirect(id: i32) -> bool {
     return types[id] > 10 && locations[id] > 0 && locations[id] < 268435456
 }
 
-// Globals use fixed addresses, locals and parameters are relative to rbp.
-// A checked buffer index is in eax on a read and in ecx on a write.
-fn access(id: i32, store: bool) {
-    if indirect(id) {
-        ins("488b95")
-        word(locations[id])
-        let stride = element_bytes(types[id])
-        if stride == 1 {
-            if store { ins("88040a") } else { ins("0fb60402") }
-            return
-        }
-        if stride == 2 {
-            if store { ins("6689044a") } else { ins("0fb70442") }
-            return
-        }
-        if store { ins("89048a") } else { ins("8b0482") }
-        return
-    }
-    if store { ins("89") } else { ins("8b") }
-    if indexed(id) {
-        if locations[id] < 0 {
-            if store { ins("848d") } else { ins("8485") }
-        } else {
-            if store { ins("048d") } else { ins("0485") }
-        }
+// Direct scalars live in slots. Buffer elements use their declared width.
+// Record indices already include the field's byte offset when we get here.
+fn memory_op(kind: i32, store: bool) {
+    let size = element_bytes(kind)
+    if store {
+        if size == 1 { ins("88") }
+        if size == 2 { ins("6689") }
+        if size == 4 { ins("89") }
     } else {
-        if locations[id] >= 268435456 { ins("0425") } else { ins("85") }
+        if size == 1 {
+            if kind == 7 { ins("0fbe") } else { ins("0fb6") }
+        }
+        if size == 2 {
+            if kind == 8 { ins("0fbf") } else { ins("0fb7") }
+        }
+        if size == 4 { ins("8b") }
     }
-    word(locations[id])
+}
+
+// SIB scale for a single element. Record offsets already count bytes.
+fn index_scale(kind: i32) -> i32 {
+    if kind > 10 { return 0 }
+    let stride = element_bytes(kind)
+    if stride == 1 { return 0 }
+    if stride == 2 { return 64 }
+    return 128
+}
+
+// A checked buffer index is in eax on a read and in ecx on a write.
+fn access(id: i32, kind: i32, store: bool) {
+    let base = locations[id]
+    let borrowed = indirect(id)
+    if borrowed {
+        ins("488b95")
+        word(base)
+    }
+    memory_op(kind, store)
+    if indexed(id) {
+        let scale = index_scale(types[id])
+        if store { scale += 8 }
+        if borrowed {
+            byte(4)
+            byte(scale + 2)   // rdx + index * width
+            return
+        }
+        if base < 0 { byte(132) } else { byte(4) }
+        byte(scale + 5)       // rbp-relative or absolute with disp32
+    } else {
+        if base >= 268435456 { ins("0425") } else { ins("85") }
+    }
+    word(base)
+}
+
+// rax = buffer base, ecx = start index. Used by addresses and slices.
+fn advance_base(kind: i32) {
+    if kind > 10 {
+        ins("69c9")
+        word(element_bytes(kind))
+    }
+    ins("488d04")
+    byte(index_scale(kind) + 8)
 }
 
 fn utf8(c: i32) {
@@ -2218,7 +2250,7 @@ fn identifier() -> i32 {
 }
 
 fn array_length(kind: i32) -> i32 {
-    if kind != 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "expected i32 elements") }
+    if !integer(kind) && kind != 2 { problem(pos - 1, "E0121", "INVALID_BUFFER", "expected integer or bool elements") }
     let n = literal(1, false)
     if n < 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "empty buffer") }
     if n > 1048576 { problem(pos - 1, "E0121", "INVALID_BUFFER", "buffer length limit") }
@@ -2451,14 +2483,14 @@ fn global_binding() {
     if eat("[") {
         if immutable { problem(pos - 1, "E0121", "INVALID_BUFFER", "constant buffer") }
         lengths[id] = array_length(kind)
-        size = lengths[id] * 4
+        size = (lengths[id] * element_bytes(kind) + 3) / 4 * 4
     }
     if size > 268435456 - global_bytes { limit("global storage limit") }
     locations[id] = 268435456 + global_bytes
     global_bytes = global_bytes + size
     expect("=")
     if lengths[id] > 0 {
-        expect("0")
+        if kind == 2 { expect("false") } else { expect("0") }
     } else {
         if integer(kind) {
             let initial = literal(kind, eat("-"))
@@ -2484,7 +2516,7 @@ fn global_binding() {
                 pos = pos + 1
             }
         }
-        access(id, true)
+        access(id, kind, true)
     }
     end_line()
 }
@@ -2515,7 +2547,6 @@ fn signature() {
                 arg_types[arguments] = layout_type()
             }
             if arg_mode[arguments] != 0 {
-                if arg_mode[arguments] <= 2 && arg_types[arguments] != 1 { invalid_view(pos - 1, "expected i32 elements") }
                 arg_slots[id] = arg_slots[id] + 1
                 if diagnostic_level >= 2 { arg_slots[id] = arg_slots[id] + 1 }
             }
@@ -2941,7 +2972,7 @@ fn builtin_call(kind: i32, t: i32) -> i32 {
     if kind == 23 {
         need_string()
         let saved = loans
-        view_argument(0, 1)
+        view_argument(0, 1, 1)
         loans = saved
         expect(")")
         build_text()
@@ -3240,13 +3271,6 @@ fn element_bytes(kind: i32) -> i32 {
     if kind == 6 || kind == 8 { return 2 }
     if kind > 10 { return 4 * field_count[kind - 10] }
     return 4
-}
-
-// Stack slots and record fields are padded. A write through a narrow
-// address changes only the low bytes, so extend signed fields on reads.
-fn extend_narrow(kind: i32) {
-    if kind == 7 { ins("0fbec0") }
-    if kind == 8 { ins("0fbfc0") }
 }
 
 fn memory_error(t: i32, reason: str) {
@@ -3691,14 +3715,7 @@ fn take_address(t: i32, id: i32, mode: i32) -> i32 {
             buffer_length(id)
             ins("5929c850")    // rcx = offset, push length - offset
             buffer_base(id)
-            if kind > 10 {
-                ins("69c9")
-                word(field_count[kind - 10])
-            }
-            let stride = element_bytes(kind)
-            if stride == 1 { ins("488d0408") }
-            if stride == 2 { ins("488d0448") }
-            if stride >= 4 { ins("488d0488") }
+            advance_base(kind)
         } else {
             if lengths[id] <= -2 { pointer_error(t, "an address of a pointer cannot escape") }
             if at(".") { pointer_error(t, "select an element before taking a field address") }
@@ -3855,7 +3872,7 @@ fn slice_limit(t: i32, id: i32) {
     }
 }
 
-fn view_argument(target: i32, mode: i32) {
+fn view_argument(target: i32, mode: i32, wanted: i32) {
     if eat("mut") {
         if mode != 2 { invalid_view(pos - 1, "read-only view does not take mut") }
     } else {
@@ -3864,7 +3881,9 @@ fn view_argument(target: i32, mode: i32) {
     let t = identifier()
     let id = lookup(t)
     if lengths[id] == 0 { invalid_view(t, "expected an array or view") }
-    if types[id] != 1 { invalid_view(t, "view requires i32 elements") }
+    if types[id] != wanted {
+        report(t, "E0122", "INVALID_VIEW", "view element types do not match", type_name(wanted), type_name(types[id]))
+    }
     check_owner(id, t, false, true)
     if mode == 2 {
         if fixed[id] != 0 { invalid_view(t, "cannot borrow read-only storage for writing") }
@@ -3902,7 +3921,7 @@ fn view_argument(target: i32, mode: i32) {
         bounds_guard(start, id, 135, true)
         ins("29c850")           // push length = high - low
         buffer_base(id)
-        ins("488d0488")         // base + 4 * low
+        advance_base(wanted)
     } else {
         buffer_length(id)
         ins("50")
@@ -3990,7 +4009,7 @@ fn call(t: i32) -> i32 {
             if arg_mode[a] > 2 {
                 pointer_argument(id, arg_mode[a] - 2, arg_types[a])
             } else {
-                view_argument(id, arg_mode[a])
+                view_argument(id, arg_mode[a], arg_types[a])
             }
         }
         i = i + 1
@@ -4045,8 +4064,8 @@ fn subscript(id: i32, mode: i32, star: bool) -> i32 {
     if types[id] <= 10 { return types[id] }
     let layout = types[id] - 10
     if lengths[id] == 0 { constant(0) }
-    ins("69c0")               // element index to cell offset
-    word(field_count[layout])
+    ins("69c0")               // element index to byte offset
+    word(element_bytes(types[id]))
     if star || !at(".") {
         if lengths[id] == 0 {
             buffer_base(id)
@@ -4054,9 +4073,9 @@ fn subscript(id: i32, mode: i32, star: bool) -> i32 {
             if indirect(id) {
                 ins("488b8d")
                 word(locations[id])
-                ins("488d0481")
+                ins("488d0401")
             } else {
-                if locations[id] < 0 { ins("488d8485") } else { ins("488d0485") }
+                if locations[id] < 0 { ins("488d8405") } else { ins("488d0405") }
                 word(locations[id])
             }
         }
@@ -4065,7 +4084,7 @@ fn subscript(id: i32, mode: i32, star: bool) -> i32 {
     expect(".")
     let field = require_field(layout, identifier())
     ins("05")
-    word(field - field_start[layout])
+    word(4 * (field - field_start[layout]))
     return field_type[field]
 }
 
@@ -4091,9 +4110,9 @@ fn project(kind: i32) -> i32 {
     if kind <= 10 || !eat(".") { return kind }
     let layout = kind - 10
     let f = require_field(layout, identifier())
-    ins("8b80")
+    memory_op(field_type[f], false)
+    byte(128)
     word(4 * (f - field_start[layout]))
-    extend_narrow(field_type[f])
     return field_type[f]
 }
 
@@ -4188,6 +4207,9 @@ fn primary(hint: i32) -> i32 {
         if id <= globals { problem(t, "E0120", "INVALID_CONTRACT", "global in contract") }
         if id > globals + arity[current] { problem(t, "E0120", "INVALID_CONTRACT", "local in contract") }
     }
+    if predicate == 2 && lengths[id] < 0 && fixed[id] == 0 {
+        problem(t, "E0120", "INVALID_CONTRACT", "mutable view contents have no entry snapshot")
+    }
     if predicate == 2 && types[id] > 10 && lengths[id] == 0 && !star {
         ins("488b85")
         word(16 + 8 * (arg_slots[current] - arg_slot[arg_start[current] + id - globals - 1]))
@@ -4203,21 +4225,13 @@ fn primary(hint: i32) -> i32 {
     known = has_fact[id]
     fact = facts[id]
     if predicate == 2 { known = 0 }
-    if lengths[id] < 0 {
-        if predicate == 2 {
-            if fixed[id] == 0 { problem(t, "E0120", "INVALID_CONTRACT", "mutable view contents have no entry snapshot") }
-        }
-        access(id, false)
-        extend_narrow(value_kind)
-        return value_kind
-    }
-    if predicate == 2 {
-        ins("8b85")
+    if predicate == 2 && lengths[id] == 0 {
+        memory_op(value_kind, false)
+        byte(133)
         word(16 + 8 * (arg_slots[current] - arg_slot[arg_start[current] + id - globals - 1]))
     } else {
-        access(id, false)
+        access(id, value_kind, false)
     }
-    extend_narrow(value_kind)
     return value_kind
 }
 
@@ -4567,19 +4581,18 @@ fn local_binding() {
     if eat("[") {
         let n = array_length(annotation)
         expect("=")
-        expect("0")
+        if annotation == 2 { expect("false") } else { expect("0") }
         let buffer = bind(t, annotation)
         if immutable { fixed[buffer] = 1 }
         lengths[buffer] = n
         // Keep the frame aligned. Initialize on every execution, including
         // when this declaration is in the body of a loop.
-        frame = frame + (n + 1) / 2 * 8
-        if frame > 268435456 { limit("local storage limit") }
-        locations[buffer] = -frame
+        let cells = (n * element_bytes(annotation) + 3) / 4
+        locations[buffer] = reserve_cells(cells)
         ins("488dbd")
         word(-frame)
         ins("b9")
-        word(n)
+        word(cells)
         ins("31c0f3ab")            // xor eax,eax, rep stosd
         return
     }
@@ -4597,7 +4610,7 @@ fn local_binding() {
     remember(id)
     frame = frame + 8
     locations[id] = -frame
-    access(id, true)
+    access(id, kind, true)
 }
 
 fn compound() -> bool {
@@ -4630,8 +4643,7 @@ fn assign_or_call() {
         if compound() {
             let t_op = pos
             pos = pos + 1
-            access(id, false)
-            extend_narrow(kind)
+            access(id, kind, false)
             ins("50")
             require_type(typed(1, kind), kind)
             ins("89c158")
@@ -4644,7 +4656,7 @@ fn assign_or_call() {
             require_type(typed(1, kind), kind)
         }
         if indexed(id) { ins("59") } else { remember(id) }
-        access(id, true)
+        access(id, kind, true)
         locked[id] -= 1
     }
 }
@@ -4688,12 +4700,12 @@ fn counted_loop() {
     ins("8985")
     word(upper)
     ins("58")
-    access(index, true)
+    access(index, 1, true)
     ins("eb06")                // first iteration skips the increment
     let repeat = pc
     ins("ff85")                // inc only after index < exclusive upper
     word(locations[index])
-    access(index, false)
+    access(index, 1, false)
     ins("3b85")
     word(upper)
     ins("0f8d")                // signed jge past the body
@@ -4871,10 +4883,10 @@ fn compile_function(id: i32) {
                 locations[param] = local_copy(types[param])
             } else {
                 if lengths[param] == 0 {
-                    access(param, false)
+                    access(param, types[param], false)
                     frame = frame + 8
                     locations[param] = -frame
-                    access(param, true)
+                    access(param, types[param], true)
                 }
             }
             i = i + 1

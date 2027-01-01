@@ -25,7 +25,7 @@ fn copy_first(dst: ptr<i32>, src: ptr<const i32>) {
 }
 ```
 
-For two independent variables, use `copy_first(&mut a, &b)`. For existing pointers, use `copy_first(mut dst, src)`. A pointer to `i32` can also supply a [checked view](reviewable-code.md#checked-views-in-the-standalone-compiler). A writable borrow must be exclusive for the call. The compiler tracks the original storage through aliases, including indirect calls that reach a global by name.
+For two independent variables, use `copy_first(&mut a, &b)`. For existing pointers, use `copy_first(mut dst, src)`. A typed pointer can also supply a matching [checked view](reviewable-code.md#checked-views-in-the-standalone-compiler). A writable borrow must be exclusive for the call. The compiler tracks the original storage through aliases, including indirect calls that reach a global by name.
 
 Borrowed pointers are scoped, non-null addresses. Each binding keeps its original target. The compiler rejects copying or rebinding a pointer, returning it, storing it in a record or global, or creating it from an integer. A callee can forward a borrow during the call. A contract can test a pointer parameter's length. The native representation carries an address and an element count, plus a source descriptor for D2. This layout is internal to the compiler.
 
@@ -75,7 +75,7 @@ The [Linux x86-64 implementation](https://man7.org/linux/man-pages/man2/mmap.2.h
 | `str`, `char` | 4 | Explicit value required |
 | Record | 4 per field in declaration order | Explicit value required |
 
-Use `malloc(bytes, initial)` for a fill value. The compiler evaluates it once and copies it into each element. For example, `malloc(2 * sizeof(Row), Row { id: 1 })` creates two independent records. Strings and characters occupy an internal reference to immutable data. The size of an element describes heap stride. Local slots and individual record fields may include padding.
+Use `malloc(bytes, initial)` for a fill value. The compiler evaluates it once and copies it into each element. For example, `malloc(2 * sizeof(Row), Row { id: 1 })` creates two independent records. Strings and characters occupy an internal reference to immutable data. Array elements on the stack, in global storage and on the heap use the same stride. Local slots and individual record fields may include padding.
 
 ### Ownership and cleanup
 
@@ -86,7 +86,7 @@ Use `malloc(bytes, initial)` for a fill value. The compiler evaluates it once an
 
 ## Growing an allocation
 
-`realloc(mut p, bytes)` changes an owner's capacity and returns a `bool`. Use it in an `unsafe` block. The [growing input example](../examples/grow.plek) doubles its allocation as it reads. It passes only the used prefix to a function taking a `view i32`.
+`realloc(mut p, bytes)` changes an owner's capacity and returns a `bool`. Use it in an `unsafe` block. The [growing input example](../examples/grow.plek) doubles its allocation as it reads. It passes only the used prefix to a function taking a `view u8`.
 
 ```sh
 printf '1234\n' | ./plekc run examples/grow.plek

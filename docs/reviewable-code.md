@@ -34,7 +34,7 @@ fn main() {
 }
 ```
 
-[Checked views](https://github.com/XRedMzK/cplek/issues/55) carry a length. Read-only access is the default. Mutation must be explicit in both the parameter and argument. A view can be forwarded to another call but cannot be stored, returned or captured. Only i32 elements are currently supported. The [sorting example](../examples/views.plek) mutates a subrange without copying it.
+[Checked views](https://github.com/XRedMzK/cplek/issues/55) carry a length. Read-only access is the default. Mutation must be explicit in both the parameter and argument. A view can be forwarded to another call but cannot be stored, returned or captured. The element type must match exactly, including integer width, signedness and record identity. Fixed arrays accept integers initialized with `0`, booleans initialized with `false` and records initialized with a complete value. A view can also borrow a typed heap buffer. The [sorting example](../examples/views.plek) mutates a subrange without copying it.
 
 - A whole array or view can be passed by name. A slice requires both bounds and checks `0 <= start <= end <= len(array)`. Empty slices are valid, including at the end of the array.
 - A call that borrows the same array multiple times can only read it. This applies even to disjoint slices. E0122 identifies invalid views. E0123 identifies conflicting access.
@@ -75,7 +75,7 @@ fn freeze(item: Symbol) -> Symbol
 
 In `let saved = freeze(symbols[2])`, the function receives a copy. Changing `item` leaves `symbols[2]` intact. The call returns an independent value. Read a field directly with `freeze(symbols[2]).fixed`. A postcondition sees the original argument and the returned value. Arguments are evaluated left to right, so a later argument can change a global without changing an earlier copy. The [executable tests](../tests/programs/record-values.plek) cover these guarantees with recursion, views and array elements.
 
-Each field occupies one four-byte cell in declaration order on the native target. String and character cells refer to immutable process-lifetime data. The compiler reserves space for local copies and return storage in stack frames checked against the byte budget. Global initializers still require explicit constructors with literal fields. Nested record fields and views of record arrays remain open.
+Each field occupies one four-byte cell in declaration order on the native target. String and character cells refer to immutable process-lifetime data. The compiler reserves space for local copies and return storage in stack frames checked against the byte budget. Global initializers still require explicit constructors with literal fields. A [view of records](../tests/programs/typed-views.plek) borrows consecutive complete rows. Assigning a row copies its value. Nested record fields remain open.
 
 ## Public API check
 
