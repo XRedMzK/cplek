@@ -7,11 +7,23 @@
 
 C Plek is a compiled language for AI-written, human-reviewed code. Its compiler, `plekc`, reports errors with stable identifiers, source locations and suggested fixes. When arithmetic overflows, an agent can read the operands, the exact mathematical result and the limits of the destination type from a single JSON object.
 
-The full compiler is written in **C23**. Its [direct native backend](docs/bootstrap.md) can build the bootstrap subset for Linux x86-64 without a C toolchain or libc in the generated program.
+**[The bootstrap compiler](bootstrap/plekc.plek) is written in C Plek.** On Linux x86-64, `plekc-native` compiles its own source and other programs in the same subset directly to static ELF. The full compiler, `plekc`, retains the C23 implementation, broader language support and structured diagnostics.
 
 **[Simple Outside, Engineered Inside](docs/optimization.md)** is a C Plek design principle. Write `a / 8` to express division. The compiler may choose a faster calculation if it preserves the language guarantees and lets you inspect the transformation.
 
 ## Quick start
+
+For a self-contained start, extract the [Linux x86-64 release](https://github.com/XRedMzK/cplek/releases/tag/v0.4.0) and run these commands inside it.
+
+```sh
+./plekc-native < examples/bootstrap.plek > answer
+chmod +x answer
+./answer
+```
+
+The answer is `42`. To rebuild the compiler itself, run `./plekc-native < bootstrap/plekc.plek > rebuilt` and compare the files with `cmp plekc-native rebuilt`. See [Bootstrapping](docs/bootstrap.md) for the subset, seed selection and reproducibility checks.
+
+### Build the full compiler
 
 You need Git, Make and a C23 compiler with `#embed` and `_BitInt(257)`. The tested setup is Linux x86-64 with Clang 21. You can also build `plekc` itself with `make CC=gcc` using GCC 15. The default backend requires `clang` on your `PATH`.
 
@@ -43,7 +55,7 @@ The [definition of @float](lib/st-numeric.plek) explicitly allows conversion fro
 ./examples/main
 ```
 
-For an example of direct compilation, run `./plekc run examples/bootstrap.plek --backend=native`. It prints `42`. See [Bootstrapping](docs/bootstrap.md) for the subset and runtime diagnostics.
+The full compiler can also build the bootstrap subset with `./plekc run examples/bootstrap.plek --backend=native`. Run `make bootstrap` to produce `build/plekc-native` and verify two successive self-builds.
 
 ## Diagnostics for agents
 
