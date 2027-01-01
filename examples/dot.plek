@@ -1,0 +1,27 @@
+#import from [standard] *
+#import from "../lib/vector.plek" *
+
+// Five elements use full groups followed by one scalar product.
+// Both views start one element past an aligned address.
+fn main() {
+    let a: fp32[6] align(16) = 0
+    let b: fp32[6] align(16) = 0
+    let x: fp64[6] align(16) = 0
+    let y: fp64[6] align(16) = 0
+    for i in 1..6 {
+        b[i] = 1.0
+        y[i] = 1.0
+    }
+    a[1] = 1e8
+    a[2] = 1.0
+    a[3] = -1e8
+    a[4] = 1.0
+    a[5] = 1.0
+    x[1] = 1e17
+    x[2] = 1.0
+    x[3] = -1e17
+    x[4] = 3.0
+    x[5] = 7.0
+    print(dot_fp32(a[1..6], b[1..6]))
+    print(dot_fp64(x[1..6], y[1..6]))
+}

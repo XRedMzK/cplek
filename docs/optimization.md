@@ -53,6 +53,26 @@ For tools, `--format=json` returns `target` and an `optimizations` array. Each e
 
 For a bounds rule, `type` describes the index. This report follows the idea of [serialized optimization remarks](https://llvm.org/docs/Remarks.html) and includes bytes from the finished native image.
 
+## Ordered dot products
+
+The [vector library](../lib/vector.plek) uses the same loop for both widths.
+
+```c
+fn dot_fp32(a: view fp32, b: view fp32) -> fp32
+    requires len(a) == len(b)
+{
+    let total: fp32 = 0.0
+    for i in 0..len(a) { total += a[i] * b[i] }
+    return total
+}
+```
+
+Run `./plekc explain examples/dot.plek`. The rule `ordered_dot_product` emits [`mulps`](https://www.felixcloutier.com/x86/mulps) for four binary32 products or [`mulpd`](https://www.felixcloutier.com/x86/mulpd) for two binary64 products. It applies to this loop form regardless of function name. Both inputs must be read-only views of the same width, with equal lengths established by an executed `requires` clause or by using the same view twice. The sum must be an ordinary writable local scalar of that width. The body must consist of the one update with the indicated indices. Other bodies keep the scalar implementation.
+
+The packed loop uses unaligned loads for complete groups only. For `n` inputs and `w` lanes, it processes `n - n % w` elements. The original loop finishes the tail and handles all inputs shorter than a group. The JSON report gives `lanes`, `accumulation`, the instruction bytes of the packed loop and its position in the executable. A scalar tail can have a separate bounds report.
+
+[Reordering sums can change floating-point results](https://llvm.org/docs/Vectorizers.html#reductions). Each product rounds at the declared width. Each addition runs in the original order, without contraction or a tree reduction. The [example](../examples/dot.plek) starts at an unaligned element and includes cancellation and a one-element tail. It prints `2.0` and `10.0`. [Tests](../tests/simd.plek) compare the instruction bytes with the executable and check empty, aliased and shifted views, nonzero starting sums and scalar fallbacks.
+
 ## Proposed user-defined rules
 
 The following sketch shows how a developer or an AI agent could propose a transformation. The [shift expression](integers.md#bitwise-operations) is executable. The `optimization` block remains a design proposal.

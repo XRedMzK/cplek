@@ -29,7 +29,7 @@ Conversion rounds directly to the target width, nearest with ties to even. For e
 
 ## Operations
 
-- `+`, `-`, `*`, `/` and `sqrt(x)` execute in the declared format using scalar SSE2. Each step rounds independently. Expressions retain source order and multiply-add pairs stay separate. Compound assignments follow the same rules. Unary minus flips the sign bit. Remainder and bitwise operators require integers.
+- `+`, `-`, `*`, `/` and `sqrt(x)` execute in the declared format using SSE2, including [packed products](optimization.md#ordered-dot-products) for eligible loops. Each step rounds independently. Expressions retain source order and multiply-add pairs stay separate. Compound assignments follow the same rules. Unary minus flips the sign bit. Remainder and bitwise operators require integers.
 - [IEEE arithmetic](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_math.html) includes gradual underflow, positive and negative zero, infinities and NaNs. Arithmetic overflow produces an infinity. `1.0 / -0.0` gives negative infinity. `0.0 / 0.0` and `sqrt(-1.0)` produce NaN. Use `is_finite`, `is_infinite` and `is_nan` to check results or constrain inputs.
 - The two zeros compare equal. With a NaN on either side, only `!=` is true. This includes comparisons of a NaN with itself. No arithmetic NaN payload is promised.
 - `fp_bits(x)` returns a `u32` or `u64` of the same width. `fp32_from_bits` and `fp64_from_bits` preserve the exact bit pattern, including signed zeros and NaN payloads. Run [the bit example](../examples/fp-bits.plek) with `./plekc run examples/fp-bits.plek`.
@@ -51,6 +51,8 @@ The native formatter uses the [rounding intervals described by Burger and Dybvig
 The compiler builds the formatter once per executable that prints floats. Its C Plek source lives in a private unit within [the compiler](../bootstrap/plekc.plek). The formatter uses bounded stack arrays and normal C Plek checks. No external files, locale or foreign library are needed.
 
 ## Vector operations
+
+Inspect the [ordered SIMD loop](optimization.md#ordered-dot-products) with `./plekc explain examples/dot.plek`. The public vector API and its preconditions are unchanged.
 
 Run `./plekc run examples/neuron.plek` for a single weighted sum and `./plekc run examples/dense.plek` for two rows. Both examples print `1.25` and `0.0`. The [vector module](../lib/vector.plek) exports functions for both widths. See the [API snapshot](../api/vector.api).
 

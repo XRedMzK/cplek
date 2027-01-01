@@ -239,6 +239,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Ordered SIMD dot products.** [The packed loop](docs/optimization.md#ordered-dot-products) preserves the precision and order of the library's scalar additions and handles incomplete groups.
+- [ ] **Loop representation.** Matching a fixed token sequence makes an extra pair of parentheses prevent SIMD selection. Capture typed loop operations, argument provenance and effects once. Preserve source ranges and reject changes to the evaluation order.
+
 - [x] **Inspectable optimizations.** [`plekc explain`](docs/optimization.md) reports applied shifts and elided bounds checks with proof conditions and ELF offsets.
 - [ ] **Report storage.** Optimization records need space only for `explain`. A growable array of records owned by a compiler session would avoid a fixed global capacity and keep the normal build independent of the report size.
 

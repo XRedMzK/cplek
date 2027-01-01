@@ -1,0 +1,153 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+#import from [diagnostics] *
+#import from [instructions] *
+#import from "../lib/vector.plek" *
+
+private fn square_sum(a: view fp32) -> fp32 {
+    let v: fp32 = 1.5
+    for k in 0..len(a) { v += a[k] * a[k] }
+    return v
+}
+
+private fn reversed_contract(a: view fp64, b: view fp64) -> fp64
+    requires len(a) < 20
+    requires len(b) == len(a)
+{
+    let v: fp64 = -0.5
+    for k in 0..len(a) { v += a[k] * b[k] }
+    return v
+}
+
+private fn compare_groups() {
+    begin("packed dot product, unaligned views, nonzero accumulator and scalar tail")
+    let a: fp32[20] align(16) = 0
+    let b: fp64[20] align(16) = 0
+    for i in 0..20 {
+        a[i] = fp32(i - 10)
+        b[i] = fp64(i - 10)
+    }
+    for start in 0..4 {
+        for n in 0..17 {
+            let end = start + n
+            let sum = 0
+            for i in start..end { sum += (i - 10) * (i - 10) }
+            check(dot_fp32(a[start..end], a[start..end]) == fp32(sum), "fp32")
+            check(dot_fp64(b[start..end], b[start..end]) == fp64(sum), "fp64")
+            check(square_sum(a[start..end]) == fp32(sum) + 1.5, "same input and nonzero initial value")
+            check(reversed_contract(b[start..end], b[start..end]) == fp64(sum) - 0.5, "second clause")
+        }
+    }
+}
+
+private fn check_encoding(item: i32) {
+    let offset = numeric(field(item, "elf_offset"))
+    let code = field(item, "bytes")
+    let n = count[code] / 2
+    check(n > 50 && n * 2 == count[code] && offset >= 176 && offset + n <= size, "valid packed loop span")
+    for i in 0..n {
+        let start = jstart[code] + i * 2
+        let hi = hex_digit(pool[start])
+        let lo = hex_digit(pool[start + 1])
+        check(hi >= 0 && lo >= 0 && 16 * hi + lo == bytes[offset + i], "packed loop matches executable")
+    }
+}
+
+private fn packed_instructions() {
+    begin("reported multiply, lane order and final image")
+    let path = "examples/dot.plek"
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument(path)
+        run("empty", 0)
+        expect_file("out", "2.0\n10.0\n")
+        expect_file("err", "")
+    }
+    detailed_flags()
+    argument("explain")
+    argument(path)
+    run("empty", 0)
+    expect_file("err", "")
+    read_report("out")
+    detailed_flags()
+    argument("build")
+    argument(path)
+    argument("-o")
+    argument("packed")
+    run("empty", 0)
+    load("packed")
+    instruction_count("0f100c860f1014870f59ca", 1)
+    instruction_count("660f100cc6660f1014c7660f59ca", 1)
+    instruction_count("660f73d904f30f58c1", 3)
+    instruction_count("660f73d908f20f58c1", 1)
+    let item = head[field(report, "optimizations")]
+    let singles = 0
+    let doubles = 0
+    while item != 0 {
+        if scalar_is(field(item, "rule"), "ordered_dot_product") {
+            expect_field(item, "accumulation", "source_order")
+            expect_field(item, "source", "for i in 0..len(a) { total += a[i] * b[i] }")
+            if scalar_is(field(item, "type"), "fp32") {
+                expect_field(item, "replacement", "mulps")
+                expect_field(item, "lanes", "4")
+                singles += 1
+            } else {
+                expect_field(item, "type", "fp64")
+                expect_field(item, "replacement", "mulpd")
+                expect_field(item, "lanes", "2")
+                doubles += 1
+            }
+            check_encoding(item)
+        }
+        item = link[item]
+    }
+    check(singles == 1 && doubles == 1, "one reported loop per width")
+}
+
+private fn fallback(src: str) {
+    save("fallback.plek", src)
+    detailed_flags()
+    argument("explain")
+    argument("fallback.plek")
+    run("empty", 0)
+    expect_file("err", "")
+    load("out")
+    excludes("ordered_dot_product")
+    inspect_image(src)
+    instruction_count("0f100c860f1014870f59ca", 0)
+}
+
+private fn retain_checks() {
+    begin("unproved lengths, writable operands and additional effects stay scalar")
+    fallback("#import from [standard] *\nfn f(a:view fp32,b:view fp32) requires len(a)==len(b)||len(b)==0 {let s:fp32=0\nfor i in 0..len(a){s+=a[i]*b[i]}}\nfn main(){let a:fp32[4]=0\nf(a,a[4..4])}")
+    detailed_flags()
+    argument("run")
+    argument("fallback.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0204")
+    expect("index", "0")
+    expect("length", "0")
+    fallback("#import from [standard] *\nfn f(a:view fp32,b:view fp32){let s:fp32=0\nfor i in 0..len(a){s+=a[i]*b[i]}}\nfn main(){}")
+    fallback("#import from [standard] *\nfn f(a:mut view fp32,b:view fp32) requires len(a)==len(b) {let s:fp32=0\nfor i in 0..len(a){s+=a[i]*b[i]}}\nfn main(){}")
+    fallback("#import from [standard] *\nfn f(a:view fp32,b:view fp32) requires len(a)==len(b) {let volatile s:fp32=0\nfor i in 0..len(a){s+=a[i]*b[i]}}\nfn main(){}")
+    fallback("#import from [standard] *\nfn f(a:view fp32,b:view fp32) requires len(a)==len(b) {let s:fp32=0\nfor i in 0..len(a){s+=a[i]*b[i]\nprint(s)}}\nfn main(){}")
+    save("contract.plek", "#import from [standard] *\n#import from \"lib/vector.plek\" *\nfn main(){let a:fp32[4]=0\nprint(dot_fp32(a,a[0..3]))}")
+    argument("./plekc")
+    argument("run")
+    argument("contract.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", "E0401\n")
+}
+
+fn simd_tests() {
+    compare_groups()
+    packed_instructions()
+    retain_checks()
+}
