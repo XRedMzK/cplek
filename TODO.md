@@ -240,6 +240,10 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Checked outcomes.** [The compiler](docs/results.md) rejects missed `Ok` or `Err` arms and tracks local results across joins, early returns, loop exits and forwarding.
+- [ ] **Flow diagnostics.** A lost result on just one arm of an `if` points to the binding and the scope exit. Record a witness path so the user can see which arm missed the obligation without tracing both sides manually.
+- [ ] **Sparse flow tracking.** The current compiler reserves two 129 × 4,097 boolean tables for branch joins. Benchmark a list of live obligations against this baseline before lifting source and nesting limits.
+
 - [x] **Native tagged unions.** [The storage tests](tests/unions.plek) exercise nested alternatives, record payloads, checked binding and relocation. The active member is explicit. Untagged C-compatible unions still need a separate foreign layout and access policy.
 - [ ] **Nested aggregate fields.** A union can carry a record, but `record Job { reply: Reply }` cannot yet contain the union. Unify field layout, deep projection and checked assignment before replacing the compiler's parallel metadata tables.
 - [ ] **Reserved names.** A numeric helper named `convert` in the union tests failed even though the old type-object syntax is gone. Audit unused reserved words and include the actual keyword and a rename hint in diagnostics.

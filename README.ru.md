@@ -40,6 +40,7 @@ make test
 - [`switch`](examples/switch.plek) проверяет полноту веток для перечислений, `bool` и целых чисел. В D1 и D2 компилятор перечисляет пропущенные варианты.
 - [Перечисления](docs/enums.md) задают именованные варианты с проверяемыми кодами `i32`. Запустите `./plekc run examples/enums.plek` или посмотрите коды через `./plekc api examples/enums.plek`.
 - [Объединения с меткой](docs/unions.md) хранят один активный вариант. Его данные доступны в соответствующей ветке `switch`. Запуск примера — `./plekc run examples/unions.plek`.
+- [Типизированный результат](docs/results.md) `T or E` требует разобрать `Ok` и `Err` или вернуть обе возможности вызывающему коду. Пример деления с обработкой ошибок — `./plekc run examples/results.plek`.
 - [Записи и массивы записей](docs/reviewable-code.md#records-by-value) с именованными полями. Функции принимают и возвращают записи по значению. Для размещения полей по правилам System V есть [`repr(C)`](docs/layout.md). Команда `./plekc api examples/layout.plek --format=json` показывает смещения полей.
 - [Внешние функции](docs/ffi.md) объявляются через `extern` и вызываются в `unsafe`. На системе с glibc попробуйте [возврат записи](examples/ffi-records.plek) или `./plekc run examples/ffi-sort.plek` для сортировки через `qsort` с компаратором на C|. Сам компилятор остаётся статическим.
 - [Библиотека для работы с текстом](docs/text.md) читает строки, собирает текст и разбирает целые числа. Попробуйте `printf '42\n' | ./plekc run examples/input.plek`.

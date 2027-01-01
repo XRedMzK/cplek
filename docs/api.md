@@ -19,6 +19,8 @@ For [enum declarations](enums.md), the text signature lists every code in decima
 
 A [tagged union](unions.md) signature retains its alternative order and payload types. `layout.representation` is `"tagged"`. Inspect `tag_type`, `tag_offset` and `alternatives` for the ordinal tags and shared payload offsets. Empty alternatives have only a name and a tag.
 
+A [checked return](results.md) retains the full `T or E` pair in text. JSON also includes `outcome.must_handle` and `outcome.layout` so a caller can inspect both alternative payloads without parsing the signature.
+
 For `./plekc api examples/contracts.plek` the text form is
 
 ```c

@@ -1,0 +1,176 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [schema] *
+#import from [rejections] *
+
+private enum Fault { Empty, Negative }
+private record Issue { cause: Fault, input: i64 }
+private union Sample { Number: u64, None }
+private var calls: i32 = 0
+
+private fn classify(n: i64) -> Sample or Issue
+    ensures is_variant(result, Ok) == (n >= 0)
+{
+    calls += 1
+    if n < 0 { return Err(Issue { cause: Fault.Negative, input: n }) }
+    if n == 0 { return Ok(Sample.None) }
+    return Ok(Sample.Number(u64(n)))
+}
+
+private fn repeat(n: i64, levels: i32) -> Sample or Issue {
+    if levels > 0 { return repeat(n, levels - 1) }
+    let outcome: Sample or Issue = classify(n)
+    return outcome
+}
+
+private fn consume(n: i64) -> i64 {
+    switch repeat(n, 2) {
+        case Ok(value) {
+            switch value {
+                case Sample.None { return 0 }
+                case Sample.Number(v) { return i64(v) }
+            }
+        }
+        case Err(e) {
+            check(e.cause == Fault.Negative, "typed error record")
+            return e.input
+        }
+    }
+}
+
+private fn equal_types(ok: bool) -> i32 or i32 {
+    if ok { return Ok(-1) }
+    return Err(-1)
+}
+
+private fn both_paths(flag: bool) -> i32 {
+    let a = equal_types(flag)
+    let b = equal_types(!flag)
+    if flag {
+        switch a {
+            case Ok(_) {}
+            case Err(_) { fail("unexpected error") }
+        }
+    } else {
+        switch a {
+            case Ok(_) { fail("unexpected success") }
+            case Err(_) {}
+        }
+    }
+    let out = 0
+    do {
+        switch b {
+            case Ok(n) {
+                out = n
+                continue
+            }
+            case Err(e) {
+                out = e + 2
+                break
+            }
+        }
+        break
+    } while false
+    return out
+}
+
+private fn expect_failure(body: str, code: str) {
+    let fd = writer("bad-outcome.plek")
+    write_text(fd, "#import from [standard] *\n#import from [producer] *\nfn main(){\n")
+    write_text(fd, body)
+    write_text(fd, "\n}")
+    close_file(fd)
+    detailed_flags()
+    argument("check")
+    argument("bad-outcome.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", code)
+}
+
+private fn lost(body: str, context: str, row: str) {
+    expect_failure(body, "E0140")
+    expect("error", "UNHANDLED_RESULT")
+    expect("handling_context", context)
+    expect_field(field(report, "handling_site"), "line", row)
+    expect("union", "i32 or Problem")
+    let origin = field(report, "union_declaration")
+    expect_field(origin, "file", "producer.plek")
+    position(origin, "2", "18")
+    let names = head[field(report, "alternatives")]
+    expect_field(names, "name", "Ok")
+    expect_field(names, "type", "i32")
+    expect_field(link[names], "name", "Err")
+    expect_field(link[names], "type", "Problem")
+    missing("handling_context")
+    missing("handling_site")
+}
+
+fn outcome_tests() {
+    begin("checked returns, forwarding, nested values, contracts and ownership of a result")
+    check(consume(0) == 0, "empty success payload")
+    check(consume(9223372036854775807) == 9223372036854775807, "wide success")
+    check(consume(-9223372036854775808) == -9223372036854775808, "wide error")
+    check(calls == 3, "one evaluation per return chain")
+    check(both_paths(true) == 1 && both_paths(false) == -1, "same type and bits, different alternatives")
+    argument("./plekc")
+    argument("run")
+    argument("examples/results.plek")
+    run("empty", 0)
+    expect_file("out", "DivisionError.Zero\nDivisionError.Overflow\n-1\n")
+    expect_file("err", "")
+    save("producer.plek", "enum Problem { Invalid }\nfn load() -> i32 or Problem {return Ok(-1)}")
+    save("forward.plek", "#import from [standard] *\n#import from [producer] *\nfn proxy() -> i32 or Problem {return load()}\nfn main(){let x=proxy()\nlet y=x\nswitch y {case Ok(n) {print(n)} case Err(e) {print(e)}}}")
+    argument("./plekc")
+    argument("run")
+    argument("forward.plek")
+    run("empty", 0)
+    expect_file("out", "-1\n")
+    expect_file("err", "")
+
+    begin("an outcome must be handled along every exiting control path")
+    lost("load()", "discard", "4")
+    lost("let x=load()", "scope_end", "5")
+    position(report, "4", "5")
+    lost("let x=load()\nif true {return}\nswitch x {case Ok(_) {} case Err(_) {}}", "return", "5")
+    lost("let x=load()\nif true {switch x {case Ok(_){} case Err(_){}}}", "scope_end", "6")
+    lost("let x=load()\nif true {switch x {case Ok(_){} case Err(_){}}} else {}", "scope_end", "6")
+    lost("let x=load()\nwhile true {switch x {case Ok(_){} case Err(_){}}\nbreak}", "scope_end", "7")
+    lost("let x=load()\nfor i in 0..1 {switch x {case Ok(_){} case Err(_){}}}", "scope_end", "6")
+    lost("do {let x=load()\ncontinue} while false", "continue", "5")
+    lost("while true {let x=load()\nswitch true {case false {break} case true {continue}}\nbreak}", "continue", "5")
+    lost("switch true {case true {let x=load()\nbreak} case false {}}", "break", "5")
+    lost("let x=load()\nswitch true {case true {break} case false {switch x {case Ok(_){} case Err(_){}}}}", "scope_end", "6")
+    lost("let x=load()\ndo {if true {break}\nswitch x {case Ok(_){} case Err(_){}}} while false", "scope_end", "7")
+    lost("let x=load()\ndo {if true {continue}\nswitch x {case Ok(_){} case Err(_){}}} while false", "scope_end", "7")
+    lost("let x=load()\nlet y=load()\nswitch y {case Ok(_){} case Err(_){}}", "scope_end", "7")
+    lost("let x=load()\nlet y=x", "scope_end", "6")
+    lost("let flag=is_variant(load(),Ok)", "tag_test", "4")
+
+    begin("result types are distinct from both payloads")
+    expect_failure("let n:i32=load()", "E0102")
+    expect("received", "i32 or Problem")
+    expect_failure("let n:u64 or Problem=load()", "E0102")
+    expect("expected", "u64 or Problem")
+    expect_failure("switch load(){case Ok(n){}}", "E0135")
+    check(scalar_is(head[field(report, "missing")], "Err"), "names error branch")
+    expect_failure("switch load(){case Err(e){}}", "E0135")
+    check(scalar_is(head[field(report, "missing")], "Ok"), "names success branch")
+    expect_failure("switch load(){case Ok(_){} default{}}", "E0138")
+    expect_failure("switch load(){case No(n){} case Ok(_){}}", "E0139")
+    expect_failure("let x=load()\nx=load()", "E0106")
+    expect_failure("let x=load()\nlet p=&x", "E0127")
+    expect_failure("let n=load().Ok", "E0138")
+    expect_failure("let x=load()\nlet y=x+1", "E0102")
+    must_reject("fn f()->i32 or i8{return 0} fn main(){}", "E0102")
+    must_reject("fn f()->i32 or i8{return Err(128)} fn main(){}", "E0201")
+    must_reject("fn f()->u8 or i8{return Ok(256)} fn main(){}", "E0201")
+    must_reject("fn f()->i32 or i8{return Ok(0)} fn g()->i32 or u8{return f()} fn main(){}", "E0102")
+    must_reject("fn f()->i32 or i8{return Ok(0)} fn g()->u32 or i8{return f()} fn main(){}", "E0102")
+    must_reject("fn f()->i32 or i8{return Ok(0)} fn g()->i32{return f()} fn main(){}", "E0102")
+    must_reject("extern \"a.so\" fn use()->i32 or i8\nfn main(){}", "E0131")
+}
