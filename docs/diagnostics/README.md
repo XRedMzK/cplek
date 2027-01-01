@@ -31,6 +31,8 @@ Check for `operands` before using arithmetic details. The checker can reject an 
 
 Ignore unfamiliar fields, including those inside `sources`. For an unknown error, show its location and identifiers along with any available explanation. Keep the original report when forwarding it to another tool.
 
+The current compiler reports a single position. The [source range proposal](source-ranges.md) describes how editors could highlight complete tokens while preserving these coordinates.
+
 ## Maintaining the examples
 
 `make test` runs the compiler on both inputs at all three levels and compares the parsed reports with the six files above. With Python's `jsonschema` package and Draft 2020-12 support it also checks the schema itself, validates the examples and tests malformed reports. CI runs both checks.
