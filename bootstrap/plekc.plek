@@ -32,6 +32,13 @@ var depth: i32 = 0
 // Each symbol has a name token, type, optional buffer length and an address.
 // Type IDs are 0 void, 1 i32, 2 bool, 3 str, 4 u32, 5 u8, 6 u16,
 // 7 i8, 8 i16 and 9 char. char points to a single-scalar string.
+var field_start: i32[4097] = 0
+var field_count: i32[4097] = 0
+var field_token: i32[4096] = 0
+var field_type: i32[4096] = 0
+var initialized: i32[4096] = 0
+var fields: i32 = 0
+var field_problem: i32 = 0
 var names: i32[4097] = 0
 var types: i32[4097] = 0
 var lengths: i32[4097] = 0
@@ -231,6 +238,14 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
         message(tag)
         message(" - ")
         message(reason)
+        if field_problem != 0 {
+            message(" ")
+            let i = first[field_problem]
+            while i < last[field_problem] {
+                diagnostic_byte(source[i])
+                i = i + 1
+            }
+        }
         if str_len(expected) > 0 {
             message(" Expected ")
             message(expected)
@@ -253,6 +268,10 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 json_string(expected)
                 next_key("received")
                 if str_len(received) > 0 { json_string(received) } else { token_text(t) }
+            }
+            if field_problem != 0 {
+                next_key("field")
+                token_text(field_problem)
             }
             if previous_name != 0 {
                 next_key("previous_declaration")
@@ -1059,7 +1078,7 @@ fn access(id: i32, store: bool) {
         return
     }
     if store { ins("89") } else { ins("8b") }
-    if lengths[id] > 0 {
+    if indexed(id) {
         if locations[id] < 0 {
             if store { ins("848d") } else { ins("8485") }
         } else {
@@ -1367,6 +1386,7 @@ fn reserved() -> bool {
     if at("len") { return true }
     if at("mut") { return true }
     if at("view") { return true }
+    if at("record") { return true }
     if at("if") { return true }
     if at("else") { return true }
     if number_type(pos) != 0 { return true }
@@ -1397,13 +1417,190 @@ fn array_length(kind: i32) -> i32 {
     return n
 }
 
+// Record types use IDs above the scalar range. Layouts are nominal and
+// store one four-byte cell per field, including checked narrow integers.
+fn layout_type() -> i32 {
+    let id = find(pos)
+    if field_count[id] != 0 {
+        pos = pos + 1
+        return 10 + id
+    }
+    return read_type()
+}
+
+fn field_index(layout: i32, t: i32) -> i32 {
+    let i = field_start[layout]
+    while i < field_start[layout] + field_count[layout] {
+        if same(t, field_token[i]) { return i }
+        i = i + 1
+    }
+    return -1
+}
+
+fn field_end() {
+    if eat(",") { return }
+    end_line()
+}
+
+fn record_declaration() {
+    let t = identifier()
+    let id = bind(t, 0)
+    field_start[id] = fields
+    expect("{")
+    while at("}") == false {
+        if fields >= 4096 { limit("record field limit") }
+        let name = identifier()
+        let old = field_index(id, name)
+        if old >= 0 {
+            previous_name = field_token[old]
+            problem(name, "E0103", "DUPLICATE_NAME", "duplicate record field")
+        }
+        expect(":")
+        field_type[fields] = read_type()
+        field_token[fields] = name
+        fields = fields + 1
+        field_count[id] = field_count[id] + 1
+        field_end()
+    }
+    if field_count[id] == 0 { problem(t, "E0124", "INVALID_RECORD", "empty record") }
+    expect("}")
+}
+
+fn require_field(layout: i32, t: i32) -> i32 {
+    let f = field_index(layout, t)
+    if f < 0 {
+        field_problem = t
+        problem(t, "E0125", "UNKNOWN_FIELD", "unknown record field")
+    }
+    return f
+}
+
+fn global_field(kind: i32) {
+    if integer(kind) {
+        constant(literal(kind, eat("-")))
+        return
+    }
+    if kind == 2 {
+        if eat("true") { constant(1) } else {
+            expect("false")
+            constant(0)
+        }
+        return
+    }
+    if kind == 3 {
+        if source[first[pos]] != 34 { syntax("a string literal") }
+    } else {
+        if source[first[pos]] != 39 { syntax("a character literal") }
+    }
+    emit_string(pos)
+    pos = pos + 1
+}
+
+// The destination address is in rax. Evaluate the complete initializer in
+// source order into scratch storage. An assignment can read the old record.
+fn construct(layout: i32, global: bool, copies: i32) {
+    let start = pos
+    if same(names[layout], pos) == false {
+        problem(pos, "E0124", "INVALID_RECORD", "expected the declared record constructor")
+    }
+    pos = pos + 1
+    expect("{")
+    let cells = field_count[layout]
+    let size = (cells + 1) / 2 * 8
+    ins("504881ec")
+    word(size)
+    while at("}") == false {
+        let t = identifier()
+        let f = require_field(layout, t)
+        if initialized[f] == start {
+            field_problem = t
+            problem(t, "E0103", "DUPLICATE_NAME", "field initialized twice")
+        }
+        initialized[f] = start
+        expect(":")
+        let kind = field_type[f]
+        let value = pos
+        if global {
+            global_field(kind)
+        } else {
+            require_at(value, typed(1, kind), kind)
+        }
+        ins("898424")
+        word(4 * (f - field_start[layout]))
+        field_end()
+    }
+    let i = field_start[layout]
+    while i < field_start[layout] + cells {
+        if initialized[i] != start {
+            field_problem = field_token[i]
+            previous_name = field_token[i]
+            problem(pos, "E0126", "MISSING_FIELD", "missing record field")
+        }
+        i = i + 1
+    }
+    expect("}")
+    ins("4889e6488bbc24")      // rsi = scratch, rdi = saved destination
+    word(size)
+    ins("b9")
+    word(cells)
+    ins("f3a5")                // rep movsd
+    if copies > 1 {
+        ins("4889fe4881ee")    // repeat the first fully initialized element
+        word(4 * cells)
+        ins("b9")
+        word((copies - 1) * cells)
+        ins("f3a5")
+    }
+    ins("4881c4")
+    word(size + 8)
+}
+
+fn record_binding(t: i32, kind: i32, immutable: bool, global: bool) {
+    let n = 1
+    let array = eat("[")
+    if array { n = array_length(1) }
+    expect("=")
+    let layout = kind - 10
+    let cells = field_count[layout]
+    if n > 67108864 / cells { limit("record storage limit") }
+    let size = n * cells * 4
+    let location = 0
+    if global {
+        if size > 268435456 - global_bytes { limit("global storage limit") }
+        location = 268435456 + global_bytes
+        global_bytes = global_bytes + size
+        constant(location)
+    } else {
+        frame = frame + (size + 7) / 8 * 8
+        if frame > 268435456 { limit("local storage limit") }
+        location = -frame
+        ins("488d85")
+        word(location)
+    }
+    construct(layout, global, n)
+    let id = bind(t, kind)
+    if immutable { fixed[id] = 1 }
+    if array { lengths[id] = n }
+    locations[id] = location
+}
+
+fn indexed(id: i32) -> bool {
+    if types[id] > 10 { return true }
+    return lengths[id] != 0
+}
+
 // First pass. Record signatures for mutual recursion, skip balanced bodies,
 // allocate global storage and emit initializers in declaration order.
 fn global_binding() {
     let immutable = eat("const")
     let t = identifier()
     expect(":")
-    let kind = read_type()
+    let kind = layout_type()
+    if kind > 10 {
+        record_binding(t, kind, immutable, true)
+        end_line()
+        return
+    }
     let id = bind(t, kind)
     if immutable { fixed[id] = 1 }
     let size = 4
@@ -1549,8 +1746,12 @@ fn declarations() {
         if eat("fn") {
             signature()
         } else {
-            expect("var")
-            global_binding()
+            if eat("record") {
+                record_declaration()
+            } else {
+                expect("var")
+                global_binding()
+            }
         }
     }
     if entry == 0 { problem(pos, "E0111", "MISSING_MAIN", "missing main") }
@@ -1812,6 +2013,7 @@ fn view_argument(target: i32, mode: i32) {
     let t = identifier()
     let id = lookup(t)
     if lengths[id] == 0 { invalid_view(t, "expected an array or view") }
+    if types[id] != 1 { invalid_view(t, "view requires i32 elements") }
     if mode == 2 {
         if fixed[id] != 0 { invalid_view(t, "cannot borrow read-only storage for writing") }
     }
@@ -1919,8 +2121,9 @@ fn call(t: i32) -> i32 {
     return types[id]
 }
 
-fn subscript(id: i32, mode: i32) {
+fn subscript(id: i32, mode: i32) -> i32 {
     let t = pos - 1
+    if field_count[id] != 0 { problem(t, "E0124", "INVALID_RECORD", "expected a record value") }
     if bodies[id] != 0 { problem(pos - 1, "E0104", "UNKNOWN_VARIABLE", "function requires a call") }
     if lengths[id] == 0 {
         if at("[") { problem(pos - 1, "E0121", "INVALID_BUFFER", "expected a buffer") }
@@ -1945,6 +2148,23 @@ fn subscript(id: i32, mode: i32) {
         }
         bounds_guard(t, id, 131, false)
     }
+    if types[id] <= 10 { return types[id] }
+    let layout = types[id] - 10
+    if lengths[id] == 0 { constant(0) }
+    ins("69c0")               // element index to cell offset
+    word(field_count[layout])
+    if mode == 2 {
+        if at("=") {
+            if locations[id] < 0 { ins("488d8485") } else { ins("488d0485") }
+            word(locations[id])
+            return types[id]
+        }
+    }
+    expect(".")
+    let field = require_field(layout, identifier())
+    ins("05")
+    word(field - field_start[layout])
+    return field_type[field]
 }
 
 // Prefer a declared operand type to the default i32 for bare literals.
@@ -2043,7 +2263,7 @@ fn primary(hint: i32) -> i32 {
         if id <= globals { problem(t, "E0120", "INVALID_CONTRACT", "global in contract") }
         if id > globals + arity[current] { problem(t, "E0120", "INVALID_CONTRACT", "local in contract") }
     }
-    subscript(id, 1)
+    let value_kind = subscript(id, 1)
     known = has_fact[id]
     fact = facts[id]
     if predicate == 2 { known = 0 }
@@ -2060,7 +2280,7 @@ fn primary(hint: i32) -> i32 {
     } else {
         access(id, false)
     }
-    return types[id]
+    return value_kind
 }
 
 fn precedence() -> i32 {
@@ -2356,7 +2576,17 @@ fn local_binding() {
     let immutable = eat("const")
     let t = identifier()
     let annotation = 0
-    if eat(":") { annotation = read_type() }
+    if eat(":") { annotation = layout_type() }
+    if annotation == 0 {
+        if at("=") {
+            let layout = find(pos + 1)
+            if field_count[layout] != 0 { annotation = 10 + layout }
+        }
+    }
+    if annotation > 10 {
+        record_binding(t, annotation, immutable, false)
+        return
+    }
     if eat("[") {
         let n = array_length(annotation)
         expect("=")
@@ -2405,24 +2635,28 @@ fn assign_or_call() {
         require_type(call(t), 0)
     } else {
         let id = lookup(t)
-        subscript(id, 2)
+        let kind = subscript(id, 2)
         if fixed[id] != 0 { problem(t, "E0106", "CONST_ASSIGNMENT", "assignment to const") }
-        if lengths[id] != 0 { ins("50") }
+        if kind > 10 {
+            expect("=")
+            construct(kind - 10, false, 1)
+            return
+        }
+        if indexed(id) { ins("50") }
         if compound() {
             let t_op = pos
             pos = pos + 1
             access(id, false)
             ins("50")
-            require_type(typed(1, types[id]), types[id])
+            require_type(typed(1, kind), kind)
             ins("89c158")
-            math(t_op, types[id])
-            check_constant(t_op, types[id], has_fact[id], facts[id])
+            math(t_op, kind)
+            check_constant(t_op, kind, has_fact[id], facts[id])
         } else {
             expect("=")
-            require_type(typed(1, types[id]), types[id])
+            require_type(typed(1, kind), kind)
         }
-        remember(id)
-        if lengths[id] != 0 { ins("59") }
+        if indexed(id) { ins("59") } else { remember(id) }
         access(id, true)
     }
 }
