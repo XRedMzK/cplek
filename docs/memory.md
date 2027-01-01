@@ -72,8 +72,9 @@ The [Linux x86-64 implementation](https://man7.org/linux/man-pages/man2/mmap.2.h
 | `i8`, `u8`, `bool` | 1 | Zero or false |
 | `i16`, `u16` | 2 | Zero |
 | `i32`, `u32` | 4 | Zero |
+| `i64`, `u64` | 8 | Zero |
 | `str`, `char` | 4 | Explicit value required |
-| Record | 4 per field in declaration order | Explicit value required |
+| Record | 4 per field, 8 for 64-bit integers, plus alignment padding | Explicit value required |
 
 Use `malloc(bytes, initial)` for a fill value. The compiler evaluates it once and copies it into each element. For example, `malloc(2 * sizeof(Row), Row { id: 1 })` creates two independent records. Strings and characters occupy an internal reference to immutable data. Array elements on the stack, in global storage and on the heap use the same stride. Local slots and individual record fields may include padding.
 

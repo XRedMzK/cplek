@@ -67,18 +67,23 @@ var address_extent: i32 = 0
 var unsafe_depth: i32 = 0
 // Integer facts for the current expression and each live binding.
 var known: i32 = 0
-var fact: i32 = 0
+record Bits { lo: i32, hi: i32 }
+var fact: Bits = Bits { lo: 0, hi: 0 }
 var has_fact: i32[4097] = 0
-var facts: i32[4097] = 0
+var facts: Bits[4097] = Bits { lo: 0, hi: 0 }
 var depth: i32 = 0
 
 // Each symbol has a name token, type, optional buffer length and an address.
 // Type IDs are 0 void, 1 i32, 2 bool, 3 str, 4 u32, 5 u8, 6 u16,
-// 7 i8, 8 i16 and 9 char. char points to a single-scalar string.
+// 7 i8, 8 i16, 9 char, 10 i64, 11 u64. Records have nominal IDs.
+var const record_base: i32 = 32
 var field_start: i32[4097] = 0
 var field_count: i32[4097] = 0
 var field_token: i32[4096] = 0
 var field_type: i32[4096] = 0
+var field_offset: i32[4096] = 0
+var record_bytes: i32[4097] = 0
+var record_alignment: i32[4097] = 0
 // Each active initializer stores its field tokens. Restore the outer
 // markers when a field expression constructs another value of this type.
 var initialized: i32[4096] = 0
@@ -404,8 +409,10 @@ fn type_name(kind: i32) -> str {
     if kind == 7 { return "i8" }
     if kind == 8 { return "i16" }
     if kind == 9 { return "char" }
-    if kind > 10 {
-        let t = names[kind - 10]
+    if kind == 10 { return "i64" }
+    if kind == 11 { return "u64" }
+    if kind > record_base {
+        let t = names[kind - record_base]
         return text_from(source[first[t]..last[t]])
     }
     return "unknown"
@@ -516,16 +523,16 @@ record Arithmetic {
     target: i32
     op: i32
     input_type: i32
-    left: i32
-    right: i32
     left_id: i32
     right_id: i32
     literal_at: i32
     negative: bool
 }
 
+var evidence_left: Bits = Bits { lo: 0, hi: 0 }
+var evidence_right: Bits = Bits { lo: 0, hi: 0 }
 var evidence: Arithmetic = Arithmetic {
-    target: 0, op: 0, input_type: 0, left: 0, right: 0,
+    target: 0, op: 0, input_type: 0,
     left_id: 0, right_id: 0, literal_at: 0, negative: false
 }
 
@@ -564,39 +571,102 @@ fn arithmetic_header(kind: i32, op: i32) {
     if kind == 1 { message("-2147483648") }
     if kind == 7 { message("-128") }
     if kind == 8 { message("-32768") }
-    if kind >= 4 && kind <= 6 { message("0") }
+    if kind == 10 { message("-9223372036854775808") }
+    if !signed_type(kind) { message("0") }
     next_key("max")
     if kind == 1 { message("2147483647") }
     if kind == 4 { message("4294967295") }
-    if kind > 4 { decimal(maximum(kind)) }
+    if kind == 10 { message("9223372036854775807") }
+    if kind == 11 { message("18446744073709551615") }
+    if kind > 4 && !wide(kind) { decimal(maximum(kind)) }
     next_key("write_blocked")
     message("true")
     next_key("operands")
     message("[")
 }
 
-// Decimal digits, least significant first. Two 32-bit operands fit in
-// ten digits each. A full unsigned product needs twenty digits.
-fn operand_digits(v: i32, kind: i32, dst: mut view i32) -> i32 {
+// A bootstrap value has two 32-bit words. Its high word is sign- or
+// zero-extended even for narrow operands. Decimal scratch space can hold
+// the full product so the checker never overflows its own arithmetic.
+fn pair_word(lo: i32, hi: i32) -> i32 {
+    if hi >= 32768 { hi -= 65536 }
+    return hi * 65536 + lo
+}
+
+fn split_word(v: i32, dst: mut view i32) {
+    let low = v % 65536
+    if low < 0 { low += 65536 }
+    let high = (v - low) / 65536
+    if high < 0 { high += 65536 }
+    dst[0] = low
+    dst[1] = high
+}
+
+fn negate_limbs(parts: mut view i32) {
+    let carry = 1
+    for i in 0..len(parts) {
+        let complemented = 65535 - parts[i] + carry
+        parts[i] = complemented % 65536
+        carry = complemented / 65536
+    }
+}
+
+fn operand_digits(v: Bits, kind: i32, dst: mut view i32) -> i32 {
+    let parts: i32[4] = 0
+    split_word(v.lo, mut parts[0..2])
+    split_word(v.hi, mut parts[2..4])
     let sign = 1
-    let scale = 1
-    let carry = 0
-    if v < 0 {
-        if kind == 4 {
-            if v % 2 != 0 { carry = 1 }
-            v = half_unsigned(v)
-            scale = 2
-        } else {
-            sign = -1
+    if v.hi < 0 && signed_type(kind) {
+        sign = -1
+        negate_limbs(mut parts)
+    }
+    for i in 0..4 {
+        let carry = parts[3 - i]
+        for j in 0..len(dst) {
+            let value = dst[j] * 65536 + carry
+            dst[j] = value % 10
+            carry = value / 10
         }
     }
-    for i in 0..10 {
-        let d = (v % 10) * sign * scale + carry
-        dst[i] = d % 10
-        carry = d / 10
-        v = v / 10
-    }
     return sign
+}
+
+// Accumulate the magnitude in base 65536. A carry past the fourth limb
+// or a value outside the target range always fails before a store.
+fn checked_bits(t: i32, kind: i32, d: view i32, sign: i32) -> Bits {
+    let parts: i32[4] = 0
+    let n = digit_count(d)
+    if n == 0 { return Bits { lo: 0, hi: 0 } }
+    if sign < 0 && !signed_type(kind) { bad_range(t) }
+    while n > 0 {
+        n -= 1
+        let carry = d[n]
+        for j in 0..4 {
+            let value = parts[j] * 10 + carry
+            parts[j] = value % 65536
+            carry = value / 65536
+        }
+        if carry != 0 { bad_range(t) }
+    }
+    if sign < 0 { negate_limbs(mut parts) }
+    let low = pair_word(parts[0], parts[1])
+    let high = pair_word(parts[2], parts[3])
+    if signed_type(kind) && (high < 0) != (sign < 0) { bad_range(t) }
+    if !wide(kind) {
+        if sign < 0 {
+            if high != -1 || low >= 0 { bad_range(t) }
+        } else {
+            if high != 0 || (kind != 4 && low < 0) { bad_range(t) }
+        }
+        if kind > 4 && (low < minimum(kind) || low > maximum(kind)) { bad_range(t) }
+    }
+    return Bits { lo: low, hi: high }
+}
+
+fn fit_integer(t: i32, kind: i32, input: i32, value: Bits) -> Bits {
+    let d: i32[20] = 0
+    let sign = operand_digits(value, input, mut d)
+    return checked_bits(t, kind, d, sign)
 }
 
 fn digit_count(d: view i32) -> i32 {
@@ -643,7 +713,7 @@ fn normalize_digits(d: mut view i32) -> i32 {
 // Signed negatives need one sign bit plus the width of abs(value) - 1.
 fn result_bits(d: mut view i32, sign: i32, kind: i32) -> i32 {
     let bits = 0
-    if kind == 1 || kind >= 7 || sign < 0 { bits = 1 }
+    if signed_type(kind) || sign < 0 { bits = 1 }
     if sign < 0 {
         let i = 0
         while d[i] == 0 {
@@ -721,11 +791,12 @@ fn arithmetic_details() {
         return
     }
     let op = evidence.op
-    let a: i32[10] = 0
-    let b: i32[10] = 0
-    let d: i32[20] = 0
-    let sa = operand_digits(evidence.left, evidence.input_type, mut a)
-    let sb = operand_digits(evidence.right, evidence.input_type, mut b)
+    let a: i32[20] = 0
+    let b: i32[20] = 0
+    let d: i32[40] = 0
+    let sa = operand_digits(evidence_left, evidence.input_type, mut a)
+    let sb = operand_digits(evidence_right, evidence.input_type, mut b)
+
     arithmetic_header(evidence.target, op)
     write_magnitude(a, sa)
     if op != 61 {
@@ -733,25 +804,12 @@ fn arithmetic_details() {
         write_magnitude(b, sb)
     }
     message("]")
-    if (op == 47 || op == 37) && evidence.right == 0 { return }
+    if (op == 47 || op == 37) && digit_count(b) == 0 { return }
     if op == 61 {
         write_result(mut a, sa)
         return
     }
-    if op == 47 {
-        // The only overflowing quotient is a signed minimum divided by -1.
-        write_result(mut a, 1)
-        return
-    }
-    if op == 45 { sb = -sb }
-    for i in 0..10 {
-        if op == 42 {
-            for j in 0..10 { d[i + j] += a[i] * b[j] * sa * sb }
-        } else {
-            d[i] = a[i] * sa + b[i] * sb
-        }
-    }
-    let sign = normalize_digits(mut d)
+    let sign = compute_digits(op, a, sa, b, sb, mut d)
     write_result(mut d, sign)
 }
 
@@ -1104,7 +1162,7 @@ fn scan() {
                 if last[pos] == 0 { last[pos] = i }
                 if at("print") { text_output = 1 }
                 if at("text_from") { dynamic_text = 1 }
-                if at("u32") { unsigned_output = 1 }
+                if at("u32") || at("u64") { unsigned_output = 1 }
             }
         }
     }
@@ -1147,29 +1205,6 @@ fn end_line() {
     if pos > tokens { return }
     if at("}") { return }
     if line_of[pos - 1] == line_of[pos] { syntax("newline") }
-}
-
-fn number(negative: bool) -> i32 {
-    let i = first[pos]
-    if digit(source[i]) == false { syntax("a decimal integer") }
-    // Accumulate in the negative range to include -2147483648.
-    let value = 0
-    while i < last[pos] {
-        if source[i] == 95 { i = i + 1 }
-        let d = source[i] - 48
-        if value < -214748364 { bad_range(pos) }
-        if value == -214748364 {
-            if d > 8 { bad_range(pos) }
-            if d == 8 {
-                if negative == false { bad_range(pos) }
-            }
-        }
-        value = value * 10 - d
-        i = i + 1
-    }
-    pos = pos + 1
-    if negative { return value }
-    return -value
 }
 
 // ELF writer. Keep the image private until parsing and relocation both succeed.
@@ -1359,46 +1394,32 @@ fn leave_function() {
     ins("41ffc7c9c3")    // inc r15d, leave, ret
 }
 
-// Print 32-bit values on stdout and exact 64-bit error facts on stderr.
+// All printers consume one extended 64-bit value and preserve r9 and r10.
 // Unsigned division also works for the magnitude of the signed minimum.
 fn emit_printer(signed_value: bool, error_output: bool) {
-    if error_output {
-        ins("4883ec20488d742420")  // 32 bytes, no newline inside JSON
-    } else {
-        ins("4883ec10")
-        ins("488d74240f")    // lea rsi,[rsp+15]
-        ins("c6060a")        // newline
-    }
+    ins("4883ec20488d742420")
+    if !error_output { ins("48ffcec6060a") }
     if signed_value {
-        if error_output {
-            ins("4989c04885c0790348f7d8") // save sign, take magnitude
-        } else {
-            ins("4189c085c07902f7d8")
-        }
+        ins("4989c04885c0790348f7d8")
     } else {
-        ins("4531c0")        // unsigned magnitude
+        ins("4531c0")
     }
     ins("b9")
     word(10)
     let again = pc
-    if error_output { ins("31d248f7f1") } else { ins("31d2f7f1") }
-    ins("80c23048ffce8816")  // prepend a digit
-    if error_output { ins("4885c0") } else { ins("85c0") }
+    ins("31d248f7f180c23048ffce88164885c0")
     guard(133, again)
-    if error_output { ins("4d85c07906") } else { ins("4585c07906") }
-    ins("48ffcec6062d")      // prepend a minus if needed
-    if error_output { ins("488d542420") } else { ins("488d542410") }
-    ins("4829f2")            // compute length
-    constant(1)
+    ins("4d85c0790648ffcec6062d")
+    ins("488d5424204829f2")
     if error_output {
-        ins("bf")
-        word(2)
+        emit_stderr()
     } else {
-        ins("89c7")
+        constant(1)
+        ins("89c70f05")
     }
-    ins("0f0539d0")
+    ins("39d0")
     guard(133, stream)
-    if error_output { ins("4883c420c3") } else { ins("4883c410c3") }
+    ins("4883c420c3")
 }
 
 fn begin_image() {
@@ -1418,6 +1439,8 @@ fn begin_image() {
         emit_printer(true, true)
         wide_unsigned = pc
         emit_printer(false, true)
+        exact_printer = pc
+        emit_exact_printer()
     }
     if unsigned_output != 0 {
         unsigned_printer = pc
@@ -1442,7 +1465,7 @@ fn emit_input(from_fd: bool) {
 fn emit_output(fd: i32, t: i32) {
     if t != 0 {
         save_operands(1, false)
-        check_range(256, arithmetic_handler(t, 5, 61, operand_id, 0, false))
+        check_range(256, arithmetic_handler(t, 5, 1, 61, operand_id, 0, false))
     }
     if fd == 0 {
         ins("89c7")
@@ -1833,7 +1856,7 @@ fn emit_call(id: i32) {
     first_edge[current] = calls + 1
     calls = calls + 1
     let slots = arg_slots[id]
-    if types[id] > 10 { slots += 1 }
+    if types[id] > record_base { slots += 1 }
     if slots > 0 {
         ins("4881c4")
         word(slots * 8)
@@ -1843,7 +1866,7 @@ fn emit_call(id: i32) {
 // A record argument points to a private copy in the caller's frame.
 fn indirect(id: i32) -> bool {
     if lengths[id] < 0 { return true }
-    return types[id] > 10 && locations[id] > 0 && locations[id] < 268435456
+    return types[id] > record_base && locations[id] > 0 && locations[id] < 268435456
 }
 
 // Direct scalars live in slots. Buffer elements use their declared width.
@@ -1854,6 +1877,7 @@ fn memory_op(kind: i32, store: bool) {
         if size == 1 { ins("88") }
         if size == 2 { ins("6689") }
         if size == 4 { ins("89") }
+        if size == 8 { ins("4889") }
     } else {
         if size == 1 {
             if kind == 7 { ins("0fbe") } else { ins("0fb6") }
@@ -1862,15 +1886,17 @@ fn memory_op(kind: i32, store: bool) {
             if kind == 8 { ins("0fbf") } else { ins("0fb7") }
         }
         if size == 4 { ins("8b") }
+        if size == 8 { ins("488b") }
     }
 }
 
 // SIB scale for a single element. Record offsets already count bytes.
 fn index_scale(kind: i32) -> i32 {
-    if kind > 10 { return 0 }
+    if kind > record_base { return 0 }
     let stride = element_bytes(kind)
     if stride == 1 { return 0 }
     if stride == 2 { return 64 }
+    if stride == 8 { return 192 }
     return 128
 }
 
@@ -1901,7 +1927,7 @@ fn access(id: i32, kind: i32, store: bool) {
 
 // rax = buffer base, ecx = start index. Used by addresses and slices.
 fn advance_base(kind: i32) {
-    if kind > 10 {
+    if kind > record_base {
         ins("69c9")
         word(element_bytes(kind))
     }
@@ -2075,13 +2101,19 @@ fn number_type(t: i32) -> i32 {
     if matches(t, "u16") { return 6 }
     if matches(t, "i8") { return 7 }
     if matches(t, "i16") { return 8 }
+    if matches(t, "i64") { return 10 }
+    if matches(t, "u64") { return 11 }
     return 0
 }
 
+fn wide(kind: i32) -> bool { return kind == 10 || kind == 11 }
+
+fn signed_type(kind: i32) -> bool {
+    return kind == 1 || kind == 7 || kind == 8 || kind == 10
+}
+
 fn integer(kind: i32) -> bool {
-    if kind == 1 { return true }
-    if kind < 4 { return false }
-    return kind <= 8
+    return kind == 1 || (kind >= 4 && kind <= 8) || wide(kind)
 }
 
 fn read_type() -> i32 {
@@ -2107,25 +2139,6 @@ fn read_type() -> i32 {
     return 0
 }
 
-// Two 16-bit limbs let the i32 seed parse all ten decimal digits of u32.
-fn unsigned_number() -> i32 {
-    let high = 0
-    let low = 0
-    let i = first[pos]
-    if digit(source[i]) == false { syntax("an integer") }
-    while i < last[pos] {
-        if source[i] == 95 { i = i + 1 }
-        low = low * 10 + source[i] - 48
-        high = high * 10 + low / 65536
-        if high >= 65536 { bad_range(pos) }
-        low = low % 65536
-        i = i + 1
-    }
-    pos = pos + 1
-    if high >= 32768 { high = high - 65536 }
-    return high * 65536 + low
-}
-
 fn minimum(kind: i32) -> i32 {
     if kind == 7 { return -128 }
     if kind == 8 { return -32768 }
@@ -2139,32 +2152,66 @@ fn maximum(kind: i32) -> i32 {
     return 32767
 }
 
-fn literal(kind: i32, negative: bool) -> i32 {
+fn literal(kind: i32, negative: bool) -> Bits {
     if diagnostic_level == 2 {
         evidence.target = kind
         evidence.literal_at = pos
         evidence.negative = negative
     }
-    let value = parse_literal(kind, negative)
+    let i = last[pos]
+    if !digit(source[first[pos]]) { syntax("a decimal integer") }
+    let d: i32[20] = 0
+    let j = 0
+    while i > first[pos] {
+        i -= 1
+        if source[i] == 95 { continue }
+        if j < len(d) { d[j] = source[i] - 48 } else {
+            if source[i] != 48 { bad_range(pos) }
+        }
+        j += 1
+    }
+    let sign = 1
+    if negative { sign = -1 }
+    let v = checked_bits(pos, kind, d, sign)
+    pos += 1
     evidence.target = 0
     evidence.literal_at = 0
-    return value
+    return v
 }
 
-fn parse_literal(kind: i32, negative: bool) -> i32 {
-    if kind == 4 {
-        if negative {
-            if number(true) != 0 { bad_range(pos - 1) }
-            return 0
-        }
-        return unsigned_number()
+fn emit_integer(kind: i32, v: Bits) {
+    if wide(kind) {
+        ins("48b8")
+        word(v.lo)
+        word(v.hi)
+    } else {
+        constant(v.lo)
     }
-    let value = number(negative)
-    if kind != 1 {
-        if value < minimum(kind) { bad_range(pos - 1) }
-        if value > maximum(kind) { bad_range(pos - 1) }
+}
+
+// A conversion must preserve the mathematical value. Compare a narrowed
+// result extended back to the original width before publishing it.
+fn emit_cast(t: i32, cast: i32, input: i32) {
+    if !wide(input) && cast == 1 && input != 4 { return }
+    if wide(cast) && !wide(input) {
+        if signed_type(input) { ins("4898") } else { ins("89c0") }
+        if cast == 10 || !signed_type(input) { return }
     }
-    return value
+    save_operands(input, false)
+    let failure = arithmetic_handler(t, cast, input, 61, operand_id, 0, false)
+    if !wide(cast) && !wide(input) {
+        check_width(cast, input, failure)
+        return
+    }
+    if signed_type(cast) != signed_type(input) {
+        ins("4885c0")
+        guard(136, failure)
+    }
+    if wide(cast) { return }
+    if signed_type(cast) { ins("4863c8") } else { ins("89c1") }
+    ins("4839c8")
+    guard(133, failure)
+    if cast > 4 { check_width(cast, 1, failure) }
 }
 
 fn check_width(kind: i32, from: i32, range_error: i32) {
@@ -2251,20 +2298,31 @@ fn identifier() -> i32 {
 
 fn array_length(kind: i32) -> i32 {
     if !integer(kind) && kind != 2 { problem(pos - 1, "E0121", "INVALID_BUFFER", "expected integer or bool elements") }
-    let n = literal(1, false)
+    let n = literal(1, false).lo
     if n < 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "empty buffer") }
     if n > 1048576 { problem(pos - 1, "E0121", "INVALID_BUFFER", "buffer length limit") }
     expect("]")
     return n
 }
 
-// Record types use IDs above the scalar range. Layouts are nominal and
-// store one four-byte cell per field, including checked narrow integers.
+fn align_up(value: i32, alignment: i32) -> i32 {
+    return (value + alignment - 1) / alignment * alignment
+}
+
+// Native fields keep their existing four-byte slots. Wide fields need
+// eight bytes and tail padding to preserve alignment in arrays.
+fn place_field(id: i32, f: i32) {
+    let size = element_bytes(field_type[f])
+    if size < 4 { size = 4 }
+    if size > record_alignment[id] { record_alignment[id] = size }
+    field_offset[f] = align_up(record_bytes[id], size)
+    record_bytes[id] = field_offset[f] + size
+}
 fn layout_type() -> i32 {
     let id = find(pos)
     if field_count[id] != 0 {
         pos = pos + 1
-        return 10 + id
+        return record_base + id
     }
     return read_type()
 }
@@ -2298,12 +2356,14 @@ fn record_declaration() {
         }
         expect(":")
         field_type[fields] = read_type()
+        place_field(id, fields)
         field_token[fields] = name
         fields = fields + 1
         field_count[id] = field_count[id] + 1
         field_end()
     }
     if field_count[id] == 0 { problem(t, "E0124", "INVALID_RECORD", "empty record") }
+    record_bytes[id] = align_up(record_bytes[id], record_alignment[id])
     expect("}")
 }
 
@@ -2318,7 +2378,7 @@ fn require_field(layout: i32, t: i32) -> i32 {
 
 fn global_field(kind: i32) {
     if integer(kind) {
-        constant(literal(kind, eat("-")))
+        emit_integer(kind, literal(kind, eat("-")))
         return
     }
     if kind == 2 {
@@ -2350,22 +2410,26 @@ fn local_address(offset: i32) {
     word(offset)
 }
 
-// Copy exactly the declared cells from rax to rdi. Keep the start of
-// the destination in rax. With several copies, repeat the first value.
+// Copy exactly the declared bytes. Keep the start of the destination
+// in rax. With several copies, repeat the first complete value.
 fn copy_record(kind: i32, copies: i32) {
-    let cells = field_count[kind - 10]
+    let size = element_bytes(kind)
     ins("4889c64889f8b9")
-    word(cells)
-    ins("f3a5")
+    word(size)
+    ins("f3a4")
     if copies > 1 {
         ins("4889c6b9")
-        word((copies - 1) * cells)
-        ins("f3a5")
+        word((copies - 1) * size)
+        ins("f3a4")
     }
 }
 
+fn reserve_record(kind: i32) -> i32 {
+    return reserve_cells((element_bytes(kind) + 3) / 4)
+}
+
 fn local_copy(kind: i32) -> i32 {
-    let offset = reserve_cells(field_count[kind - 10])
+    let offset = reserve_record(kind)
     ins("488dbd")
     word(offset)
     copy_record(kind, 1)
@@ -2381,6 +2445,14 @@ fn construct(layout: i32, destination: i32) {
     }
     pos += 1
     expect("{")
+    if destination < 0 {
+        // Initialize padding as well as fields on every construction.
+        ins("488dbd")
+        word(destination)
+        ins("b9")
+        word(record_bytes[layout])
+        ins("31c0f3aa")
+    }
     while at("}") == false {
         let t = identifier()
         let f = require_field(layout, t)
@@ -2396,12 +2468,14 @@ fn construct(layout: i32, destination: i32) {
         let value = pos
         if destination > 0 {
             global_field(kind)
-            ins("890425")
+            memory_op(kind, true)
+            ins("0425")
         } else {
             require_at(value, typed(1, kind), kind)
-            ins("8985")
+            memory_op(kind, true)
+            byte(133)
         }
-        word(destination + 4 * (f - field_start[layout]))
+        word(destination + field_offset[f])
         field_end()
     }
     for i in field_start[layout]..field_start[layout] + field_count[layout] {
@@ -2421,7 +2495,7 @@ fn construct(layout: i32, destination: i32) {
 fn assign_record(kind: i32, copies: i32) {
     let start = pos
     let layout = find(start)
-    if field_count[layout] != 0 && layout != kind - 10 {
+    if field_count[layout] != 0 && layout != kind - record_base {
         problem(start, "E0124", "INVALID_RECORD", "expected the declared record constructor")
     }
     ins("50")
@@ -2435,12 +2509,13 @@ fn record_binding(t: i32, kind: i32, immutable: bool, global: bool) {
     let array = eat("[")
     if array { n = array_length(1) }
     expect("=")
-    let layout = kind - 10
-    let cells = field_count[layout]
-    if n > 67108864 / cells { limit("record storage limit") }
+    let layout = kind - record_base
+    let stride = record_bytes[layout]
+    if n > 268435456 / stride { limit("record storage limit") }
+    let size = n * stride
     let location = 0
     if global {
-        let size = n * cells * 4
+        global_bytes = align_up(global_bytes, record_alignment[layout])
         if size > 268435456 - global_bytes { limit("global storage limit") }
         location = 268435456 + global_bytes
         global_bytes += size
@@ -2450,7 +2525,7 @@ fn record_binding(t: i32, kind: i32, immutable: bool, global: bool) {
             copy_record(kind, n)
         }
     } else {
-        location = reserve_cells(n * cells)
+        location = reserve_cells((size + 3) / 4)
         local_address(location)
         assign_record(kind, n)
     }
@@ -2461,7 +2536,7 @@ fn record_binding(t: i32, kind: i32, immutable: bool, global: bool) {
 }
 
 fn indexed(id: i32) -> bool {
-    if types[id] > 10 { return true }
+    if types[id] > record_base { return true }
     return lengths[id] != 0
 }
 
@@ -2472,7 +2547,7 @@ fn global_binding() {
     let t = identifier()
     expect(":")
     let kind = layout_type()
-    if kind > 10 {
+    if kind > record_base {
         record_binding(t, kind, immutable, true)
         end_line()
         return
@@ -2480,6 +2555,8 @@ fn global_binding() {
     let id = bind(t, kind)
     if immutable { fixed[id] = 1 }
     let size = 4
+    if wide(kind) { size = 8 }
+    global_bytes = align_up(global_bytes, size)
     if eat("[") {
         if immutable { problem(pos - 1, "E0121", "INVALID_BUFFER", "constant buffer") }
         lengths[id] = array_length(kind)
@@ -2494,7 +2571,7 @@ fn global_binding() {
     } else {
         if integer(kind) {
             let initial = literal(kind, eat("-"))
-            constant(initial)
+            emit_integer(kind, initial)
             if immutable {
                 has_fact[id] = 1
                 facts[id] = initial
@@ -2966,7 +3043,7 @@ fn declarations() {
     terminate()
 }
 
-// Second pass. Scalars use eax and record values use rax. Arguments and
+// Second pass. Wide values and record addresses use rax. Arguments and
 // intermediate operands are pushed in source order using eight-byte slots.
 fn builtin_call(kind: i32, t: i32) -> i32 {
     if kind == 23 {
@@ -3008,9 +3085,15 @@ fn builtin_call(kind: i32, t: i32) -> i32 {
     expect(")")
     if kind == 7 {
         if value == 0 { problem(pos - 1, "E0116", "VALUE_REQUIRED", "cannot print void") }
-        if value > 10 { problem(t, "E0113", "INVALID_OPERATION", "print expects a scalar") }
+        if value > record_base { problem(t, "E0113", "INVALID_OPERATION", "print expects a scalar") }
         if integer(value) {
-            if value == 4 { jump(232, unsigned_printer) } else { jump(232, printer) }
+            if value == 4 || value == 11 {
+                if value == 4 { ins("89c0") }
+                jump(232, unsigned_printer)
+            } else {
+                if !wide(value) { ins("4898") }
+                jump(232, printer)
+            }
         } else {
             if value == 2 { print_bool() } else { print_text() }
         }
@@ -3080,9 +3163,13 @@ fn emit_origin(id: i32) {
 
 // Capture each operand once, before the hardware operation overwrites it.
 // The cold arithmetic handlers and decimal printers preserve r9 and r10.
-// Only a u32 product can need the high bit of an unsigned 64-bit result.
 fn save_operands(kind: i32, unary: bool) {
     if diagnostic_level < 2 { return }
+    if wide(kind) {
+        ins("4989c1")
+        if unary { ins("4d89ca4531c9") } else { ins("4989ca") }
+        return
+    }
     if kind == 4 { ins("4189c1") } else { ins("4c63c8") }
     if unary {
         ins("4d89ca4531c9")   // r10 = value, r9 = 0 for unary subtraction
@@ -3091,35 +3178,84 @@ fn save_operands(kind: i32, unary: bool) {
     }
 }
 
-fn runtime_bits(kind: i32, unsigned_product: bool) {
-    ins("4c89c8b9")           // rax = result, ecx = width adjustment
-    if kind == 1 || kind >= 7 { word(2) } else { word(1) }
-    if !unsigned_product {
-        ins("4885c0790848f7d0b9") // complement negatives before counting
-        word(2)
-    }
-    ins("4885c07408480fbdc001c8eb05") // bsr + adjustment for nonzero
-    constant(1)                // -1 and zero require one bit
-    jump(232, error_printer)
-}
+// Failure-only helper shared by all arithmetic sites. rdx:rax holds
+// the full result, edi marks a negative value, r8d sets the width bias.
+var exact_printer: i32 = 0
 
-fn runtime_result(kind: i32, op: i32) {
-    // Reconstruct the mathematical result only on failure. The original
-    // values fit in 32 bits and the full result fits in one 64-bit register.
-    if op == 43 { ins("4d01d1") }
-    if op == 45 { ins("4d29d1") }
-    if op == 42 { ins("4d0fafca") }
-    if op == 47 { ins("49f7d9") } // min / -1
-    let unsigned_product = kind == 4 && op == 42
-    ins("4c89c8")
-    if unsigned_product { jump(232, wide_unsigned) } else { jump(232, wide_signed) }
+fn emit_exact_printer() {
+    // For a negative result count the bits in its complement, then
+    // restore the magnitude for decimal output, even for -1.
+    ins("85ff0f84")
+    let positive = hole()
+    ins("48f7d048f7d241b8")
+    word(2)
+    resolve(positive)
+    ins("4885d20f84")
+    let low = hole()
+    ins("4c0fbdca4183c140e9")  // bsr r9,rdx + 64
+    let adjust = hole()
+    resolve(low)
+    ins("4c0fbdc80f85")
+    let nonzero = hole()
+    ins("41b9")
+    word(1)                   // zero and -1
+    ins("e9")
+    let ready = hole()
+    resolve(adjust)
+    resolve(nonzero)
+    ins("4501c1")             // add r9d,r8d
+    resolve(ready)
+    ins("4801f84883d200")     // add the sign flag, carry into rdx
+    ins("4989d24883ec30488d742430b9")
+    word(10)
+    // Divide the high word first. Its remainder is always below ten
+    // and becomes the high half of the next division.
+    let again = pc
+    ins("4989c04c89d031d248f7f14989c24c89c048f7f1")
+    ins("80c23048ffce88164885c0")
+    guard(133, again)
+    ins("4d85d2")
+    guard(133, again)
+    ins("85ff740648ffcec6062d")
+    ins("488d5424304829f2")
+    emit_stderr()
+    ins("4883c430")
     let site = fragment()
     next_key("required_bits")
     write_fragment(site)
-    runtime_bits(kind, unsigned_product)
+    ins("4489c8")
+    jump(233, error_printer)
 }
 
-fn arithmetic_handler(t: i32, kind: i32, op: i32, a: i32, b: i32, zero: bool) -> i32 {
+fn runtime_result(kind: i32, input: i32, op: i32) {
+    // Reconstruct from the original operands only on failure. Extend
+    // before addition or subtraction, keeping both carry and borrow.
+    let signed = signed_type(input)
+    ins("4c89c8")
+    if op == 42 {
+        if signed { ins("49f7ea") } else { ins("49f7e2") }
+    } else {
+        if op == 47 {
+            ins("48f7d831d2")  // min / -1 is a positive magnitude
+        } else {
+            if signed { ins("4899") } else { ins("31d2") }
+            if op == 43 || op == 45 {
+                if signed { ins("4c89d148c1f93f") } else { ins("31c9") }
+                if op == 43 { ins("4c01d04811ca") } else { ins("4c29d04819ca") }
+            }
+        }
+    }
+    if !signed && op == 42 {
+        ins("31ff")            // a full unsigned product can have bit 127 set
+    } else {
+        ins("4889d748c1ef3f")
+    }
+    ins("41b8")
+    if signed_type(kind) { word(2) } else { word(1) }
+    jump(232, exact_printer)
+}
+
+fn arithmetic_handler(t: i32, kind: i32, input: i32, op: i32, a: i32, b: i32, zero: bool) -> i32 {
     if diagnostic_level < 0 {
         if zero { return zero_divisor }
         return overflow
@@ -3137,21 +3273,23 @@ fn arithmetic_handler(t: i32, kind: i32, op: i32, a: i32, b: i32, zero: bool) ->
         operand_sources(a, b)
         arithmetic_header(kind, op)
         write_fragment(site)
+        let write_value = wide_signed
+        if !signed_type(input) { write_value = wide_unsigned }
         ins("4c89c8")          // rax = left operand
-        jump(232, wide_signed)
+        jump(232, write_value)
         if op != 61 {
             site = fragment()
             message(",")
             write_fragment(site)
             ins("4c89d0")      // rax = right operand
-            jump(232, wide_signed)
+            jump(232, write_value)
         }
         site = fragment()
         message("]")
         if !zero {
             next_key("result")
             write_fragment(site)
-            runtime_result(kind, op)
+            runtime_result(kind, input, op)
             site = fragment()
         }
     }
@@ -3173,7 +3311,7 @@ fn static_length(id: i32) -> i32 {
 fn bad_subscript(t: i32, id: i32) {
     if static_length(id) > 0 {
         bad_buffer = id
-        bad_index = fact
+        bad_index = fact.lo
     }
     problem(t, "E0204", "INDEX_OUT_OF_BOUNDS", "index outside buffer bounds")
 }
@@ -3269,7 +3407,8 @@ fn memory_name(t: i32) -> i32 {
 fn element_bytes(kind: i32) -> i32 {
     if kind == 2 || kind == 5 || kind == 7 { return 1 }
     if kind == 6 || kind == 8 { return 2 }
-    if kind > 10 { return 4 * field_count[kind - 10] }
+    if wide(kind) { return 8 }
+    if kind > record_base { return record_bytes[kind - record_base] }
     return 4
 }
 
@@ -3397,14 +3536,14 @@ fn allocation_size(owner: i32, kind: i32) {
     require_type(expression(1), 1)
     let stride = element_bytes(kind)
     let reason = "expected a nonnegative whole number of elements in bytes"
-    if known != 0 && (fact < 0 || fact % stride != 0) {
+    if known != 0 && (fact.lo < 0 || fact.lo % stride != 0) {
         failed_owner = owner
         failed_kind = kind
-        failed_size = fact
+        failed_size = fact.lo
         problem(t, "E0210", "INVALID_ALLOCATION_SIZE", reason)
     }
     if known != 0 {
-        constant(fact / stride)
+        constant(fact.lo / stride)
         return
     }
     ins("89c685f6")      // esi = bytes, test the sign
@@ -3427,10 +3566,10 @@ fn allocation_arguments(op: i32, owner: i32, kind: i32, resizing: bool) -> bool 
     if fill {
         let start = pos
         require_at(start, typed(1, kind), kind)
-        if resizing && kind > 10 { let temp = local_copy(kind) }
+        if resizing && kind > record_base { let temp = local_copy(kind) }
         ins("50")
     } else {
-        if kind == 3 || kind == 9 || kind > 10 {
+        if kind == 3 || kind == 9 || kind > record_base {
             memory_error(op, "supply an initial value for every record, str or char element")
         }
         ins("6a00")
@@ -3442,19 +3581,20 @@ fn allocation_arguments(op: i32, owner: i32, kind: i32, resizing: bool) -> bool 
 fn initialize_mapping(kind: i32) {
     // rax = first new element, ecx = positive count, r8 = initializer.
     ins("4889c74c89c0")
-    if kind > 10 {
+    if kind > record_base {
         // Copy one complete record, then repeat it into adjacent elements.
-        ins("4989f989caffca69d2")     // r9 = start, edx = (count - 1) * cells
-        word(field_count[kind - 10])
+        ins("4989f989caffca69d2")     // r9 = start, edx = (count - 1) * bytes
+        word(element_bytes(kind))
         ins("4889c6b9")
-        word(field_count[kind - 10])
-        ins("f3a54c89ce89d1f3a5")
+        word(element_bytes(kind))
+        ins("f3a44c89ce89d1f3a4")
         return
     }
     let stride = element_bytes(kind)
     if stride == 1 { ins("f3aa") }
     if stride == 2 { ins("f366ab") }
     if stride == 4 { ins("f3ab") }
+    if stride == 8 { ins("f348ab") }
 }
 
 fn map_bytes() {
@@ -3710,7 +3850,7 @@ fn take_address(t: i32, id: i32, mode: i32) -> i32 {
     } else {
         if at("[") {
             checked_index(t, id, false)
-            if known != 0 && extent > 0 { extent -= fact } else { extent = 0 }
+            if known != 0 && extent > 0 { extent -= fact.lo } else { extent = 0 }
             ins("50")
             buffer_length(id)
             ins("5929c850")    // rcx = offset, push length - offset
@@ -3725,11 +3865,11 @@ fn take_address(t: i32, id: i32, mode: i32) -> i32 {
         }
     }
     if eat(".") {
-        if kind <= 10 { pointer_error(t, "expected a record field") }
-        let layout = kind - 10
+        if kind <= record_base { pointer_error(t, "expected a record field") }
+        let layout = kind - record_base
         let f = require_field(layout, identifier())
         ins("4805")
-        word(4 * (f - field_start[layout]))
+        word(field_offset[f])
         ins("48c7042401000000") // overwrite visible length with 1
         extent = 1
         kind = field_type[f]
@@ -3867,8 +4007,8 @@ fn check_loans() {
 
 fn slice_limit(t: i32, id: i32) {
     if known != 0 {
-        if fact < 0 { bad_subscript(t, id) }
-        if static_length(id) > 0 && fact > static_length(id) { bad_subscript(t, id) }
+        if fact.lo < 0 { bad_subscript(t, id) }
+        if static_length(id) > 0 && fact.lo > static_length(id) { bad_subscript(t, id) }
     }
 }
 
@@ -3894,7 +4034,7 @@ fn view_argument(target: i32, mode: i32, wanted: i32) {
         let start = pos
         require_type(expression(1), 1)
         slice_limit(start, id)
-        let low = fact
+        let low = fact.lo
         let low_known = known
         ins("50")
         expect("..")
@@ -3904,7 +4044,7 @@ fn view_argument(target: i32, mode: i32, wanted: i32) {
         locked[id] -= 1
         if known == 1 {
             if low_known == 1 {
-                if fact < low { problem(end, "E0204", "INDEX_OUT_OF_BOUNDS", "slice end precedes start") }
+                if fact.lo < low { problem(end, "E0204", "INDEX_OUT_OF_BOUNDS", "slice end precedes start") }
             }
         }
         expect("]")
@@ -3949,32 +4089,22 @@ fn call(t: i32) -> i32 {
         let value = typed(1, cast)
         if integer(value) == false { problem(t, "E0110", "INVALID_CONVERSION", "invalid conversion") }
         expect(")")
-        if known != 0 {
-            if cast != value {
+        if cast != value {
+            if known != 0 {
                 if diagnostic_level == 2 {
                     evidence = Arithmetic {
-                        target: cast, op: 61, input_type: value, left: fact, right: 0,
-                        left_id: operand_id, right_id: 0, literal_at: 0, negative: false
+                        target: cast, op: 61, input_type: value, left_id: operand_id,
+                        right_id: 0, literal_at: 0, negative: false
                     }
+                    evidence_left = fact
                 }
-                if value == 4 {
-                    if fact < 0 { bad_range(t) }
-                }
-                if cast == 4 {
-                    if fact < 0 { bad_range(t) }
-                }
-                if cast > 4 {
-                    if fact < minimum(cast) { bad_range(t) }
-                    if fact > maximum(cast) { bad_range(t) }
-                }
+                fact = fit_integer(t, cast, value, fact)
+                evidence.target = 0
+                evidence.left_id = 0
             }
+            emit_cast(t, cast, value)
         }
-        evidence.target = 0
-        evidence.left_id = 0
-        if cast != value && (cast != 1 || value == 4) {
-            save_operands(value, false)
-            check_width(cast, value, arithmetic_handler(t, cast, 61, operand_id, 0, false))
-        }
+
         return cast
     }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
@@ -3984,8 +4114,8 @@ fn call(t: i32) -> i32 {
     let id = find(t)
     if bodies[id] == 0 { problem(t, "E0105", "UNKNOWN_FUNCTION", "unknown function") }
     // A hidden slot before the arguments points to the caller's result.
-    if types[id] > 10 {
-        local_address(reserve_cells(field_count[types[id] - 10]))
+    if types[id] > record_base {
+        local_address(reserve_record(types[id]))
         ins("50")
     }
     let saved = loans
@@ -3997,7 +4127,7 @@ fn call(t: i32) -> i32 {
             let wanted = arg_types[a]
             let start = pos
             let actual = typed(1, wanted)
-            if wanted > 10 {
+            if wanted > record_base {
                 require_at(start, actual, wanted)
                 // Snapshot before evaluating the next argument.
                 let offset = local_copy(wanted)
@@ -4030,8 +4160,8 @@ fn checked_index(t: i32, id: i32, star: bool) {
         locked[id] -= 1
         expect("]")
         if known != 0 {
-            if fact < 0 { bad_subscript(t, id) }
-            if static_length(id) > 0 && fact >= static_length(id) { bad_subscript(t, id) }
+            if fact.lo < 0 { bad_subscript(t, id) }
+            if static_length(id) > 0 && fact.lo >= static_length(id) { bad_subscript(t, id) }
         }
     }
     if lengths[id] > 0 {
@@ -4061,8 +4191,8 @@ fn subscript(id: i32, mode: i32, star: bool) -> i32 {
         if !star && !at("[") { invalid_view(t, "an array or view can only be indexed or borrowed") }
         checked_index(t, id, star)
     }
-    if types[id] <= 10 { return types[id] }
-    let layout = types[id] - 10
+    if types[id] <= record_base { return types[id] }
+    let layout = types[id] - record_base
     if lengths[id] == 0 { constant(0) }
     ins("69c0")               // element index to byte offset
     word(element_bytes(types[id]))
@@ -4084,7 +4214,7 @@ fn subscript(id: i32, mode: i32, star: bool) -> i32 {
     expect(".")
     let field = require_field(layout, identifier())
     ins("05")
-    word(4 * (field - field_start[layout]))
+    word(field_offset[field])
     return field_type[field]
 }
 
@@ -4107,12 +4237,12 @@ fn number_hint(hint: i32) -> i32 {
 }
 
 fn project(kind: i32) -> i32 {
-    if kind <= 10 || !eat(".") { return kind }
-    let layout = kind - 10
+    if kind <= record_base || !eat(".") { return kind }
+    let layout = kind - record_base
     let f = require_field(layout, identifier())
     memory_op(field_type[f], false)
     byte(128)
-    word(4 * (f - field_start[layout]))
+    word(field_offset[f])
     return field_type[f]
 }
 
@@ -4138,20 +4268,21 @@ fn primary(hint: i32) -> i32 {
             let kind = number_hint(hint)
             fact = literal(kind, true)
             known = 1
-            constant(fact)
+            emit_integer(kind, fact)
             return kind
         }
         enter()
         let kind = primary(hint)
         depth = depth - 1
         if integer(kind) == false { syntax("an integer") }
-        check_constant(op, kind, 1, 0, 0)
+        check_constant(op, kind, 1, Bits { lo: 0, hi: 0 }, 0)
         save_operands(kind, true)
-        let range_error = arithmetic_handler(op, kind, 45, 0, operand_id, false)
+        let range_error = arithmetic_handler(op, kind, kind, 45, 0, operand_id, false)
         operand_id = 0
+        if wide(kind) { byte(72) }
         ins("f7d8")
-        if kind == 4 { guard(130, range_error) } else { guard(128, range_error) }
-        if kind > 4 { check_width(kind, 1, range_error) }
+        if kind == 4 || kind == 11 { guard(130, range_error) } else { guard(128, range_error) }
+        if kind > 4 && !wide(kind) { check_width(kind, 1, range_error) }
         return kind
     }
     if at("&") { pointer_error(pos, "an address requires a pointer binding or parameter") }
@@ -4163,7 +4294,7 @@ fn primary(hint: i32) -> i32 {
         let kind = number_hint(hint)
         fact = literal(kind, false)
         known = 1
-        constant(fact)
+        emit_integer(kind, fact)
         return kind
     }
     if quote(c) {
@@ -4200,8 +4331,8 @@ fn primary(hint: i32) -> i32 {
     let id = lookup(t)
     if !star && field_count[id] != 0 && at("{") && predicate == 0 {
         pos = t
-        construct(id, reserve_cells(field_count[id]))
-        return project(10 + id)
+        construct(id, reserve_record(record_base + id))
+        return project(record_base + id)
     }
     if predicate != 0 {
         if id <= globals { problem(t, "E0120", "INVALID_CONTRACT", "global in contract") }
@@ -4210,14 +4341,14 @@ fn primary(hint: i32) -> i32 {
     if predicate == 2 && lengths[id] < 0 && fixed[id] == 0 {
         problem(t, "E0120", "INVALID_CONTRACT", "mutable view contents have no entry snapshot")
     }
-    if predicate == 2 && types[id] > 10 && lengths[id] == 0 && !star {
+    if predicate == 2 && types[id] > record_base && lengths[id] == 0 && !star {
         ins("488b85")
         word(16 + 8 * (arg_slots[current] - arg_slot[arg_start[current] + id - globals - 1]))
         return project(types[id])
     }
     let value_kind = subscript(id, 1, star)
     operand_id = 0
-    if value_kind > 10 {
+    if value_kind > record_base {
         known = 0
         return value_kind
     }
@@ -4274,163 +4405,90 @@ fn unsigned_comparison(t: i32) -> i32 {
     return comparison(t)
 }
 
-fn math_op(t: i32, op: str, assignment: str) -> bool {
-    if matches(t, op) { return true }
-    return matches(t, assignment)
-}
-
-// Evaluate known integer expressions without ever overflowing the i32 seed.
-// A u32 uses its signed bit pattern, just like unsigned_number().
 fn bad_range(t: i32) {
     problem(t, "E0201", "INTEGER_OVERFLOW", "integer outside the target range")
 }
 
-fn half_unsigned(a: i32) -> i32 {
-    if a >= 0 { return a / 2 }
-    return (a - -2147483648) / 2 + 1073741824
+// Long division works on nonnegative decimal digits. Before each step
+// the remainder is below the divisor, so at most nine subtractions follow.
+fn at_least(a: view i32, b: view i32) -> bool {
+    let i = len(a)
+    while i > 0 {
+        i -= 1
+        if a[i] != b[i] { return a[i] > b[i] }
+    }
+    return true
 }
 
-fn add_unsigned(t: i32, a: i32, b: i32) -> i32 {
-    if a < 0 {
-        if b < 0 { bad_range(t) }
-        if a >= -b { bad_range(t) }
-        return a + b
-    }
-    if b < 0 { return add_unsigned(t, b, a) }
-    if a > 2147483647 - b {
-        return -2147483648 + (a - (2147483647 - b) - 1)
-    }
-    return a + b
-}
-
-fn subtract_unsigned(t: i32, a: i32, b: i32) -> i32 {
-    if a < 0 {
-        if b >= 0 {
-            let low = a - -2147483648
-            if low < b { return 2147483647 - (b - low - 1) }
-            return a - b
+fn divide_digits(a: view i32, b: view i32, q: mut view i32, rem: mut view i32) {
+    let i = digit_count(a)
+    while i > 0 {
+        i -= 1
+        let j = len(rem) - 1
+        while j > 0 {
+            rem[j] = rem[j - 1]
+            j -= 1
         }
-    } else {
-        if b < 0 { bad_range(t) }
-    }
-    if a < b { bad_range(t) }
-    return a - b
-}
-
-fn multiply_unsigned(t: i32, a: i32, b: i32) -> i32 {
-    let v = 0
-    while b != 0 {
-        if b % 2 != 0 { v = add_unsigned(t, v, a) }
-        b = half_unsigned(b)
-        if b != 0 { a = add_unsigned(t, a, a) }
-    }
-    return v
-}
-
-fn divide_unsigned(a: i32, b: i32, rem: bool) -> i32 {
-    if b < 0 {
-        if a < 0 {
-            if a >= b {
-                if rem { return a - b }
-                return 1
+        rem[0] = a[i]
+        while at_least(rem, b) {
+            let borrow = 0
+            for k in 0..len(rem) {
+                let v = rem[k] - b[k] - borrow
+                borrow = 0
+                if v < 0 {
+                    v += 10
+                    borrow = 1
+                }
+                rem[k] = v
             }
-        }
-        if rem { return a }
-        return 0
-    }
-    if b == 1 {
-        if rem { return 0 }
-        return a
-    }
-    // Divide the high 31 bits, then bring down the low bit.
-    let top = half_unsigned(a)
-    let q = top / b * 2
-    let r = top % b
-    if r >= b - r {
-        r = r - (b - r)
-        q = q + 1
-    } else {
-        r = r + r
-    }
-    if a % 2 != 0 {
-        if r == b - 1 {
-            r = 0
-            q = q + 1
-        } else {
-            r = r + 1
+            q[i] += 1
         }
     }
-    if rem { return r }
-    return q
 }
 
-fn signed_product(t: i32, a: i32, b: i32) -> i32 {
-    if a == 0 { return 0 }
-    if a == -1 {
-        if b == -2147483648 { bad_range(t) }
-        return -b
+// Both the constant checker and D2 formatter use the same exact result.
+// Signed division truncates toward zero. Remainder follows the dividend.
+fn compute_digits(op: i32, a: view i32, sa: i32, b: view i32, sb: i32, d: mut view i32) -> i32 {
+    if op == 47 || op == 37 {
+        let rem: i32[20] = 0
+        divide_digits(a, b, mut d, mut rem)
+        if op == 47 { return sa * sb }
+        for i in 0..len(rem) { d[i] = rem[i] }
+        return sa
     }
-    if a > 0 {
-        if b > 2147483647 / a { bad_range(t) }
-        if b < -2147483648 / a { bad_range(t) }
-    } else {
-        if b < 2147483647 / a { bad_range(t) }
-        if b > -2147483648 / a { bad_range(t) }
+    if op == 45 { sb = -sb }
+    for i in 0..len(a) {
+        if op == 42 {
+            if a[i] == 0 { continue }
+            for j in 0..len(b) { d[i + j] += a[i] * b[j] * sa * sb }
+        } else {
+            d[i] = a[i] * sa + b[i] * sb
+        }
     }
-    return a * b
+    return normalize_digits(mut d)
 }
 
-fn folded(t: i32, kind: i32, a: i32, b: i32) -> i32 {
-    if math_op(t, "+", "+=") {
-        if kind == 4 { return add_unsigned(t, a, b) }
-        if b > 0 {
-            if a > 2147483647 - b { bad_range(t) }
-        } else {
-            if a < -2147483648 - b { bad_range(t) }
-        }
-        return a + b
-    }
-    if math_op(t, "-", "-=") {
-        if kind == 4 { return subtract_unsigned(t, a, b) }
-        if b > 0 {
-            if a < -2147483648 + b { bad_range(t) }
-        } else {
-            if a > 2147483647 + b { bad_range(t) }
-        }
-        return a - b
-    }
-    if math_op(t, "*", "*=") {
-        if kind == 4 { return multiply_unsigned(t, a, b) }
-        return signed_product(t, a, b)
-    }
-    let rem = math_op(t, "%", "%=")
-    if kind == 4 { return divide_unsigned(a, b, rem) }
-    if rem { return a % b }
-    if a == -2147483648 {
-        if b == -1 { bad_range(t) }
-    }
-    return a / b
-}
-
-fn check_constant(t: i32, kind: i32, left_known: i32, a: i32, left_id: i32) {
+fn check_constant(t: i32, kind: i32, left_known: i32, left: Bits, left_id: i32) {
     if known == 0 { return }
+    let op = source[first[t]]
     if diagnostic_level == 2 && left_known != 0 {
         evidence = Arithmetic {
-            target: kind, op: source[first[t]], input_type: kind, left: a, right: fact,
-            left_id: left_id, right_id: operand_id, literal_at: 0, negative: false
+            target: kind, op: op, input_type: kind, left_id: left_id, right_id: operand_id,
+            literal_at: 0, negative: false
         }
+        evidence_left = left
+        evidence_right = fact
     }
-    if fact == 0 {
-        if math_op(t, "/", "/=") { zero_error(t) }
-        if math_op(t, "%", "%=") { zero_error(t) }
-    }
+    if fact.lo == 0 && fact.hi == 0 && (op == 47 || op == 37) { zero_error(t) }
     known = left_known
     if known == 0 { return }
-    fact = folded(t, kind, a, fact)
-    if kind > 4 {
-        if fact < minimum(kind) { bad_range(t) }
-        if fact > maximum(kind) { bad_range(t) }
-    }
+    let a: i32[20] = 0
+    let b: i32[20] = 0
+    let d: i32[40] = 0
+    let sa = operand_digits(left, kind, mut a)
+    let sb = operand_digits(fact, kind, mut b)
+    let sign = compute_digits(op, a, sa, b, sb, mut d)
+    fact = checked_bits(t, kind, d, sign)
     evidence.target = 0
     evidence.left_id = 0
     evidence.right_id = 0
@@ -4456,41 +4514,72 @@ fn forget_mutable() {
     }
 }
 
+// Signed hardware division traps on min / -1. Handle every divisor of
+// -1 with checked negation or a zero remainder before reaching idiv.
+fn divide_wide(kind: i32, remainder: bool, range_error: i32, divisor_error: i32) {
+    ins("4885c9")
+    guard(132, divisor_error)
+    if kind == 11 {
+        ins("31d248f7f1")
+        if remainder { ins("4889d0") }
+        return
+    }
+    ins("4883f9ff0f85")
+    let ordinary = hole()
+    if remainder {
+        ins("31c0")
+    } else {
+        ins("48f7d8")
+        guard(128, range_error)
+    }
+    ins("e9")
+    let done = hole()
+    resolve(ordinary)
+    ins("489948f7f9")
+    if remainder { ins("4889d0") }
+    resolve(done)
+}
+
 fn math(t: i32, kind: i32, left_id: i32) {
-    if integer(kind) == false { problem(t, "E0113", "INVALID_OPERATION", "expected integer operands") }
-    let remainder = math_op(t, "%", "%=")
-    let division = math_op(t, "/", "/=")
-    if remainder { division = true }
-    save_operands(kind, false)
+    if !integer(kind) { problem(t, "E0113", "INVALID_OPERATION", "expected integer operands") }
     let op = source[first[t]]
+    let remainder = op == 37
+    let division = op == 47 || remainder
+    save_operands(kind, false)
     let range_error = overflow
-    if !division || (!remainder && (kind == 1 || kind >= 7)) {
-        range_error = arithmetic_handler(t, kind, op, left_id, operand_id, false)
+    if !division || (!remainder && signed_type(kind)) {
+        range_error = arithmetic_handler(t, kind, kind, op, left_id, operand_id, false)
     }
     if division {
-        let divisor_error = arithmetic_handler(t, kind, op, left_id, operand_id, true)
-        if kind == 4 {
-            ins("85c9")
-            guard(132, divisor_error)
-            ins("31d2f7f1")
-            if remainder { ins("89d0") }
+        let divisor_error = arithmetic_handler(t, kind, kind, op, left_id, operand_id, true)
+        if wide(kind) {
+            divide_wide(kind, remainder, range_error, divisor_error)
         } else {
-            emit_division(remainder, range_error, divisor_error)
+            if kind == 4 {
+                ins("85c9")
+                guard(132, divisor_error)
+                ins("31d2f7f1")
+                if remainder { ins("89d0") }
+            } else {
+                emit_division(remainder, range_error, divisor_error)
+            }
         }
     } else {
-        if math_op(t, "*", "*=") {
-            if kind == 4 { ins("f7e1") } else { ins("0fafc1") }
+        if wide(kind) { byte(72) }
+        if op == 42 {
+            if kind == 4 || kind == 11 { ins("f7e1") } else { ins("0fafc1") }
             guard(128, range_error)
         } else {
-            if math_op(t, "+", "+=") { ins("01c8") } else { ins("29c8") }
-            if kind == 4 { guard(130, range_error) } else { guard(128, range_error) }
+            if op == 43 { ins("01c8") } else { ins("29c8") }
+            if kind == 4 || kind == 11 { guard(130, range_error) } else { guard(128, range_error) }
         }
     }
-    if kind > 4 { check_width(kind, 1, range_error) }
+    if kind > 4 && !wide(kind) { check_width(kind, 1, range_error) }
 }
 
 fn binary(t: i32, order: i32, kind: i32, left_id: i32) -> i32 {
-    ins("89c158")          // right in ecx, left in eax
+    if wide(kind) { byte(72) }
+    ins("89c158")          // right in rcx, left in rax
     if order <= 4 {
         if kind == 2 {
             if order != 3 { problem(t, "E0113", "INVALID_OPERATION", "booleans are unordered") }
@@ -4500,8 +4589,9 @@ fn binary(t: i32, order: i32, kind: i32, left_id: i32) -> i32 {
             }
         }
         if bool_module == 0 { problem(t, "E0101", "UNKNOWN_TYPE", "missing st-bool import") }
+        if wide(kind) { byte(72) }
         ins("39c80f")
-        if kind == 4 { byte(unsigned_comparison(t)) } else { byte(comparison(t)) }
+        if kind == 4 || kind == 11 { byte(unsigned_comparison(t)) } else { byte(comparison(t)) }
         ins("c00fb6c0")
         return 2
     }
@@ -4574,7 +4664,7 @@ fn local_binding() {
         pointer_binding(t, 0, immutable)
         return
     }
-    if annotation > 10 {
+    if annotation > record_base {
         record_binding(t, annotation, immutable, false)
         return
     }
@@ -4603,7 +4693,7 @@ fn local_binding() {
     if annotation != 0 { require_at(start, kind, annotation) }
     let id = bind(t, kind)
     if immutable { fixed[id] = 1 }
-    if kind > 10 {
+    if kind > record_base {
         locations[id] = local_copy(kind)
         return
     }
@@ -4633,7 +4723,7 @@ fn assign_or_call() {
         let kind = subscript(id, 2, star)
         locked[id] += 1
         if fixed[id] != 0 { problem(t, "E0106", "CONST_ASSIGNMENT", "assignment to const") }
-        if kind > 10 {
+        if kind > record_base {
             expect("=")
             assign_record(kind, 1)
             locked[id] -= 1
@@ -4646,6 +4736,7 @@ fn assign_or_call() {
             access(id, kind, false)
             ins("50")
             require_type(typed(1, kind), kind)
+            if wide(kind) { byte(72) }
             ins("89c158")
             let left_id = id
             if indexed(id) { left_id = 0 }
@@ -4784,7 +4875,7 @@ fn statement() -> bool {
         if types[current] != 0 {
             if line_of[pos - 1] != line_of[pos] { problem(pos - 1, "E0107", "INVALID_RETURN", "expected return value") }
             require_type(typed(1, types[current]), types[current])
-            if types[current] > 10 {
+            if types[current] > record_base {
                 ins("488bbd")
                 word(16 + 8 * arg_slots[current])
                 copy_record(types[current], 1)
@@ -4878,7 +4969,7 @@ fn compile_function(id: i32) {
         while i <= arity[id] {
             let param = globals + i
             if matches(names[param], "result") { problem(names[param], "E0120", "INVALID_CONTRACT", "result is reserved in ensures") }
-            if types[param] > 10 && lengths[param] == 0 {
+            if types[param] > record_base && lengths[param] == 0 {
                 buffer_base(param)
                 locations[param] = local_copy(types[param])
             } else {

@@ -10,7 +10,7 @@ cmp plekc build/rebuilt
 make test
 ```
 
-For an independent starting point, run `make test SEED=/absolute/path/to/plekc-native`. The seed must support the [argument and string operations](#linux-file-and-process-operations) used by the command line. The [seed history](../bootstrap/seed/README.md) shows how to rebuild it from v0.5.0. Make verifies the bundled seed before executing it. You are responsible for checking a custom seed.
+For an independent starting point, run `make test SEED=/absolute/path/to/plekc-native`. The seed must support passing and returning records by value and the [argument and string operations](#linux-file-and-process-operations) used by the command line. The [seed history](../bootstrap/seed/README.md) shows how to rebuild it from v0.5.0. Make verifies the bundled seed before executing it. You are responsible for checking a custom seed.
 
 | Stage | Compiler used | Source | Output |
 | --- | --- | --- | --- |
@@ -42,7 +42,7 @@ All commands use the same front end. Use `-` for source on stdin. The driver acc
 ## Language support
 
 - Use UTF-8 source files with ASCII identifiers, newline-separated statements and `//` comments. [Source modules](modules.md) import functions, records and global bindings relative to the importing file. Import `[standard]` or individual `<st-io>`, `<st-bool>` and `<st-string>` modules. The standalone compiler recognizes these directly.
-- Values include `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `bool`, `char` and `str`. Decimal integers accept underscore separators. Strings and characters support escaped quotes, backslashes, newlines, tabs, carriage returns and NUL. Indexing counts Unicode scalars. Byte streams carry all 256 byte values.
+- Values include [checked integers](integers.md) from `i8` through `i64` and `u8` through `u64`, `bool`, `char` and `str`. Decimal integers accept underscore separators. Strings and characters support escaped quotes, backslashes, newlines, tabs, carriage returns and NUL. Indexing counts Unicode scalars. Byte streams carry all 256 byte values.
 - Global scalars use literal initializers. A global `var data: i32[1024] = 0` declares a checked buffer. Use `let` for locals, `const` after `var` or `let` for immutable scalars and compound assignments for mutable integer scalars.
 - The standalone compiler supports [local arrays and iteration](reviewable-code.md). Use `let data: i32[8] = 0`, `for i in 0..len(data)`, `continue` and `break`. Indexed assignments check the index before evaluating the right operand, including compound assignments.
 - Pass a typed buffer to a `view T` parameter for reading or a `mut view T` parameter for writing. The type `T` can be a scalar or record. The [view example](../examples/views.plek) passes `mut data[2..6]` to a sort function. See [the borrowing rules](reviewable-code.md#checked-views-in-the-standalone-compiler).

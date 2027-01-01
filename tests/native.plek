@@ -9,6 +9,7 @@
 #import from [text_tests] *
 #import from [api_tests] *
 #import from [memory] *
+#import from [wide] *
 #import from [rejections] *
 
 // Standalone compiler tests. Each program is compiled in a new process.
@@ -592,7 +593,8 @@ fn errors() {
     reject("fn main() { let s = \"oops }")
     reject("fn main() { let s = \"\\z\" }")
     reject("fn f() -> i32 {}\nfn main() {}")
-    reject("fn main() { let x: u64 = 0 }")
+    must_reject("fn main() { let x: u65 = 0 }", "E0101")
+    must_reject("fn main() { let x: u64 = 18446744073709551616 }", "E0201")
     reject("fn main() {}\0")
     reject("fn 🐱() {}")
     reject("fn main() { let x = open_read(\"test\") }")
@@ -650,6 +652,8 @@ fn main() {
     example("examples/pointers.plek", "7\n100\n")
     pointer_tests()
     typed_view_tests()
+    example("examples/wide.plek", "12884901889\n")
+    wide_tests()
     example("examples/heap.plek", "21\n")
     heap_tests()
     resize_tests()

@@ -1,0 +1,16 @@
+#import from [standard] *
+
+// Values count bytes. The sum exceeds the unsigned 32-bit range.
+fn total(sizes: view u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..len(sizes) { n += sizes[i] }
+    return n
+}
+
+fn main() {
+    let sizes: u64[3] = 0
+    sizes[0] = 4_294_967_296
+    sizes[1] = 8_589_934_592
+    sizes[2] = 1
+    print(total(sizes))
+}
