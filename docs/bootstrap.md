@@ -44,12 +44,21 @@ Large frames can hit the byte budget first. Programs reserve half the initial Li
 
 The stream compiler embeds line and column in each error. Regression tests exercise 3,000 locals per frame and [600 locals with a 1 MiB process stack](../tests/small-stack.plek) during CI.
 
+## Constructing text
+
+With `[standard]` or `<st-string>`, `text_from(values)` copies a `view i32` of Unicode scalars into an immutable `str`. The string survives changes to the input. Programs using this operation reserve an 8 MiB arena for the process lifetime. Invalid scalars and insufficient space for the worst-case encoding report E0304.
+
 ## Linux file and process operations
 
 The standalone compiler supports an explicit `#import from <st-system> *` in addition to the standard import. This experimental module is specific to the Linux x86-64 standalone path. Programs using it have the same file and process access as their caller. Run only trusted programs.
 
 | Call | Behavior |
 | --- | --- |
+| `arg_count()`, `arg_bytes(i, mut dest)` | The argument count includes the executable. Copy argument `i` as raw bytes into a mutable i32 view, returning the byte count without NUL. A short view receives the prefix and returns −1. An invalid index reports E0204. |
+| `process_id()` | Get the current Linux process ID. |
+| `create_executable(path)` | Create a new executable exclusively. Existing files are left untouched. |
+| `same_handle(a, b)` | Compare the device and inode of two open descriptors. Returns a bool. |
+| `rename_file(from, to)`, `remove_file(path)` | Rename a file or unlink a path, returning zero or a negative Linux error. |
 | `open_read(path)` | Open an existing file for reading. |
 | `open_write(path)`, `open_executable(path)` | Create or truncate a file. New files use mode 0600 or 0700 subject to umask. Existing permissions are preserved. |
 | `read_from(fd)`, `write_to(fd, byte)` | Read or write one byte. A read returns −1 at EOF. |

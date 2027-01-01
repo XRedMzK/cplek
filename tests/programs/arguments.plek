@@ -1,0 +1,36 @@
+#import from [standard] *
+#import from <st-system> *
+
+fn main() {
+    let raw: i32[8] = 0
+    print(arg_count())
+    print(process_id() > 0)
+    print(arg_bytes(1, mut raw[0..4]))
+    let n = arg_bytes(1, mut raw)
+    let name = text_from(raw[0..n])
+    print(arg_bytes(2, mut raw))
+    print(raw[0])
+    print(raw[1])
+    print(arg_bytes(3, mut raw))
+    print(str_len(text_from(raw[0..0])))
+    raw[0] = 233
+    raw[1] = 8364
+    raw[2] = 128049
+    print(text_from(raw[0..3]))
+    print(name)
+    let fd = create_executable(name)
+    print(fd >= 0)
+    print(create_executable(name) < 0)
+    write_to(fd, 65)
+    let copy = open_read(name)
+    print(same_handle(fd, copy))
+    print(same_handle(fd, 0))
+    close_file(fd)
+    close_file(copy)
+    print(rename_file(name, "moved"))
+    let moved = open_read("moved")
+    print(read_from(moved))
+    close_file(moved)
+    print(remove_file("moved"))
+    print(remove_file("moved") < 0)
+}
