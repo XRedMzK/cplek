@@ -1,0 +1,18 @@
+#import from [standard] *
+#import from <st-memory> *
+
+record Header repr(C) {
+    kind: u8
+    valid: bool
+    count: u16
+    bytes: u64
+    status: i8
+}
+
+fn main() {
+    print(sizeof(Header))
+    print(alignof(Header))
+    print(offsetof(Header, count))
+    print(offsetof(Header, bytes))
+    print(offsetof(Header, status))
+}

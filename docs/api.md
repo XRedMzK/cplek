@@ -23,6 +23,8 @@ fn divide(a: u32, b: u32) -> u32
     ensures result <= a
 ```
 
+Record signatures include an explicit `repr(C)` when present. In JSON, each record's [layout](layout.md) includes `target`, `representation`, total `size`, `alignment` and ordered `fields`. Each field carries its name, type, byte offset and value size. Subtracting two adjacent offsets can include padding. Use the field's own size for its data width.
+
 In JSON the top-level `exports` array contains a `name`, `kind` and canonical `signature` for every declaration. Functions also have ordered `requires` and `ensures` arrays. Empty arrays indicate that no such clauses were declared.
 
 ```json

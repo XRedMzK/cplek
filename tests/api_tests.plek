@@ -58,6 +58,10 @@ fn api_tests() {
     check(count[exports] == 3, "exclude main, private names and imported symbols")
     let first = head[exports]
     expect_field(first, "signature", "var const MARK: str = \"α\\n🐱\"")
+    let layout = field(link[first], "layout")
+    expect_field(layout, "representation", "native")
+    expect_field(layout, "alignment", "4")
+    expect_field(layout, "size", "8")
     let last = link[link[first]]
     expect_field(last, "name", "run")
     expect_field(last, "kind", "fn")
@@ -103,6 +107,9 @@ fn api_tests() {
     review("record S { y:i32 }\nfn update(a:mut view i32) {}", "possible breaking change in public declaration")
     contains("+ record S { y: i32 }")
     contains("+ fn update(a: mut view i32)")
+    signature("record S { x:u8, y:u8 }", "old.api")
+    review("record S repr(C) { x:u8, y:u8 }", "possible breaking change in public declaration")
+    contains("+ record S repr(C) { x: u8, y: u8 }")
     save("bad.api", "    requires x > 0\n")
     compare_files("bad.api", "old.api", 2)
     contains("Clause without a declaration")

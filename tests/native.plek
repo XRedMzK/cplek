@@ -10,6 +10,7 @@
 #import from [api_tests] *
 #import from [memory] *
 #import from [wide] *
+#import from [layout_tests] *
 #import from [rejections] *
 
 // Standalone compiler tests. Each program is compiled in a new process.
@@ -654,6 +655,8 @@ fn main() {
     typed_view_tests()
     example("examples/wide.plek", "12884901889\n")
     wide_tests()
+    example("examples/layout.plek", "24\n8\n2\n8\n16\n")
+    layout_tests()
     example("examples/heap.plek", "21\n")
     heap_tests()
     resize_tests()
