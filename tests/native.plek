@@ -6,6 +6,7 @@
 #import from [diagnostics] *
 #import from [driver] *
 #import from [modules] *
+#import from [text_tests] *
 #import from [rejections] *
 
 // Standalone compiler tests. Each program is compiled in a new process.
@@ -642,6 +643,7 @@ fn main() {
     cli_tests()
     driver_tests()
     module_tests()
+    text_tests()
     runtime_arithmetic()
     bounds_reports()
     errors()

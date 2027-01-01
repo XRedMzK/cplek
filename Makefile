@@ -42,7 +42,7 @@ test: test-native test-limits
 test-native: build/test-native
 	@set -eu; work=$$(mktemp -d build/native.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
-	cp -R plekc build/stage[123] bootstrap tests/programs examples docs "$$work/"; \
+	cp -R plekc build/stage[123] bootstrap tests/programs examples docs lib "$$work/"; \
 	(cd "$$work" && timeout 120 env PATH=/nonexistent ../test-native)
 
 test-limits: build/test-stack
