@@ -91,9 +91,24 @@ With `--format=json`, successful `check` and `build` commands write JSON to stdo
 - **Source files** use UTF-8 and the `.plek` extension. Identifiers start with a Latin letter or underscore and can also contain digits. Use `//` for comments. Separate simple statements with newlines. Semicolons are invalid.
 - **Functions** declare parameter and return types. Programs start at `fn main() {}`. Functions support forward calls, `return`, blocks, `if`, `else` and `while`. Arguments and operands are evaluated from left to right.
 - **Bindings** use `var` for explicitly typed globals and `let` for locals with optional type inference. Both require initializers. Use `var const` or `let const` to prevent reassignment. A visible name cannot be redeclared.
-- **Numbers** include signed and unsigned 8-, 16-, 32-, 64- and 128-bit integers, plus `fp32` and `fp64`. Without a type context, integer literals default to `i32` and decimal literals to `fp64`. Underscores can separate digits, as in `9_000_000_000`.
+- **Numbers** include signed and unsigned 8-, 16-, 32-, 64- and 128-bit integers, plus `fp32` and `fp64`. Without a type context, integer literals default to `i32` and literals with a decimal point to `fp64`.
 - **Arithmetic** supports `+`, `-`, `*`, `/`, integer remainder `%`, comparisons and compound assignment. Integer division truncates toward zero. The compiler checks known integer values statically. Generated code checks dynamic operations for overflow, division by zero and out-of-range conversions.
 - **Conversions** such as `u16(a)` and `fp64(x)` work between integers, from integers to floating point and from `fp32` to `fp64`. Floating-point operations can round and do not use the integer overflow rules.
+
+### Decimal literals
+
+Use one underscore between digits to improve readability. A decimal point needs a digit on each side. The compiler reports the first invalid separator or token.
+
+| Source | Result |
+| --- | --- |
+| `let count: i64 = 9_000_000_000` | Valid. The explicit type is wide enough for the integer. |
+| `let x: fp32 = 1_024.1_25` | Valid. The value is `1024.125`. |
+| `42_`, `1__2`, `1_.0`, `1.2_` | `E0004 INVALID_NUMBER` at the misplaced underscore |
+| `1.`, `1._0`, `1..0`, `1.2.3` | `E0004 INVALID_NUMBER` at the invalid dot |
+| `.5` | `E0010 EXPECTED_TOKEN` at the leading dot. Write `0.5`. |
+| `1e3`, `1.2e3` | `E0004 INVALID_NUMBER` at `e`. Exponent notation is unsupported. |
+
+The compiler converts a decimal literal at the target precision. If it overflows, `E0203 FLOAT_OVERFLOW` points to the first digit. For example, a `1` followed by 39 zeros and `.0` overflows `fp32` but fits in `fp64`.
 
 ### Modules and type objects
 

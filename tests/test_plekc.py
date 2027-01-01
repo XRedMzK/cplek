@@ -218,6 +218,51 @@ class CompilerTests(unittest.TestCase):
         d = self.failure("run")
         self.assertEqual((d["target"], d["operands"], d["min"]), ("u8", [-1], 0))
 
+    def test_decimal_separators(self):
+        self.source("""
+            #import from <st-io> *
+            fn main() {
+                let count: i64 = 9_000_000_000
+                let value: fp32 = 1_024.1_25
+                print(count)
+                print(value)
+            }
+        """)
+        self.assertEqual(self.invoke("run").stdout, "9000000000\n1024.125\n")
+
+    def test_malformed_decimal_locations(self):
+        prefix = "    let x = "
+        for literal, offset in [
+            ("42_", 2), ("1__2", 1), ("1_.0", 1), ("1._0", 1),
+            ("1.", 1), ("1..0", 1), ("1.2.3", 3), ("1.2_", 3),
+            ("1e3", 1), ("1.2e3", 3),
+        ]:
+            with self.subTest(literal=literal):
+                self.source(f"fn main() {{\n{prefix}{literal}\n}}")
+                d = self.failure()
+                self.assertEqual((d["code"], d["error"]), ("E0004", "INVALID_NUMBER"))
+                self.assertEqual((d["line"], d["column"]), (2, len(prefix) + 1 + offset))
+
+        # A leading dot is a separate token, so the parser rejects it.
+        self.source(f"fn main() {{\n{prefix}.5\n}}")
+        d = self.failure()
+        self.assertEqual((d["code"], d["error"]), ("E0010", "EXPECTED_TOKEN"))
+        self.assertEqual((d["line"], d["column"]), (2, len(prefix) + 1))
+
+    def test_decimal_float_range(self):
+        for kind, exponent, precision in [("fp32", 128, 24), ("fp64", 1024, 53)]:
+            with self.subTest(kind=kind):
+                prefix = f"    let x: {kind} = "
+                # The largest finite value is one spacing below 2**exponent.
+                limit = 1 << exponent
+                largest = limit - (1 << (exponent - precision))
+                self.source(f"fn main() {{\n{prefix}{largest}.0\n}}")
+                self.invoke("check")
+                self.source(f"fn main() {{\n{prefix}{limit}.0\n}}")
+                d = self.failure()
+                self.assertEqual((d["code"], d["error"]), ("E0203", "FLOAT_OVERFLOW"))
+                self.assertEqual((d["line"], d["column"]), (2, len(prefix) + 1))
+
     def test_float_storage(self):
         self.source("""
             #import from [standard] *
@@ -353,7 +398,6 @@ object @sum {
             ("fn main() { let a = a }", "UNKNOWN_VARIABLE"),
             ("fn main() { let a = 1 / 0 }", "DIVISION_BY_ZERO"),
             ("fn main() { let a = -i8(-128) }", "INTEGER_OVERFLOW"),
-            ("fn main() { let a = 1_ }", "INVALID_NUMBER"),
             ("fn main() { let a = 'ab' }", "INVALID_CHAR"),
             ('fn main() { let a = "no }', "UNCLOSED_LITERAL"),
             ("fn main() { let x = }", "EXPECTED_TOKEN"),
