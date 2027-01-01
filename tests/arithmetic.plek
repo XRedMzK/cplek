@@ -1,0 +1,142 @@
+// Compare integer spellings directly. Multiplying two u128 maxima needs
+// 256 result bits and cannot pass through an i32 or a floating-point value.
+fn operands(a: str, b: str) {
+    let list = field(report, "operands")
+    check(count[list] == 2, "binary operands")
+    check(scalar_is(head[list], a), "left operand")
+    check(scalar_is(link[head[list]], b), "right operand")
+}
+
+fn declaration(id: i32, index: str, name: str, row: str, column: str) {
+    expect_field(id, "operand", index)
+    expect_field(id, "type", "u8")
+    expect_field(id, "name", name)
+    expect_field(id, "file", program_path)
+    position(id, row, column)
+}
+
+fn overflow(is_static: bool) {
+    expect("error", "INTEGER_OVERFLOW")
+    expect("target", "u8")
+    expect("operator", "+")
+    operands("250", "10")
+    expect("min", "0")
+    expect("max", "255")
+    expect("result", "260")
+    expect("required_bits", "9")
+    expect("write_blocked", "true")
+    let sources = field(report, "sources")
+    check(count[sources] == 2, "source count")
+    let first = head[sources]
+    if is_static {
+        position(report, "4", "21")
+        declaration(first, "0", "a", "2", "9")
+        declaration(link[first], "1", "b", "3", "9")
+    } else {
+        position(report, "2", "14")
+        declaration(first, "0", "x", "1", "8")
+        declaration(link[first], "1", "y", "1", "15")
+    }
+}
+
+fn guard_case(text: str, code: str, left: str, right: str) {
+    accepts(text)
+    runtime(text, code)
+    expect("line", "2")
+    operands(left, right)
+    let first = head[field(report, "sources")]
+    expect_field(first, "name", "x")
+    expect_field(link[first], "name", "y")
+}
+
+fn outside(text: str, value: str) {
+    rejects(text, "E0201")
+    expect("result", value)
+}
+
+fn bad_number(text: str, column: str) {
+    rejects(text, "E0004")
+    expect("error", "INVALID_NUMBER")
+    position(report, "2", column)
+}
+
+fn arithmetic_tests() {
+    begin("static and runtime overflow agree")
+    rejects("fn main() {\n    let a: u8 = 250\n    let b: u8 = 10\n    let sum: u8 = a + b\n}\n", "E0201")
+    overflow(true)
+    let dynamic = "fn add(x: u8, y: u8) -> u8 {\n    return x + y\n}\nfn main() {\n    let sum: u8 = add(250, 10)\n}\n"
+    accepts(dynamic)
+    runtime(dynamic, "E0201")
+    overflow(false)
+    begin("runtime arithmetic guards")
+    guard_case("#import from <st-io> *\nfn calc(x: u8, y: u8) -> u8 { return x + y }\nfn main() { print(calc(250, 10)) }\n", "E0201", "250", "10")
+    guard_case("#import from <st-io> *\nfn calc(x: u8, y: u8) -> u8 { return x - y }\nfn main() { print(calc(0, 1)) }\n", "E0201", "0", "1")
+    guard_case("#import from <st-io> *\nfn calc(x: u8, y: u8) -> u8 { return x / y }\nfn main() { print(calc(12, 0)) }\n", "E0202", "12", "0")
+    guard_case("#import from <st-io> *\nfn calc(x: u8, y: u8) -> u8 { return x % y }\nfn main() { print(calc(1, 0)) }\n", "E0202", "1", "0")
+    begin("strict types")
+    rejects("fn main() {\n    let a: u8 = 250\n    let b: u16 = 10\n    let c: u16 = a + b\n}\n", "E0102")
+    expect("expected", "u8")
+    expect("received", "u16")
+    position(report, "4", "20")
+    let first = head[field(report, "sources")]
+    expect_field(first, "type", "u8")
+    expect_field(link[first], "type", "u16")
+    begin("explicit arithmetic modes and conversions")
+    output_is("#import from <st-io> *\nfn main() {\n    let a: u8 = 250\n    print(wrapping_add(a, 10))\n    print(saturating_add(a, 10))\n    print(u16(a) + 10)\n    print(10 + u16(a))\n    print(-7 / 3)\n    print(-7 % 3)\n}\n", "4\n255\n260\n260\n-2\n-1\n")
+    runtime("#import from <st-io> *\nfn narrow(x: i16) -> u8 { return u8(x) }\nfn main() { print(narrow(-1)) }\n", "E0201")
+    expect("target", "u8")
+    expect("min", "0")
+    check(count[field(report, "operands")] == 1, "one operand")
+    check(scalar_is(head[field(report, "operands")], "-1"), "checked cast")
+    begin("all signed and unsigned boundaries")
+    outside("fn main() { let a: i8 = -129 }\n", "-129")
+    outside("fn main() { let a: i8 = 128 }\n", "128")
+    outside("fn main() { let a: u8 = -1 }\n", "-1")
+    outside("fn main() { let a: u8 = 256 }\n", "256")
+    outside("fn main() { let a: i16 = -32769 }\n", "-32769")
+    outside("fn main() { let a: i16 = 32768 }\n", "32768")
+    outside("fn main() { let a: u16 = -1 }\n", "-1")
+    outside("fn main() { let a: u16 = 65536 }\n", "65536")
+    outside("fn main() { let a: i32 = -2147483649 }\n", "-2147483649")
+    outside("fn main() { let a: i32 = 2147483648 }\n", "2147483648")
+    outside("fn main() { let a: u32 = -1 }\n", "-1")
+    outside("fn main() { let a: u32 = 4294967296 }\n", "4294967296")
+    outside("fn main() { let a: i64 = -9223372036854775809 }\n", "-9223372036854775809")
+    outside("fn main() { let a: i64 = 9223372036854775808 }\n", "9223372036854775808")
+    outside("fn main() { let a: u64 = -1 }\n", "-1")
+    outside("fn main() { let a: u64 = 18446744073709551616 }\n", "18446744073709551616")
+    outside("fn main() { let a: i128 = -170141183460469231731687303715884105729 }\n", "-170141183460469231731687303715884105729")
+    outside("fn main() { let a: i128 = 170141183460469231731687303715884105728 }\n", "170141183460469231731687303715884105728")
+    outside("fn main() { let a: u128 = -1 }\n", "-1")
+    outside("fn main() { let a: u128 = 340282366920938463463374607431768211456 }\n", "340282366920938463463374607431768211456")
+    output_is("#import from <st-io> *\nfn main() {\nprint(i8(-128))\nprint(i8(127))\nprint(u8(0))\nprint(u8(255))\nprint(i16(-32768))\nprint(i16(32767))\nprint(u16(0))\nprint(u16(65535))\nprint(i32(-2147483648))\nprint(i32(2147483647))\nprint(u32(0))\nprint(u32(4294967295))\nprint(i64(-9223372036854775808))\nprint(i64(9223372036854775807))\nprint(u64(0))\nprint(u64(18446744073709551615))\nprint(i128(-170141183460469231731687303715884105728))\nprint(i128(170141183460469231731687303715884105727))\nprint(u128(0))\nprint(u128(340282366920938463463374607431768211455))\n}\n", "-128\n127\n0\n255\n-32768\n32767\n0\n65535\n-2147483648\n2147483647\n0\n4294967295\n-9223372036854775808\n9223372036854775807\n0\n18446744073709551615\n-170141183460469231731687303715884105728\n170141183460469231731687303715884105727\n0\n340282366920938463463374607431768211455\n")
+    begin("wide product")
+    runtime("#import from <st-io> *\nfn square(x: u128) -> u128 { return x * x }\nfn main() { print(square(340282366920938463463374607431768211455)) }\n", "E0201")
+    expect("result", "115792089237316195423570985008687907852589419931798687112530834793049593217025")
+    expect("required_bits", "256")
+    begin("decimal separators and malformed literal positions")
+    output_is("#import from <st-io> *\nfn main() {\n    let count: i64 = 9_000_000_000\n    let value: fp32 = 1_024.1_25\n    print(count)\n    print(value)\n}\n", "9000000000\n1024.125\n")
+    bad_number("fn main() {\n    let x = 42_\n}\n", "15")
+    bad_number("fn main() {\n    let x = 1__2\n}\n", "14")
+    bad_number("fn main() {\n    let x = 1_.0\n}\n", "14")
+    bad_number("fn main() {\n    let x = 1._0\n}\n", "14")
+    bad_number("fn main() {\n    let x = 1.\n}\n", "14")
+    bad_number("fn main() {\n    let x = 1..0\n}\n", "14")
+    bad_number("fn main() {\n    let x = 1.2.3\n}\n", "16")
+    bad_number("fn main() {\n    let x = 1.2_\n}\n", "16")
+    bad_number("fn main() {\n    let x = 1e3\n}\n", "14")
+    bad_number("fn main() {\n    let x = 1.2e3\n}\n", "16")
+    rejects("fn main() {\n    let x = .5\n}\n", "E0010")
+    position(report, "2", "13")
+    expect("error", "EXPECTED_TOKEN")
+    begin("finite float range and storage precision")
+    accepts("fn main() {\n    let x: fp32 = 340282346638528859811704183484516925440.0\n}\n")
+    rejects("fn main() {\n    let x: fp32 = 340282366920938463463374607431768211456.0\n}\n", "E0203")
+    expect("error", "FLOAT_OVERFLOW")
+    position(report, "2", "19")
+    accepts("fn main() {\n    let x: fp64 = 179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0\n}\n")
+    rejects("fn main() {\n    let x: fp64 = 179769313486231590772930519078902473361797697894230657273430081157732675805500963132708477322407536021120113879871393357658789768814416622492847430639474124377767893424865485276302219601246094119453082952085005768838150682342462881473913110540827237163350510684586298239947245938479716304835356329624224137216.0\n}\n", "E0203")
+    expect("error", "FLOAT_OVERFLOW")
+    position(report, "2", "19")
+    output_is("#import from [standard] *\nfn main() {\n    let i: i16 = 10\n    let f: fp32 = 3.5\n    let mixed: @float = i + f\n    print(mixed)\n    let single: fp32 = 16777216.0\n    let double: fp64 = fp64(single)\n    print(single + 1.0 == single)\n    print(double + 1.0 == double)\n    print(-2.5)\n}\n", "13.5\ntrue\nfalse\n-2.5\n")
+}

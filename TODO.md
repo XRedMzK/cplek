@@ -17,3 +17,7 @@ Record a small example and its impact when a language feature makes the compiler
 - [ ] **Process arguments.** Calls to `argument` accumulate process-wide state until `execute`. Passing a list directly would make the ownership and lifetime of the arguments clear.
 - [ ] **Test imports.** The Makefile concatenates the helper source and the suite because the standalone compiler cannot import a library of ordinary functions yet. Support source-relative modules without introducing path-dependent output.
 - [ ] **Failure messages.** `check` can report a group and assertion number. Source-location intrinsics would let the runner identify the offending line even after another check is inserted.
+- [ ] **Embedded programs.** Multiline regression inputs in `tests/contracts.plek` require many newline and quote escapes. A raw string syntax with an explicit indentation rule would make compiler tests easier to review.
+- [ ] **Indexed assignment.** `count[id] += 1` is rejected even though `count[id] = count[id] + 1` works. Specify how to evaluate a side-effecting index exactly once.
+- [ ] **Diagnostics for the developer.** A duplicate name in the combined test executable reports a line in the combined file. Preserve the source filename and range when modules become available.
+- [ ] **Test data and large numbers.** The diagnostic reader compares decimal representations of up to 256-bit results. Supporting wider integers and a shared JSON reader would reduce the amount of test-only code.

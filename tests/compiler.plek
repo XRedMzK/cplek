@@ -1,0 +1,286 @@
+// Driver for the full compiler. Use a name that exercises both UTF-8
+// and escaping in diagnostic locations.
+var const program_path: str = "программа \"1\".plek"
+
+fn cli(cmd: str, path: str) {
+    argument("./plekc")
+    argument(cmd)
+    argument(path)
+}
+
+fn invoke(cmd: str) { cli(cmd, program_path) }
+
+fn source(text: str) { save(program_path, text) }
+
+fn success() {
+    run("empty", 0)
+    expect_file("err", "")
+}
+
+fn accepts(text: str) {
+    source(text)
+    invoke("check")
+    success()
+}
+
+fn run_file(path: str, answer: str) {
+    cli("run", path)
+    success()
+    expect_file("out", answer)
+}
+
+fn output_is(text: str, answer: str) {
+    source(text)
+    run_file(program_path, answer)
+}
+
+fn diagnostic(cmd: str, path: str, level: str, output: str) {
+    cli(cmd, path)
+    argument("--format=json")
+    argument("--diagnostics")
+    argument(level)
+    run("empty", 1)
+    expect_file("out", output)
+    check_report(level)
+    if scalar_is(field(report, "error"), "IMPORT_CYCLE") {
+        expect("file", "numbers.plek")
+    } else {
+        expect("file", path)
+    }
+}
+
+fn error_at(cmd: str, text: str, code: str, output: str) {
+    source(text)
+    diagnostic(cmd, program_path, "D2", output)
+    expect("code", code)
+}
+
+fn rejects(text: str, code: str) { error_at("check", text, code, "") }
+fn runtime(text: str, code: str) { error_at("run", text, code, "") }
+
+fn error_named(text: str, name: str) {
+    source(text)
+    diagnostic("check", program_path, "D2", "")
+    expect("error", name)
+}
+
+fn usage(path: str) {
+    load(path)
+    contains("plekc check")
+    contains("plekc build")
+    contains("plekc run")
+}
+
+fn help(flag: str) {
+    argument("./plekc")
+    argument(flag)
+    success()
+    usage("out")
+}
+
+fn bad_usage(cmd: str) {
+    argument("./plekc")
+    if str_len(cmd) > 0 { argument(cmd) }
+    run("empty", 2)
+    expect_file("out", "")
+    usage("err")
+}
+
+fn emit(kind: str, path: str) {
+    invoke("build")
+    argument("-o")
+    argument(path)
+    argument(kind)
+    success()
+}
+
+fn reproducible(kind: str, marker: str) {
+    emit(kind, "artifact")
+    load("artifact")
+    contains(marker)
+    invoke("build")
+    argument(kind)
+    argument("-o")
+    argument("again")
+    success()
+    check(same_file("artifact", "again"), "reproducible output")
+}
+
+fn build_and_run(text: str, answer: str) {
+    source(text)
+    emit("--emit=exe", "binary")
+    argument("./binary")
+    success()
+    expect_file("out", answer)
+}
+
+fn driver_tests() {
+    begin("CLI help and usage errors")
+    help("--help")
+    help("-h")
+    bad_usage("")
+    bad_usage("check")
+    bad_usage("build")
+    bad_usage("run")
+    invoke("unknown")
+    run("empty", 2)
+    expect_file("out", "")
+    usage("err")
+    rejects("fn main() { let x: u8 = 256 }", "E0201")
+
+    begin("runnable examples")
+    run_file("examples/main.plek", "13.14\n")
+    run_file("examples/neuron.plek", "1.25\n0\n")
+    run_file("examples/counter.plek", "0\n1\n2\n")
+    run_file("examples/pixel.plek", "255\n")
+    run_file("examples/contracts.plek", "4\n")
+    run_file("examples/divide-by-eight.plek", "0\n1\n1\n")
+    begin("type resolution")
+    cli("check", "examples/main.plek")
+    argument("--format")
+    argument("json")
+    argument("--diagnostics=D2")
+    success()
+    read_report("out")
+    expect("ok", "true")
+    let v = head[field(report, "resolution")]
+    let found = false
+    while v != 0 {
+        if scalar_is(field(v, "op"), "convert") {
+            expect_field(v, "from", "@int")
+            expect_field(v, "type", "@float")
+            expect_field(v, "storage", "fp32")
+            found = true
+        }
+        v = link[v]
+    }
+    check(found, "missing conversion")
+
+    begin("emission and reproducibility")
+    build_and_run("#import from <st-io> *\nfn main() { print(10 + 2 * 3) }\n", "16\n")
+    reproducible("--emit=c", "int main(void)")
+    reproducible("--emit=llvm", "@main(")
+    begin("invalid builds preserve files")
+    source("fn main() {}")
+    invoke("build")
+    argument("-o")
+    argument(program_path)
+    run("empty", 1)
+    expect_file(program_path, "fn main() {}")
+    save("artifact", "old")
+    source("fn main() { let x: u8 = 256 }")
+    invoke("build")
+    argument("-o")
+    argument("artifact")
+    run("empty", 1)
+    expect_file("artifact", "old")
+}
+
+fn buffer_tests() {
+    begin("all bytes and EOF")
+    range_input()
+    source("#import from [standard] *\nvar data: i32[256] = 0\nfn main() {\n    let b = read_byte()\n    while b != -1 {\n        data[b] = data[b] + b\n        write_byte(data[b])\n        b = read_byte()\n    }\n    write_error_byte(33)\n    exit_process(7)\n}\n")
+    invoke("run")
+    run("input", 7)
+    expect_range("")
+    expect_file("err", "!")
+    begin("Unicode indexing")
+    output_is("#import from [standard] *\nfn main() {\n    let text = \"aл🐱\"\n    print(str_len(text))\n    print(code_at(text, 2))\n    print(str_len(\"\"))\n}\n", "3\n128049\n0\n")
+    runtime("#import from [standard] *\nfn main() { print(code_at(\"x\", -1)) }\n", "E0204")
+    runtime("#import from [standard] *\nfn main() { print(code_at(\"x\", 1)) }\n", "E0204")
+    begin("checked stores evaluate the index first")
+    rejects("var a: i32[2] = 0\nfn main() { let n = a[-1] }\n", "E0204")
+    error_at("run", "#import from [standard] *\nvar a: i32[2] = 0\nfn index() -> i32 {\n    print(1)\n    return -1\n}\nfn value() -> i32 {\n    print(2)\n    return 0\n}\nfn main() { a[index()] = value() }\n", "E0204", "1\n")
+    rejects("var a: i32[2] = 0\nfn main() { let n = a[2] }\n", "E0204")
+    error_at("run", "#import from [standard] *\nvar a: i32[2] = 0\nfn index() -> i32 {\n    print(1)\n    return 2\n}\nfn value() -> i32 {\n    print(2)\n    return 0\n}\nfn main() { a[index()] = value() }\n", "E0204", "1\n")
+    begin("invalid buffers and streams")
+    rejects("var a: i32[0] = 0\nfn main() {}\n", "E0121")
+    rejects("var a: i32[1048577] = 0\nfn main() {}\n", "E0121")
+    rejects("var a: u8[1] = 0\nfn main() {}\n", "E0121")
+    rejects("var a: i32[1] = 1\nfn main() {}\n", "E0121")
+    rejects("var const a: i32[1] = 0\nfn main() {}\n", "E0121")
+    rejects("var a: i32[1] = 0\nvar n: i32 = 0\nfn main() { let b = a }\n", "E0121")
+    rejects("var a: i32[1] = 0\nvar n: i32 = 0\nfn main() { a = 1 }\n", "E0121")
+    rejects("var a: i32[1] = 0\nvar n: i32 = 0\nfn main() { let b: i32[1] = 0 }\n", "E0121")
+    rejects("var a: i32[1] = 0\nvar n: i32 = 0\nfn main() { let b = n[0] }\n", "E0121")
+    rejects("var a: i32[1] = 0\nvar n: i32 = 0\nfn main() { n[0] = 1 }\n", "E0121")
+    runtime("#import from <st-io> *\nfn main() { write_byte(-1) }\n", "E0201")
+    runtime("#import from <st-io> *\nfn main() { write_error_byte(256) }\n", "E0201")
+    runtime("#import from <st-io> *\nfn main() { exit_process(256) }\n", "E0201")
+    rejects("fn main() { write_byte(42) }\n", "E0032")
+    rejects("#import from [standard] *\nfn main() { let n = code_at(\"x\") }\n", "E0115")
+}
+
+fn language_tests() {
+    begin("core and optional imports")
+    accepts("fn main() { let x: i32 = 1 }\n")
+    rejects("fn main() { print(0) }\n", "E0032")
+    contains("st-io")
+    accepts("#import from <st-io> *\nfn main() { print(0) }\n")
+    rejects("fn main() { let s = \"проверка\" }\n", "E0101")
+    contains("st-string")
+    accepts("#import from <st-string> *\nfn main() { let s = \"проверка\" }\n")
+    rejects("fn main() { let b = true }\n", "E0101")
+    contains("st-bool")
+    accepts("#import from <st-bool> *\nfn main() { let b = true }\n")
+    rejects("fn main() { let i: @int = 5 }\n", "E0101")
+    contains("st-numeric")
+    accepts("#import from <st-numeric> *\nfn main() { let i: @int = 5 }\n")
+    begin("checked conversion rule")
+    rejects("#import from <st-io> *\nobject @small { storage: u8 convert u16 -> checked }\nfn main() {\n    let n: u16 = 300\n    let a: @small = n\n    print(a)\n}\n", "E0201")
+    expect("target", "@small")
+    expect("result", "300")
+    expect("max", "255")
+    expect_field(head[field(report, "sources")], "type", "u16")
+    begin("sibling package shadows the current directory")
+    save("colors.plek", "[package colors]\n")
+    run_file("examples/packages/main.plek", "260\n")
+    begin("package imports and cycles")
+    save("numbers.plek", "[package numbers]\n#import from <st-io> *\nobject @sum {\n storage: u32\n convert u8 -> implicit\n convert u16 -> implicit\n}\n")
+    output_is("#import from [numbers] *\nfn main() {\n    let a: u8 = 250\n    let b: u16 = 10\n    let x: @sum = a + b\n    print(x)\n}\n", "260\n")
+    save("numbers.plek", "[package numbers]\n#import from [numbers] *\n")
+    error_named("#import from [numbers] *\nfn main() {\n    let a: u8 = 250\n    let b: u16 = 10\n    let x: @sum = a + b\n    print(x)\n}\n", "IMPORT_CYCLE")
+    error_named("object @a { storage: i8 convert @b -> implicit }\nobject @b { storage: i8 convert @a -> implicit }\nfn main() {\n    let x: @a = 1\n    let y: @b = 2\n    let z = x + y\n}\n", "AMBIGUOUS_RULE")
+    begin("scope, evaluation order and Unicode escapes")
+    output_is("#import from [standard] *\nvar count: i32 = 0\nfn main() {\n    let i = 0\n    while i < 5 {\n        count += next(i)\n        i += 1\n    }\n    print(count)\n}\nfn next(x: i32) -> i32 {\n    if x < 2 { return 0 } else { return x }\n}\n", "9\n")
+    output_is("#import from <st-io> *\nvar x: i32 = 1\nfn change() -> i32 {\n    x += 1\n    return x\n}\nfn show(a: i32, b: i32) {\n    print(a)\n    print(b)\n}\nfn main() {\n    show(x, change())\n    show(change(), change())\n}\n", "1\n2\n3\n4\n")
+    output_is("#import from [standard] *\nfn text() -> str { return \"Си \\\"Плек\\\"\\n🌱\" }\nfn main() {\n    print(text())\n    print('Ж')\n    print(\"\")\n    print(\"a\\0b\")\n}\n", "Си \"Плек\"\n🌱\nЖ\n\na\0b\n")
+    rejects("fn main() { let x = \"я\" ; }\n", "E0008")
+    expect("column", "25")
+    let fd = writer(program_path)
+    write_text(fd, "fn main() { let s = \"")
+    write_to(fd, 240)
+    write_to(fd, 128)
+    write_text(fd, "\" }")
+    close_file(fd)
+    diagnostic("check", program_path, "D2", "")
+    expect("error", "INVALID_SOURCE")
+    begin("frontend rejection cases")
+    error_named("let x = 1\n", "INVALID_SCOPE")
+    error_named("fn main() { var x: i32 = 1 }\n", "INVALID_SCOPE")
+    error_named("fn main() { let const x = 1\n x = 2 }\n", "CONST_ASSIGNMENT")
+    error_named("fn main() { let x = 1\n let x = 2 }\n", "DUPLICATE_NAME")
+    error_named("fn main() { let a = a }\n", "UNKNOWN_VARIABLE")
+    error_named("fn main() { let a = 1 / 0 }\n", "DIVISION_BY_ZERO")
+    error_named("fn main() { let a = -i8(-128) }\n", "INTEGER_OVERFLOW")
+    error_named("fn main() { let a = 'ab' }\n", "INVALID_CHAR")
+    error_named("fn main() { let a = \"no }\n", "UNCLOSED_LITERAL")
+    error_named("fn main() { let x = }\n", "EXPECTED_TOKEN")
+    error_named("fn main() { return\n let x = 1 }\n", "UNREACHABLE")
+    error_named("fn main() { unknown(1) }\n", "UNKNOWN_FUNCTION")
+    error_named("fn f() -> i8 { }\nfn main() {}\n", "MISSING_RETURN")
+    error_named("fn f(x: u8) {}\nfn main() { f() }\n", "ARGUMENT_COUNT")
+    error_named("fn main() { let n = 1 + 1.0 }\n", "TYPE_MISMATCH")
+    error_named("fn main() { let x: int = 0 }\n", "UNKNOWN_TYPE")
+    fd = writer(program_path)
+    write_text(fd, "fn main() { let x = ")
+    let i = 0
+    while i < 500 {
+        write_text(fd, "1+")
+        i += 1
+    }
+    write_text(fd, "1 }")
+    close_file(fd)
+    diagnostic("check", program_path, "D2", "")
+    expect("error", "TOO_DEEP")
+}

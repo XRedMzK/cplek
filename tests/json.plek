@@ -1,0 +1,274 @@
+// Diagnostic JSON uses UTF-8 strings, exact decimal integers, booleans,
+// objects and arrays. Store scalar bytes in an arena so u128 products fit.
+var pool: i32[262144] = 0
+var used: i32 = 0
+var nodes: i32 = 0
+var cursor: i32 = 0
+var tag: i32[8192] = 0
+var key: i32[8192] = 0
+var jstart: i32[8192] = 0
+var count: i32[8192] = 0
+var head: i32[8192] = 0
+var link: i32[8192] = 0
+var schema: i32 = 0
+var saved_nodes: i32 = 0
+var saved_bytes: i32 = 0
+var report: i32 = 0
+
+fn node(kind: i32) -> i32 {
+    nodes += 1
+    tag[nodes] = kind
+    key[nodes] = 0
+    jstart[nodes] = used
+    count[nodes] = 0
+    head[nodes] = 0
+    link[nodes] = 0
+    return nodes
+}
+
+fn append_byte(c: i32) {
+    pool[used] = c
+    used += 1
+}
+
+fn scalar_is(id: i32, text: str) -> bool {
+    if id == 0 { return false }
+    if tag[id] >= 4 { return false }
+    encode(text)
+    if count[id] != length { return false }
+    let i = 0
+    while i < length {
+        if pool[jstart[id] + i] != encoded[i] { return false }
+        i += 1
+    }
+    return true
+}
+
+fn identical(a: i32, b: i32) -> bool {
+    if tag[a] != tag[b] { return false }
+    if count[a] != count[b] { return false }
+    let i = 0
+    while i < count[a] {
+        if pool[jstart[a] + i] != pool[jstart[b] + i] { return false }
+        i += 1
+    }
+    return true
+}
+
+fn field(id: i32, name: str) -> i32 {
+    let v = head[id]
+    while v != 0 {
+        if scalar_is(key[v], name) { return v }
+        v = link[v]
+    }
+    return 0
+}
+
+fn member(id: i32, name: i32) -> i32 {
+    let v = head[id]
+    while v != 0 {
+        if identical(key[v], name) { return v }
+        v = link[v]
+    }
+    return 0
+}
+
+fn equal_json(a: i32, b: i32) -> bool {
+    if tag[a] != tag[b] { return false }
+    if tag[a] < 4 { return identical(a, b) }
+    if count[a] != count[b] { return false }
+    let v = head[a]
+    let w = head[b]
+    while v != 0 {
+        if tag[a] == 5 { w = member(b, key[v]) }
+        if equal_json(v, w) == false { return false }
+        v = link[v]
+        w = link[w]
+    }
+    return true
+}
+
+fn peek() -> i32 {
+    if cursor >= size { return -1 }
+    return bytes[cursor]
+}
+
+fn take() -> i32 {
+    if cursor >= size { fail("unexpected end of JSON") }
+    cursor += 1
+    return bytes[cursor - 1]
+}
+
+fn white() {
+    while cursor < size {
+        let c = peek()
+        if c != 32 {
+            if c != 9 {
+                if c != 10 {
+                    if c != 13 { return }
+                }
+            }
+        }
+        cursor += 1
+    }
+}
+
+fn hex_digit(c: i32) -> i32 {
+    if c >= 97 {
+        if c <= 102 { return c - 87 }
+    }
+    if c >= 65 {
+        if c <= 70 { return c - 55 }
+    }
+    if c >= 48 {
+        if c <= 57 { return c - 48 }
+    }
+    fail("invalid hex digit in JSON")
+    return 0
+}
+
+fn escaped(c: i32) -> i32 {
+    if c == 110 { return 10 }
+    if c == 116 { return 9 }
+    if c == 114 { return 13 }
+    if c == 98 { return 8 }
+    if c == 102 { return 12 }
+    if c == 34 { return c }
+    if c == 92 { return c }
+    if c == 47 { return c }
+    if c == 117 {
+        let value = 0
+        let i = 0
+        while i < 4 {
+            value = value * 16 + hex_digit(take())
+            i += 1
+        }
+        if value < 128 { return value }
+    }
+    fail("unsupported JSON escape")
+    return 0
+}
+
+fn json_string() -> i32 {
+    if take() != 34 { fail("JSON key must be quoted") }
+    let id = node(1)
+    while peek() != 34 {
+        let c = take()
+        if c < 32 { fail("raw control in JSON") }
+        if c == 92 { c = escaped(take()) }
+        append_byte(c)
+    }
+    cursor += 1
+    count[id] = used - jstart[id]
+    return id
+}
+
+fn decimal_digit(c: i32) -> bool {
+    if c < 48 { return false }
+    return c <= 57
+}
+
+fn lowercase(c: i32) -> bool {
+    if c < 97 { return false }
+    return c <= 122
+}
+
+fn json_scalar() -> i32 {
+    let id = node(2)
+    if peek() == 45 { append_byte(take()) }
+    if decimal_digit(peek()) {
+        if peek() == 48 {
+            append_byte(take())
+        } else {
+            while decimal_digit(peek()) { append_byte(take()) }
+        }
+        count[id] = used - jstart[id]
+        return id
+    }
+    tag[id] = 3
+    while lowercase(peek()) {
+        append_byte(take())
+    }
+    count[id] = used - jstart[id]
+    if scalar_is(id, "true") { return id }
+    if scalar_is(id, "false") { return id }
+    fail("invalid JSON scalar")
+    return 0
+}
+
+fn json_value(depth: i32) -> i32 {
+    if depth > 64 { fail("JSON nesting limit") }
+    white()
+    if peek() == 34 { return json_string() }
+    let kind = 0
+    let close = 93
+    if peek() == 91 { kind = 4 }
+    if peek() == 123 {
+        kind = 5
+        close = 125
+    }
+    if kind == 0 { return json_scalar() }
+    cursor += 1
+    white()
+    let id = node(kind)
+    let previous = 0
+    while peek() != close {
+        if previous != 0 {
+            if take() != 44 { fail("missing JSON comma") }
+            white()
+        }
+        let name = 0
+        if kind == 5 {
+            name = json_string()
+            if member(id, name) != 0 { fail("duplicate JSON key") }
+            white()
+            if take() != 58 { fail("missing JSON colon") }
+        }
+        let v = json_value(depth + 1)
+        key[v] = name
+        if previous == 0 { head[id] = v } else { link[previous] = v }
+        previous = v
+        count[id] = count[id] + 1
+        white()
+    }
+    cursor += 1
+    return id
+}
+
+fn parse_file(path: str) -> i32 {
+    load(path)
+    cursor = 0
+    let root = json_value(0)
+    white()
+    if cursor != size { fail("trailing bytes in JSON") }
+    return root
+}
+
+fn read_report(path: str) {
+    nodes = saved_nodes
+    used = saved_bytes
+    report = parse_file(path)
+    check(tag[report] == 5, "expected a JSON object")
+}
+
+fn expect_field(id: i32, name: str, expected: str) {
+    check(scalar_is(field(id, name), expected), name)
+}
+
+fn expect(name: str, expected: str) { expect_field(report, name, expected) }
+
+fn position(id: i32, row: str, column: str) {
+    expect_field(id, "line", row)
+    expect_field(id, "column", column)
+}
+
+fn numeric(id: i32) -> i32 {
+    if tag[id] != 2 { fail("expected a schema integer") }
+    let value = 0
+    let i = 0
+    while i < count[id] {
+        value = value * 10 + pool[jstart[id] + i] - 48
+        i += 1
+    }
+    return value
+}

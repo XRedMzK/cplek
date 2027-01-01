@@ -1,0 +1,12 @@
+fn main() {
+    save("empty", "")
+    init_schema()
+    driver_tests()
+    buffer_tests()
+    language_tests()
+    arithmetic_tests()
+    contract_tests()
+    backend_tests()
+    diagnostic_tests()
+    done()
+}

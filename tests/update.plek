@@ -1,0 +1,6 @@
+fn main() {
+    save("empty", "")
+    init_schema()
+    examples(true)
+    done()
+}

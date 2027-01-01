@@ -4,7 +4,7 @@ The standalone compiler [`plekc-native`](../bootstrap/plekc.plek) is written in 
 
 ## Start with the release binary
 
-Download the Linux x86-64 archive and `SHA256SUMS` from the [release](https://github.com/XRedMzK/cplek/releases/tag/v0.4.0). Run `sha256sum -c SHA256SUMS` in the download directory and extract the archive. In the extracted directory, try a rebuild and an independent program.
+Download the Linux x86-64 archive and `SHA256SUMS` from the [release](https://github.com/XRedMzK/cplek/releases/tag/v0.5.0). Run `sha256sum -c SHA256SUMS` in the download directory and extract the archive. In the extracted directory, try a rebuild and an independent program.
 
 ```sh
 set -e

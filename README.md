@@ -13,7 +13,7 @@ C Plek is a compiled language for AI-written, human-reviewed code. Its compiler,
 
 ## Quick start
 
-For a self-contained start, extract the [Linux x86-64 release](https://github.com/XRedMzK/cplek/releases/tag/v0.4.0) and run these commands inside it.
+For a self-contained start, extract the [Linux x86-64 release](https://github.com/XRedMzK/cplek/releases/tag/v0.5.0) and run these commands inside it.
 
 ```sh
 ./plekc-native < examples/bootstrap.plek > answer
@@ -55,7 +55,7 @@ The [definition of @float](lib/st-numeric.plek) explicitly allows conversion fro
 ./examples/main
 ```
 
-The full compiler can also build the bootstrap subset with `./plekc run examples/bootstrap.plek --backend=native`. Run `make bootstrap` to produce `build/plekc-native` and verify two successive self-builds.
+The full compiler can build a smaller native subset with `./plekc run examples/bootstrap.plek --backend=native`. Run `make bootstrap` to produce `build/plekc-native` and verify two successive self-builds.
 
 ## Diagnostics for agents
 
@@ -193,7 +193,18 @@ The [lexer](src/lexer.c) and [parser](src/parser.c) build the syntax tree. The [
 make test
 ```
 
-Without `-o`, build artifacts go next to the source file. The [integration tests](tests/test_plekc.py) and [example comparisons](tests/test_diagnostics.py) use Python 3 and its standard library. CI also validates JSON Schema. Install `python3-jsonschema` with Draft 2020-12 support to run those checks locally.
+Without `-o`, build artifacts go next to the source file.
+
+### Native tests
+
+Both [test suites](tests/README.md) are written in C Plek. The standalone compiler builds the runners as static Linux x86-64 executables. The runners start child programs and check their output, exit status, ELF headers, diagnostics and the [schema](docs/diagnostics/error.schema.json). The full suite exercises the C23 compiler and requires Clang on the search path.
+
+```sh
+make test
+make test-native SEED=/absolute/path/to/plekc-native
+```
+
+The second command rebuilds and tests the standalone compiler without a C toolchain. A v0.4.0 or v0.5.0 standalone executable works as the seed. [TODO.md](TODO.md) records issues encountered while writing the compiler and tests.
 
 The current prototype supports hosted programs. General-purpose arrays, pointers, `fp16`, `bf16`, `fp128`, memory and register tracing at D3–D4, a package manager and bare-metal targets are outside this version.
 
