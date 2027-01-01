@@ -1,17 +1,23 @@
-# C | — Си Плек
+# C Plek (C |)
 
-C Plek — компилируемый язык для кода, который пишет и исправляет ИИ, а проверяет человек. Компилятор `plekc` написан на C23. Прототип объединяет строгую типизацию, подключаемые правила арифметики и диагностику в JSON.
+[Quick start](#quick-start) · [Examples](examples/) · [Diagnostics](#diagnostics-for-agents) · [Language reference](#language-reference) · [Русский](README.ru.md)
 
-## Первый запуск
+C Plek is a compiled language for AI-written, human-reviewed code. Its compiler, `plekc`, reports errors with stable identifiers, source locations and suggested fixes. When arithmetic overflows, an agent can read the operands, the exact mathematical result and the limits of the destination type from a single JSON object.
 
-Нужны Linux, Make и Clang с поддержкой C23, `#embed` и `_BitInt(257)`. Сборка проверена на Linux x86-64 с Clang 21. Сам `plekc` также можно собрать командой `make CC=gcc` с GCC 15. Для нативной сборки программ используется `clang` из `PATH`.
+The compiler and runtime are written in **C23**. This prototype targets Linux and uses Clang and LLVM to build native programs.
+
+## Quick start
+
+You need Git, Make and a C23 compiler with `#embed` and `_BitInt(257)`. The tested setup is Linux x86-64 with Clang 21. You can also build `plekc` itself with `make CC=gcc` using GCC 15. Native compilation of C Plek programs requires `clang` on your `PATH`.
 
 ```sh
+git clone https://github.com/XRedMzK/cplek.git
+cd cplek
 make
 ./plekc run examples/main.plek
 ```
 
-[Первая программа](examples/main.plek) выводит `13.14`.
+[main.plek](examples/main.plek) prints `13.14`.
 
 ```c
 #import from [standard] *
@@ -24,26 +30,23 @@ fn main() {
 }
 ```
 
-Правило `convert @int -> implicit` задано в [определении @float](lib/st-numeric.plek). Компилятор преобразует левый операнд и выполняет сложение в `fp32`. Команда `check` с уровнем D2 показывает этот выбор.
+The [definition of @float](lib/st-numeric.plek) explicitly allows conversion from `@int`. The compiler converts the left operand, then adds the numbers in `fp32`. To inspect that decision, run the checker with D2 diagnostics.
 
 ```sh
 ./plekc check examples/main.plek --diagnostics=D2 --format=json
 ./plekc build examples/main.plek -o examples/main
 ./examples/main
-./plekc run examples/neuron.plek
 ```
 
-В [neuron.plek](examples/neuron.plek) один нейрон вычисляет взвешенную сумму двух входов и применяет ReLU. Для двух наборов входных данных он выводит `1.25` и `0`.
+## Diagnostics for agents
 
-## Проверка и исправление кода
-
-[overflow.plek](examples/overflow.plek) содержит намеренную ошибку. В строке 4 складываются две переменные типа `u8` со значениями `250` и `10`.
+[overflow.plek](examples/overflow.plek) intentionally adds two `u8` values, `250` and `10`. The result needs nine bits.
 
 ```sh
 ./plekc check examples/overflow.plek --format=json --diagnostics=D2
 ```
 
-Компилятор останавливается на первой ошибке. В этом примере он возвращает код завершения 1 и пишет в `stderr` один объект JSON. Ниже показана часть полей.
+The checker stops at the first error, exits with status 1 and writes a single JSON object to stderr. These are selected fields from the report.
 
 ```json
 {
@@ -62,54 +65,54 @@ fn main() {
 }
 ```
 
-Выбор исправления зависит от требуемого результата.
+The right fix depends on what the program should do. The compiler leaves that choice to the caller.
 
-| Результат | Выражение для `a: u8` и `b: u8` | Правило |
+| Intended result | Expression for two `u8` operands | Behavior |
 | --- | --- | --- |
-| 260 | `u16(a) + u16(b)` | Расширить оба операнда до сложения и сохранить результат в `u16` |
-| 255 | `saturating_add(a, b)` | Ограничить результат границей типа |
-| 4 | `wrapping_add(a, b)` | Выполнить сложение по модулю 256 |
+| 260 | `u16(a) + u16(b)` | Widen both operands before adding and store the result in `u16` |
+| 255 | `saturating_add(a, b)` | Clamp the sum to the maximum value |
+| 4 | `wrapping_add(a, b)` | Add modulo 256 |
 
-Для переменных разных примитивных типов, например `u8 + u16`, компилятор выдаёт `E0102 TYPE_MISMATCH`. Аннотация результата `u16` сама по себе не расширяет операнды. Запись `u16(a) + b` явно выбирает нужную ширину.
+Combining different primitive types, such as `u8 + u16`, gives `E0102 TYPE_MISMATCH`. Declaring the result as `u16` does not widen the operands. Write `u16(a) + b` to select the wider type explicitly.
 
-### Формат диагностики
-
-| Уровень | Что получает агент |
+| Detail level | Fields and behavior |
 | --- | --- |
-| `D0` | `code`, `error`, `file`, `line`, `column`. Строки и столбцы считаются с единицы по символам Unicode. |
-| `D1` | Уровень по умолчанию. Показывает причину ошибки и доступные подсказки. При несовпадении типов выводит ожидаемый и полученный типы. |
-| `D2` | Для ошибок целочисленной арифметики добавляет операнды и границы. Поле `sources` указывает на объявления переменных. Успешный `check` показывает ход разрешения типов, операций и преобразований в `resolution`. |
+| `D0` | `code`, `error`, `file`, `line` and `column`. Locations are one-based and count Unicode scalars. |
+| `D1` | The default level adds the cause, a suggestion when available and the expected and received types for mismatches. |
+| `D2` | Arithmetic errors include operand values and bounds. The `sources` field identifies variable declarations. A successful `check` reports type resolution and conversions in `resolution`. |
 
-При `--format=json` успешные `check` и `build` выводят JSON в `stdout`. При `run` этот поток принадлежит самой программе. Формат и уровень ошибок времени выполнения выбираются при сборке. Большие целые записываются как десятичные числа JSON. Для точного чтения нужен парсер с поддержкой больших целых.
+With `--format=json`, successful `check` and `build` commands write JSON to stdout. The `run` command reserves stdout for the program. The diagnostic format and level chosen at build time apply to runtime errors as well. Use a JSON reader that preserves large integers.
 
-## Правила прототипа
+## Language reference
 
-- Исходные файлы имеют расширение `.plek` и кодировку UTF-8. Имена состоят из латинских букв, цифр и `_`, первая позиция не может быть цифрой. Комментарии начинаются с `//`. Простые инструкции разделяются переводом строки. Точки с запятой не используются.
-- Точка входа — `fn main() {}`. Параметры и возвращаемые значения функций типизированы явно. Поддерживаются вызовы, `return`, блоки, `if` с необязательным `else` и `while`. Аргументы и операнды вычисляются слева направо.
-- `var` объявляет глобальную переменную с обязательным типом. `let` объявляет локальную переменную, тип можно вывести из инициализатора. Обе формы требуют начального значения. `var const` и `let const` запрещают присваивание. Повторно объявить видимое имя нельзя.
-- В ядре доступны `i8`, `i16`, `i32`, `i64`, `i128`, соответствующие беззнаковые типы `u8`…`u128` и `fp32`, `fp64`. Без контекста целый литерал получает тип `i32`, дробный — `fp64`. Допустимы разделители цифр, например `9_000_000_000`.
-- Поддерживаются `+`, `-`, `*`, `/`, целочисленный остаток `%`, сравнения и присваивания, включая `+=`. Целочисленное деление округляется к нулю. Компилятор проверяет известные целые значения заранее. Если они зависят от исполнения, сгенерированный код проверяет переполнение, деление на ноль и выход за диапазон при преобразовании.
-- Числовые преобразования пишутся как `u16(a)` или `fp64(x)`. Поддерживаются преобразования между целыми, из целого в вещественное и из `fp32` в `fp64`. Вещественные вычисления могут округляться. Правила проверки переполнения целых на них не распространяются.
+- **Source files** use UTF-8 and the `.plek` extension. Identifiers start with a Latin letter or underscore and can also contain digits. Use `//` for comments. Separate simple statements with newlines. Semicolons are invalid.
+- **Functions** declare parameter and return types. Programs start at `fn main() {}`. Functions support forward calls, `return`, blocks, `if`, `else` and `while`. Arguments and operands are evaluated from left to right.
+- **Bindings** use `var` for explicitly typed globals and `let` for locals with optional type inference. Both require initializers. Use `var const` or `let const` to prevent reassignment. A visible name cannot be redeclared.
+- **Numbers** include signed and unsigned 8-, 16-, 32-, 64- and 128-bit integers, plus `fp32` and `fp64`. Without a type context, integer literals default to `i32` and decimal literals to `fp64`. Underscores can separate digits, as in `9_000_000_000`.
+- **Arithmetic** supports `+`, `-`, `*`, `/`, integer remainder `%`, comparisons and compound assignment. Integer division truncates toward zero. The compiler checks known integer values statically. Generated code checks dynamic operations for overflow, division by zero and out-of-range conversions.
+- **Conversions** such as `u16(a)` and `fp64(x)` work between integers, from integers to floating point and from `fp32` to `fp64`. Floating-point operations can round and do not use the integer overflow rules.
 
-### Модули и объекты
+### Modules and type objects
 
-Без импортов можно писать функции и выполнять числовые вычисления. Подключайте нужные модули отдельно или используйте [standard](lib/standard.plek).
+The core supports functions and numeric computation without imports. Select individual modules or load the [standard package](lib/standard.plek).
 
-| Импорт | Возможности |
+| Import | Provides |
 | --- | --- |
-| `#import from <st-io> *` | `print(value)` с переводом строки |
-| `#import from <st-bool> *` | `bool`, `true`, `false`, сравнения и условия |
-| `#import from <st-string> *` | Символ Unicode `char` и неизменяемая строка `str` из таких символов |
-| `#import from <st-numeric> *` | `@int` на `i32`, `@float` на `fp32` и `@double` на `fp64` |
-| `#import from [standard] *` | Все четыре модуля |
+| `#import from <st-io> *` | `print(value)` with a trailing newline |
+| `#import from <st-bool> *` | `bool`, `true`, `false`, comparisons and conditions |
+| `#import from <st-string> *` | Unicode `char` and immutable strings of characters, `str` |
+| `#import from <st-numeric> *` | `@int` backed by `i32`, `@float` by `fp32`, and `@double` by `fp64` |
+| `#import from [standard] *` | All four modules |
 
-Для локального пакета `#import from [colors] *` создайте рядом с основной программой файл `colors.plek`. Первая строка должна содержать `[package colors]`. Далее допустимы импорты и определения `object`. Компилятор отклоняет циклические импорты и конфликты имён.
+For a local `#import from [colors] *`, place `colors.plek` beside the main source file. Start it with `[package colors]`, followed by imports and `object` definitions. Cyclic imports and name conflicts are errors.
 
-В [pixel.plek](examples/pixel.plek) тип `@pixel` хранит `u8`, проверяет вход из `u16` и определяет `operator +` через `saturating_add`. Для целых правило `implicit` требует, чтобы весь диапазон источника помещался в целевой тип. Правило `checked` разрешает преобразование с проверкой значения. Компилятор ищет только прямые правила. Если возможны два направления и целевой объект не указан, сборка останавливается с `E0108`.
+[Pixel arithmetic](examples/pixel.plek) defines an `@pixel` backed by `u8`, a checked conversion from `u16` and a custom `operator +` using `saturating_add`. An implicit integer conversion requires the entire source range to fit. A checked conversion validates each value. The compiler considers direct rules only. Two valid directions without an explicit target object produce `E0108`.
 
-## Устройство компилятора
+More examples include a [neuron with ReLU](examples/neuron.plek) and a [global counter](examples/counter.plek).
 
-[Лексер](src/lexer.c) и [парсер](src/parser.c) строят дерево программы. [Семантический анализатор](src/check.c) проверяет типы, видимость и возвраты. [Генератор](src/emit.c) переводит проверенную программу в C23. [Общие функции](src/runtime.h) проверяют арифметику при компиляции и во время исполнения. Clang собирает нативный файл через LLVM. Готовая программа запускается самостоятельно.
+## Compiler and tests
+
+The [lexer](src/lexer.c) and [parser](src/parser.c) build the syntax tree. The [type checker](src/check.c) validates types, scopes and return paths. The [emitter](src/emit.c) lowers the checked tree to C23. The compiler and generated program share the [arithmetic checks](src/runtime.h). Clang produces native executables through LLVM.
 
 ```sh
 ./plekc build examples/main.plek --emit=c -o main.c
@@ -117,6 +120,6 @@ fn main() {
 make test
 ```
 
-Без `-o` результат создаётся рядом с исходником. Для [интеграционных тестов](tests/test_plekc.py) нужен Python 3 со стандартной библиотекой. Сам компилятор и код времени выполнения написаны на C.
+Without `-o`, build artifacts go next to the source file. The [integration tests](tests/test_plekc.py) use Python 3 and its standard library.
 
-Сейчас реализован режим обычного приложения под ОС. Контракты, массивы общего назначения, указатели, `fp16`, `bf16`, `fp128`, диагностика памяти и регистров D3–D4, менеджер пакетов и сборка для bare metal остаются в проекте языка.
+The current prototype supports hosted programs. Contracts, general-purpose arrays, pointers, `fp16`, `bf16`, `fp128`, memory and register tracing at D3–D4, a package manager and bare-metal targets are outside this version.
