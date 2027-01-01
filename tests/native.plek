@@ -14,6 +14,7 @@
 #import from [bits] *
 #import from [enums] *
 #import from [selection] *
+#import from [unions] *
 #import from [post_test] *
 #import from [layout_tests] *
 #import from [ffi] *
@@ -665,6 +666,7 @@ fn main() {
     bit_tests()
     enum_tests()
     selection_tests()
+    union_tests()
     post_test_loops()
     example("examples/layout.plek", "24\n8\n2\n8\n16\n")
     layout_tests()

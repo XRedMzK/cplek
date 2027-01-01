@@ -955,6 +955,14 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             }
         }
         if uncovered_kind != 0 { missing_arms(false) }
+        if failed_union != 0 {
+            message(" ")
+            emit_name(names[failed_union])
+            if failed_variant != 0 {
+                message(".")
+                emit_name(failed_variant)
+            }
+        }
         if failed_enum != 0 {
             message(" ")
             emit_name(names[failed_enum])
@@ -1013,6 +1021,8 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             if same_text(code, "E0201") || same_text(code, "E0202") { arithmetic_details() }
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
             if uncovered_kind < 0 { enum_header(-uncovered_kind) }
+            if tagged(uncovered_kind) { union_details(uncovered_kind - record_base) }
+            if failed_union != 0 { union_details(failed_union) }
             if failed_enum != 0 {
                 enum_header(failed_enum)
                 if failed_variant != 0 {
@@ -2649,6 +2659,7 @@ fn builtin(t: i32) -> i32 {
     if matches(t, "code_at") { return 6 }
     if matches(t, "print") { return 7 }
     if matches(t, "text_from") { return 23 }
+    if matches(t, "is_variant") { return 32 }
     if memory_module != 0 && memory_name(t) != 0 { return memory_name(t) }
     if system_module != 0 { return system_name(t) }
     return 0
@@ -2671,7 +2682,7 @@ fn reserved() -> bool {
     if at("len") { return true }
     if at("mut") { return true }
     if at("view") { return true }
-    if at("record") || at("enum") { return true }
+    if at("record") || at("enum") || at("union") { return true }
     if at("if") { return true }
     if at("else") { return true }
     if number_type(pos) != 0 { return true }
@@ -2705,7 +2716,7 @@ fn zero_initializer(kind: i32) {
 
 fn array_length(kind: i32) -> i32 {
     if kind >= 0 && !integer(kind) && kind != 2 && kind <= record_base {
-        problem(pos - 1, "E0121", "INVALID_BUFFER", "expected integer, bool, enum or record elements")
+        problem(pos - 1, "E0121", "INVALID_BUFFER", "expected integer, bool, enum, record or union elements")
     }
     let n = literal(1, false).lo
     if n < 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "empty buffer") }
@@ -2915,6 +2926,161 @@ fn enum_fill(kind: i32, destination: i32, n: i32) {
     ins("f3ab")
 }
 
+// A tagged union has one 32-bit discriminator and one shared, aligned
+// payload. The layout table also drives copies, views and API reports.
+var tagged_layout: bool[4097] = false
+var failed_union: i32 = 0
+
+fn tagged(kind: i32) -> bool {
+    return kind > record_base && tagged_layout[kind - record_base]
+}
+
+fn union_problem(t: i32, layout: i32, reason: str) {
+    failed_union = layout
+    problem(t, "E0138", "UNION_ACCESS", reason)
+}
+
+fn union_field(layout: i32, t: i32) -> i32 {
+    let f = field_index(layout, t)
+    if f < 0 {
+        failed_union = layout
+        failed_variant = t
+        problem(t, "E0139", "UNKNOWN_ALTERNATIVE", "unknown union alternative")
+    }
+    return f
+}
+
+fn union_label(layout: i32) -> i32 {
+    let t = pos
+    let id = find(t)
+    if !tagged_layout[id] { union_problem(t, layout, "expected a qualified union alternative") }
+    require_at(t, record_base + id, record_base + layout)
+    pos += 1
+    expect(".")
+    return union_field(layout, identifier())
+}
+
+fn union_layout(id: i32) {
+    let size = 0
+    let alignment = 4
+    for f in field_start[id]..field_start[id] + field_count[id] {
+        let kind = field_type[f]
+        if kind == 0 { continue }
+        let bytes = element_bytes(kind)
+        let a = bytes
+        if kind > record_base { a = record_alignment[kind - record_base] }
+        if a > alignment { alignment = a }
+        if bytes > size { size = bytes }
+    }
+    tagged_layout[id] = true
+    record_alignment[id] = alignment
+    record_bytes[id] = alignment + align_up(size, alignment)
+    for f in field_start[id]..field_start[id] + field_count[id] {
+        field_offset[f] = alignment
+    }
+}
+
+fn union_declaration() {
+    let t = identifier()
+    let id = bind(t, 0)
+    field_start[id] = fields
+    if at("repr") { layout_error(pos, "a tagged union has a native layout") }
+    expect("{")
+    while !at("}") {
+        if fields >= 4096 { limit("aggregate field limit") }
+        let name = identifier()
+        let old = field_index(id, name)
+        if old >= 0 {
+            previous_name = field_token[old]
+            problem(name, "E0103", "DUPLICATE_NAME", "duplicate union alternative")
+        }
+        let kind = 0
+        if eat(":") {
+            if find(pos) == id { problem(pos, "E0137", "INVALID_UNION", "recursive union payload") }
+            kind = layout_type()
+        }
+        field_type[fields] = kind
+        field_token[fields] = name
+        fields += 1
+        field_count[id] += 1
+        field_end()
+    }
+    if field_count[id] == 0 { problem(t, "E0137", "INVALID_UNION", "empty union") }
+    expect("}")
+    union_layout(id)
+}
+
+fn union_alternatives(id: i32) {
+    next_key("alternatives")
+    message("[")
+    for f in field_start[id]..field_start[id] + field_count[id] {
+        if f != field_start[id] { message(",") }
+        message("{")
+        key("name")
+        quoted_name(field_token[f])
+        next_key("tag")
+        decimal(f - field_start[id])
+        if field_type[f] != 0 {
+            next_key("type")
+            json_string(type_name(field_type[f]))
+            next_key("offset")
+            decimal(field_offset[f])
+            next_key("size")
+            decimal(element_bytes(field_type[f]))
+        }
+        message("}")
+    }
+    message("]")
+}
+
+fn union_details(id: i32) {
+    next_key("union")
+    quoted_name(names[id])
+    next_key("union_declaration")
+    message("{")
+    json_position(names[id])
+    message("}")
+    if failed_variant != 0 {
+        next_key("variant")
+        quoted_name(failed_variant)
+    }
+    union_alternatives(id)
+}
+
+fn union_snapshot(id: i32) {
+    let json = diagnostic_level >= 0
+    if json { diagnostic_byte(34) }
+    message("union ")
+    emit_name(names[id])
+    message(" { ")
+    for f in field_start[id]..field_start[id] + field_count[id] {
+        if f != field_start[id] { message(", ") }
+        emit_name(field_token[f])
+        if field_type[f] != 0 {
+            message(": ")
+            message(type_name(field_type[f]))
+        }
+    }
+    message(" }")
+    if json { diagnostic_byte(34) }
+}
+
+// Test only the discriminator. A payload is accessible exclusively in a
+// matching arm, even if a separate predicate has tested the tag already.
+fn variant_test(t: i32) -> i32 {
+    need_bool()
+    let kind = expression(1)
+    if !tagged(kind) { problem(t, "E0137", "INVALID_UNION", "is_variant expects a union") }
+    let layout = kind - record_base
+    expect(",")
+    let f = union_label(layout)
+    expect(")")
+    ins("8138")
+    word(f - field_start[layout])
+    ins("0f94c00fb6c0")
+    return 2
+}
+
 fn record_declaration() {
     let t = identifier()
     let id = bind(t, 0)
@@ -2952,6 +3118,10 @@ fn record_declaration() {
 }
 
 fn require_field(layout: i32, t: i32) -> i32 {
+    if tagged_layout[layout] {
+        failed_variant = t
+        union_problem(t, layout, "access the payload in its matching switch arm")
+    }
     let f = field_index(layout, t)
     if f < 0 {
         field_problem = t
@@ -3031,9 +3201,93 @@ fn local_copy(kind: i32) -> i32 {
     return offset
 }
 
+fn union_construct(layout: i32, f: i32, destination: i32) {
+    if destination < 0 {
+        // Clear all unused payload bytes on each execution. Global storage
+        // is already zeroed by the loader.
+        ins("488dbd")
+        word(destination)
+        ins("b9")
+        word(record_bytes[layout])
+        ins("31c0f3aa")
+        ins("c785")
+    } else {
+        ins("c70425")
+    }
+    word(destination)
+    word(f - field_start[layout])
+    let kind = field_type[f]
+    if kind == 0 {
+        if at("(") { union_problem(pos, layout, "this alternative carries no payload") }
+    } else {
+        if !eat("(") { union_problem(pos, layout, "expected a payload in parentheses") }
+        let start = pos
+        let offset = destination + field_offset[f]
+        if destination > 0 {
+            if kind > record_base {
+                enter()
+                construct(kind - record_base, offset)
+                depth -= 1
+            } else {
+                global_field(kind)
+                memory_op(kind, true)
+                ins("0425")
+                word(offset)
+            }
+        } else {
+            require_at(start, typed(1, kind), kind)
+            if kind > record_base {
+                ins("488dbd")
+                word(offset)
+                copy_record(kind, 1)
+            } else {
+                memory_op(kind, true)
+                byte(133)
+                word(offset)
+            }
+        }
+        expect(")")
+    }
+    if destination > 0 { constant(destination) } else { local_address(destination) }
+    known = 0
+    operand_id = 0
+}
+
+fn bind_payload(layout: i32, f: i32, selected: i32) {
+    let kind = field_type[f]
+    if kind == 0 {
+        if at("(") { union_problem(pos, layout, "this alternative carries no payload") }
+        return
+    }
+    if !eat("(") { union_problem(pos, layout, "bind the payload or discard it explicitly with (_)") }
+    let t = identifier()
+    expect(")")
+    if matches(t, "_") { return }
+    let id = bind(t, kind)
+    fixed[id] = 1
+    ins("488b85")
+    word(selected)
+    if kind > record_base {
+        ins("4805")
+        word(field_offset[f])
+        locations[id] = local_copy(kind)
+    } else {
+        memory_op(kind, false)
+        byte(128)
+        word(field_offset[f])
+        locations[id] = reserve_cells(2)
+        access(id, kind, true)
+    }
+}
+
 // Local constructors evaluate each expression once in source order into
 // fresh storage. Global constructors can only contain literal fields.
 fn construct(layout: i32, destination: i32) {
+    if tagged_layout[layout] {
+        let f = union_label(layout)
+        union_construct(layout, f, destination)
+        return
+    }
     let start = pos
     if same(names[layout], pos) == false {
         problem(pos, "E0124", "INVALID_RECORD", "expected the declared record constructor")
@@ -3090,7 +3344,7 @@ fn construct(layout: i32, destination: i32) {
 fn assign_record(kind: i32, copies: i32) {
     let start = pos
     let layout = find(start)
-    if field_count[layout] != 0 && layout != kind - record_base {
+    if field_count[layout] != 0 && layout != kind - record_base && !tagged_layout[layout] {
         problem(start, "E0124", "INVALID_RECORD", "expected the declared record constructor")
     }
     ins("50")
@@ -3685,11 +3939,24 @@ fn api_layout(id: i32) {
     key("target")
     json_string("linux-x86_64")
     next_key("representation")
-    if c_layout[id] != 0 { json_string("C") } else { json_string("native") }
+    if tagged_layout[id] {
+        json_string("tagged")
+    } else {
+        if c_layout[id] != 0 { json_string("C") } else { json_string("native") }
+    }
     next_key("size")
     decimal(record_bytes[id])
     next_key("alignment")
     decimal(record_alignment[id])
+    if tagged_layout[id] {
+        next_key("tag_offset")
+        decimal(0)
+        next_key("tag_type")
+        json_string("i32")
+        union_alternatives(id)
+        message("}")
+        return
+    }
     next_key("fields")
     message("[")
     for f in field_start[id]..field_start[id] + field_count[id] {
@@ -3735,7 +4002,11 @@ fn api_snapshot() {
             token_text(api_start[id])
             next_key("signature")
         }
-        if enums[id].count != 0 { enum_snapshot(id) } else { api_range(api_start[id], api_end[id]) }
+        if tagged_layout[id] {
+            union_snapshot(id)
+        } else {
+            if enums[id].count != 0 { enum_snapshot(id) } else { api_range(api_start[id], api_end[id]) }
+        }
         if json && field_count[id] != 0 { api_layout(id) }
         if !json { message("\n") }
         if bodies[id] > 0 {
@@ -3769,14 +4040,18 @@ fn declarations() {
                 expect("fn")
                 signature(library)
             } else {
-                if eat("enum") {
-                    enum_declaration()
+                if eat("union") {
+                    union_declaration()
                 } else {
-                    if eat("record") {
-                        record_declaration()
+                    if eat("enum") {
+                        enum_declaration()
                     } else {
-                        expect("var")
-                        global_binding()
+                        if eat("record") {
+                            record_declaration()
+                        } else {
+                            expect("var")
+                            global_binding()
+                        }
                     }
                 }
             }
@@ -4360,7 +4635,7 @@ fn allocation_arguments(op: i32, owner: i32, kind: i32, resizing: bool) -> bool 
         ins("50")
     } else {
         if kind < 0 || kind == 3 || kind == 9 || kind > record_base {
-            memory_error(op, "supply an initial value for every enum, record, str or char element")
+            memory_error(op, "supply an initial value for every enum, record, union, str or char element")
         }
         ins("6a00")
     }
@@ -4915,6 +5190,7 @@ fn call(t: i32) -> i32 {
     }
     let kind = builtin(t)
     if layout_query(kind) { return layout_value(kind) }
+    if kind == 32 { return variant_test(t) }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
     if kind >= 24 { return memory_call(kind, t) }
     if kind != 0 { return builtin_call(kind, t) }
@@ -5169,7 +5445,7 @@ fn primary(hint: i32) -> i32 {
         constant(fact.lo)
         return -id
     }
-    if !star && field_count[id] != 0 && at("{") && predicate == 0 {
+    if !star && field_count[id] != 0 && (at("{") || tagged_layout[id]) && predicate == 0 {
         pos = t
         construct(id, reserve_record(record_base + id))
         return project(record_base + id)
@@ -5859,6 +6135,7 @@ fn missing_arms(json: bool) {
             start = enums[-kind].start
             n = enums[-kind].count
         }
+        if tagged(kind) { n = field_count[kind - record_base] }
         let comma = false
         for i in start..start + n {
             let code = i
@@ -5873,7 +6150,14 @@ fn missing_arms(json: bool) {
                 message(".")
                 emit_name(variants[i].name)
             } else {
-                if i == 0 { message("false") } else { message("true") }
+                if tagged(kind) {
+                    let layout = kind - record_base
+                    emit_name(names[layout])
+                    message(".")
+                    emit_name(field_token[field_start[layout] + i])
+                } else {
+                    if i == 0 { message("false") } else { message("true") }
+                }
             }
             if json { diagnostic_byte(34) }
             comma = true
@@ -5883,6 +6167,10 @@ fn missing_arms(json: bool) {
 }
 
 fn label_value(kind: i32) -> Bits {
+    if tagged(kind) {
+        let layout = kind - record_base
+        return signed_fact(union_label(layout) - field_start[layout])
+    }
     if kind < 0 { return signed_fact(variants[qualified_variant(kind)].value) }
     if kind == 2 {
         if eat("true") { return signed_fact(1) }
@@ -5892,7 +6180,7 @@ fn label_value(kind: i32) -> Bits {
     return literal(kind, eat("-"))
 }
 
-fn add_label(kind: i32, outer: i32) {
+fn add_label(kind: i32, outer: i32) -> i32 {
     if label_count >= 4096 { limit("switch label limit") }
     let t = pos
     let value = label_value(kind)
@@ -5918,9 +6206,11 @@ fn add_label(kind: i32, outer: i32) {
         bucket: slot, previous: buckets[slot]
     }
     buckets[slot] = label_count
+    return value.lo
 }
 
 fn fully_covered(kind: i32, count: i32) -> bool {
+    if tagged(kind) { return count == field_count[kind - record_base] }
     if kind < 0 { return count == enums[-kind].count }
     if kind == 2 { return count == 2 }
     if kind == 5 || kind == 7 { return count == 256 }
@@ -5945,8 +6235,18 @@ fn end_breaks(outer: i32, saved: i32) {
 fn selection() -> bool {
     let t = pos - 1
     let kind = expression(1)
-    if kind >= 0 && kind != 2 && !integer(kind) {
-        problem(t, "E0134", "INVALID_SWITCH", "switch expects an enum, bool or integer")
+    let selected = 0
+    if tagged(kind) {
+        // Keep the address for the matching arm. No user expressions run
+        // between this read and copying the selected payload.
+        selected = reserve_cells(2)
+        ins("488985")
+        word(selected)
+        ins("8b00")
+    } else {
+        if kind >= 0 && kind != 2 && !integer(kind) {
+            problem(t, "E0134", "INVALID_SWITCH", "switch expects a union, enum, bool or integer")
+        }
     }
     expect("{")
     let outer = label_count
@@ -5957,7 +6257,9 @@ fn selection() -> bool {
     while !at("}") {
         if fallback { problem(pos, "E0134", "INVALID_SWITCH", "default must be last") }
         let no = 0
+        let outer_symbols = symbols
         if eat("default") {
+            if selected != 0 { union_problem(pos - 1, kind - record_base, "handle each alternative explicitly") }
             if fully_covered(kind, label_count - outer) {
                 problem(pos - 1, "E0118", "UNREACHABLE", "all values already covered")
             }
@@ -5965,14 +6267,21 @@ fn selection() -> bool {
         } else {
             expect("case")
             let first_label = label_count + 1
-            add_label(kind, outer)
-            while eat(",") { add_label(kind, outer) }
+            let code = add_label(kind, outer)
+            if selected == 0 {
+                while eat(",") { code = add_label(kind, outer) }
+            }
             ins("e9")
             no = hole()
             for i in first_label..label_count + 1 { resolve(labels[i].target) }
+            if selected != 0 {
+                let layout = kind - record_base
+                bind_payload(layout, field_start[layout] + code, selected)
+            }
         }
         forget_mutable()
         if !block() { exit_jump() }
+        symbols = outer_symbols
         if no != 0 { resolve(no) }
     }
     expect("}")

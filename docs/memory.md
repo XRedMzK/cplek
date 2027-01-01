@@ -75,6 +75,7 @@ The [Linux x86-64 implementation](https://man7.org/linux/man-pages/man2/mmap.2.h
 | `i64`, `u64` | 8 | Zero |
 | [Enum](enums.md) | 4 | Explicit variant required |
 | `str`, `char` | 4 | Explicit value required |
+| [Tagged union](unions.md) | Aligned tag and one shared payload slot | Explicit alternative required |
 | Native record | 4 per field, 8 for 64-bit integers, plus alignment padding | Explicit value required |
 | `repr(C)` record | [System V field sizes and padding](layout.md) | Explicit value required |
 

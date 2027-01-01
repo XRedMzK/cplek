@@ -1,0 +1,27 @@
+#import from [standard] *
+
+record Failure { line: i32, reason: str }
+union Reply { Pending, Ok: i64, Err: Failure }
+
+fn deliver(value: i64) -> Reply
+    ensures is_variant(result, Reply.Ok)
+{
+    return Reply.Ok(value)
+}
+
+fn show(reply: Reply) {
+    switch reply {
+        case Reply.Pending { print("waiting") }
+        case Reply.Ok(value) { print(value) }
+        case Reply.Err(error) {
+            print(error.line)
+            print(error.reason)
+        }
+    }
+}
+
+fn main() {
+    show(Reply.Pending)
+    show(deliver(5_000_000_000))
+    show(Reply.Err(Failure { line: 7, reason: "bad input" }))
+}

@@ -240,6 +240,10 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Native tagged unions.** [The storage tests](tests/unions.plek) exercise nested alternatives, record payloads, checked binding and relocation. The active member is explicit. Untagged C-compatible unions still need a separate foreign layout and access policy.
+- [ ] **Nested aggregate fields.** A union can carry a record, but `record Job { reply: Reply }` cannot yet contain the union. Unify field layout, deep projection and checked assignment before replacing the compiler's parallel metadata tables.
+- [ ] **Reserved names.** A numeric helper named `convert` in the union tests failed even though the old type-object syntax is gone. Audit unused reserved words and include the actual keyword and a rename hint in diagnostics.
+
 - [x] **Post-test loops.** The [digit counter](examples/do-while.plek) counts zero without a special branch. A `continue` reaches the trailing condition and drops any owners that leave scope.
 - [ ] **Typed control-flow state in the compiler.** `loop_next` currently encodes three states in an integer. Zero means no loop, a negative value means a pending test and a positive value is a code offset. When the seed accepts enums, replace these sentinels with a named state and test the transition on nested loops and switches.
 - [x] **Exhaustive selection.** [Switch statements](docs/reviewable-code.md#exhaustive-switch) check every label. The [byte tests](tests/selection.plek) exercise each of 256 destinations per type.

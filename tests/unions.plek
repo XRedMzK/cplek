@@ -1,0 +1,188 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [schema] *
+#import from [json] *
+#import from [rejections] *
+
+private enum Code { Bad = -9, Good }
+private record Detail { n: i64, code: Code, message: str }
+private record Packed repr(C) { x: u8, y: i8 }
+private union Item { Absent, Small: i8, Large: u64, Error: Detail, Tiny: Packed }
+private union Event { Empty, Value: Item, Flag: bool, Letter: char, Status: Code, Text: str }
+private union Marker { Off, On }
+private var data: Item[4] = Item.Error(Detail { n: -1, code: Code.Bad, message: "old" })
+private var initial: Event = Event.Value(Item.Small(-128))
+private var calls: i32 = 0
+
+private fn changed() -> i32 {
+    data[0] = Item.Absent
+    calls += 1
+    return 17
+}
+
+private fn inspect(item: Item, side: i32) -> Item
+    requires is_variant(item, Item.Error)
+    ensures is_variant(item, Item.Error) && is_variant(result, Item.Small)
+{
+    check(side == 17, "second argument")
+    switch item {
+        case Item.Absent { return Item.Small(1) }
+        case Item.Small(_) { return Item.Small(2) }
+        case Item.Large(_) { return Item.Small(3) }
+        case Item.Error(e) {
+            item = Item.Absent
+            check(e.n == -1 && e.code == Code.Bad && code_at(e.message, 0) == 111, "snapshot survives reassignment")
+            return Item.Small(-128)
+        }
+        case Item.Tiny(_) { return Item.Small(4) }
+    }
+}
+
+private fn item_number(x: Item) -> i32 {
+    switch x {
+        case Item.Absent { return 0 }
+        case Item.Small(v) { return i32(v) }
+        case Item.Large(v) {
+            if v == 18446744073709551615 { return 99 }
+            return 1
+        }
+        case Item.Error(v) { return i32(v.n) }
+        case Item.Tiny(v) { return i32(v.x) + i32(v.y) }
+    }
+}
+
+private fn event_value(x: Event) -> i32 {
+    switch x {
+        case Event.Empty { return 0 }
+        case Event.Value(v) { return item_number(v) }
+        case Event.Flag(v) {
+            if v { return 1 }
+            return 0
+        }
+        case Event.Letter(c) {
+            if c == '🌱' { return 2 }
+            return 0
+        }
+        case Event.Status(code) { return i32(code) }
+        case Event.Text(s) { return str_len(s) }
+    }
+}
+
+private fn replace_item(out: mut view Item, x: Item) {
+    for i in 0..len(out) { out[i] = x }
+}
+
+private fn once() -> Item {
+    calls += 1
+    return Item.Error(Detail { n: 91, code: Code.Good, message: "sample" })
+}
+
+private fn storage_tests() {
+    check(sizeof(Marker) == 4 && alignof(Marker) == 4, "tag only")
+    check(sizeof(Item) == 24 && alignof(Item) == 8, "one slot sized for largest payload")
+    check(sizeof(Event) == 32, "nested value stride")
+    check(item_number(inspect(data[0], changed())) == -128, "copy before second argument")
+    check(calls == 1 && is_variant(data[0], Item.Absent), "mutation observed once")
+    check(item_number(data[1]) == -1, "other global element unchanged")
+    check(event_value(initial) == -128, "nested global value")
+    check(event_value(Event.Letter('🌱')) == 2, "character payload")
+    check(event_value(Event.Text("αβγ")) == 3, "string payload")
+    check(event_value(Event.Flag(true)) == 1, "boolean payload")
+    check(event_value(Event.Status(Code.Bad)) == -9, "enum payload")
+    let xs: Item[4] = once()
+    check(calls == 2 && item_number(xs[3]) == 91, "fill expression runs once")
+    replace_item(mut xs[1..3], Item.Large(18446744073709551615))
+    check(item_number(xs[0]) == 91 && item_number(xs[1]) == 99 && item_number(xs[2]) == 99 && item_number(xs[3]) == 91, "view stride")
+    let p: ptr<Item> = &xs[2]
+    unsafe { *p = Item.Tiny(Packed { x: 255, y: -128 }) }
+    check(item_number(xs[2]) == 127 && item_number(xs[1]) == 99, "small packed record payload")
+    let heap: ptr<Item> = malloc(sizeof(Item), once())
+    unsafe {
+        check(realloc(mut heap, sizeof(Item) * 4096, *heap), "grow from own payload")
+        *heap = Item.Absent
+        check(item_number(heap[4095]) == 91, "relocation preserved payload snapshot")
+        switch heap[4095] {
+            case Item.Absent { fail("unexpected empty") }
+            case Item.Error(e) {
+                free(heap)
+                check(e.n == 91 && str_len(e.message) == 6, "copy survived explicit free")
+            }
+            case Item.Large(_) { fail("unexpected large") }
+            case Item.Small(_) { fail("unexpected small") }
+            case Item.Tiny(_) { fail("unexpected tiny") }
+        }
+    }
+    check(calls == 3, "no repeated payload evaluation")
+}
+
+private fn union_error(src: str, code: str) {
+    save("use_packet.plek", src)
+    detailed_flags()
+    argument("check")
+    argument("use_packet.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", code)
+    expect("union", "Packet")
+    let where = field(report, "union_declaration")
+    expect_field(where, "file", "packet.plek")
+    position(where, "1", "7")
+    let options = field(report, "alternatives")
+    check(count[options] == 3, "all legal alternatives")
+    expect_field(head[options], "name", "Empty")
+    expect_field(link[head[options]], "name", "Value")
+    expect_field(link[head[options]], "type", "u64")
+    expect_field(link[head[options]], "tag", "1")
+    expect_field(link[head[options]], "offset", "8")
+    missing("alternatives")
+}
+
+fn union_tests() {
+    begin("shared union storage, by-value parameters, views, heap and scopes")
+    storage_tests()
+    argument("./plekc")
+    argument("run")
+    argument("examples/unions.plek")
+    run("empty", 0)
+    expect_file("out", "waiting\n5000000000\n7\nbad input\n")
+    expect_file("err", "")
+    begin("exhaustive union handling and D2 declaration evidence")
+    save("packet.plek", "union Packet { Empty, Value:u64, Other:i8 }")
+    union_error("#import from [packet] *\nfn main(){switch Packet.Empty {case Packet.Other(_) {}}}", "E0135")
+    let absent = field(report, "missing")
+    check(count[absent] == 2, "exact missing alternatives")
+    check(scalar_is(head[absent], "Packet.Empty") && scalar_is(link[head[absent]], "Packet.Value"), "names in declaration order")
+    union_error("#import from [packet] *\nfn main(){let x=Packet.Missing(1)}", "E0139")
+    expect("variant", "Missing")
+    missing("variant")
+    union_error("#import from [packet] *\nfn main(){let p=Packet.Empty\nlet x=p.Value}", "E0138")
+    expect("variant", "Value")
+    missing("union_declaration")
+    must_reject("union U{} fn main(){}", "E0137")
+    must_reject("union U{X,X:i32} fn main(){}", "E0103")
+    must_reject("union U{A, B:U} fn main(){}", "E0137")
+    must_reject("union U{A:ptr<i32>} fn main(){}", "E0127")
+    must_reject("union U{A:i32,B} fn main(){let x=U.A}", "E0138")
+    must_reject("union U{A:i32,B} fn main(){let x=U.B(0)}", "E0138")
+    must_reject("union U{A:i32} fn main(){let x=U.A(u8(1))}", "E0102")
+    must_reject("union U{A:u8} fn main(){let x=U.A(256)}", "E0201")
+    must_reject("union U{A} union V{A} fn main(){let x:U=V.A}", "E0102")
+    must_reject("union U{A} union V{A} fn main(){switch U.A {case V.A {}}}", "E0102")
+    must_reject("union U{A} fn main(){switch U.A {case U.A {} case U.A {}}}", "E0136")
+    must_reject("union U{A:i32,B} fn main(){switch U.B {default {}}}", "E0138")
+    must_reject("union U{A:i32} fn main(){switch U.A(1) {case U.A {}}}", "E0138")
+    must_reject("union U{A} fn main(){switch U.A {case U.A(x) {}}}", "E0138")
+    must_reject("union U{A:i32} fn main(){switch U.A(1) {case U.A(x) {x=2}}}", "E0106")
+    must_reject("union U{A:i32} fn main(){switch U.A(1) {case U.A(x) {}}\nlet y=x}", "E0104")
+    must_reject("union U{A:i32} fn main(){let x=U.A(1)\nx.A=2}", "E0138")
+    must_reject("union U{A:i32} fn main(){let x=U.A(1)\nlet p=&x.A}", "E0138")
+    must_reject("union U{A:i32} fn f()->U{return U.A(1)} fn main(){let x=f().A}", "E0138")
+    must_reject("union U{A:i32} fn main(){let x=U.A(1)\nlet p=&x\nunsafe {let n=(*p).A}}", "E0138")
+    must_reject("union U repr(C){A:i32} fn main(){}", "E0130")
+    must_reject("union U{A:i32} extern \"a.so\" fn use(p:ptr<U>) fn main(){}", "E0131")
+    must_reject("#import from <st-memory> *\nunion U{A:i32} fn main(){let p:ptr<U>=malloc(8)}", "E0129")
+}
