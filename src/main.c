@@ -9,6 +9,7 @@ static void usage(FILE *out) {
           "  plekc check file.plek\n"
           "  plekc build file.plek [-o path] [--emit=exe|c|llvm]\n"
           "  plekc run   file.plek\n"
+          "  --backend=c|native  (build, run)\n"
           "  --format=text|json  --diagnostics=D0|D1|D2\n", out);
 }
 
@@ -66,7 +67,7 @@ static int execute(char *const args[], const char *input, const char *log) {
           "Проверьте каталог вывода и права на запись.");
 }
 
-static int build(Program *program, Site at, const char *output, const char *kind) {
+static int build(Program *program, Site at, const char *output, const char *kind, bool native) {
     bool run = output == NULL;
     bool text = eq(kind, "c");
     bool llvm = eq(kind, "llvm");
@@ -92,15 +93,17 @@ static int build(Program *program, Site at, const char *output, const char *kind
         temp_bin = staging;
         mode_t mask = umask(0);
         umask(mask);
-        if (fchmod(fd, 0666 & ~mask) || close(fd)) output_error(at, output);
+        if (fchmod(fd, (native ? 0777 : 0666) & ~mask) || close(fd)) output_error(at, output);
     }
 
-    const char *source = text ? temp_bin : (temp_c = format("%s/program.c", directory));
+    const char *source = (text || native) ? temp_bin : (temp_c = format("%s/program.c", directory));
     FILE *out = fopen(source, "w");
     if (!out) output_error(at, source);
-    emit(out, program);
+    if (native) emit_native(out, program);
+    else emit(out, program);
     if (ferror(out) || fclose(out)) output_error(at, source);
-    if (!text) {
+    if (native && run && chmod(temp_bin, 0700)) output_error(at, temp_bin);
+    if (!text && !native) {
         temp_log = format("%s/backend.log", directory);
         // stdin keeps the random temporary path out of the LLVM module ID.
         char *args[] = {"clang", "-std=c23", "-O1", "-ffp-contract=off", "-x", "c", "-",
@@ -140,6 +143,7 @@ int main(int argc, char **argv) {
         return argc < 2 ? 2 : 0;
     }
     const char *cmd = argv[1], *file = NULL, *output = NULL, *kind = "exe";
+    bool native = false;
     bool checking = eq(cmd, "check"), building = eq(cmd, "build");
     if (!checking && !building && !eq(cmd, "run")) bad_option(cmd);
     for (int i = 2; i < argc; ++i) {
@@ -151,6 +155,9 @@ int main(int argc, char **argv) {
             if (strlen(value) != 2 || value[0] != 'D' || value[1] < '0' || value[1] > '2')
                 bad_option(value);
             p_level = (unsigned)(value[1] - '0');
+        } else if (!checking && (value = option(argc, argv, &i, "--backend"))) {
+            if (!eq(value, "native") && !eq(value, "c")) bad_option(value);
+            native = eq(value, "native");
         } else if (building && (value = option(argc, argv, &i, "--emit"))) {
             if (!eq(value, "exe") && !eq(value, "c") && !eq(value, "llvm")) bad_option(value);
             kind = value;
@@ -159,6 +166,7 @@ int main(int argc, char **argv) {
         } else if (!file && argv[i][0] != '-') file = argv[i];
         else bad_option(argv[i]);
     }
+    if (native && !eq(kind, "exe")) bad_option("--emit");
     if (!file) bad_option("<file.plek>");
     Site at = {file, 1, 1};
     Program program = {0};
@@ -170,5 +178,5 @@ int main(int argc, char **argv) {
         if (suffix(file, ".plek")) n -= 5;
         output = format("%s%s", slice(file, n), eq(kind, "c") ? ".c" : eq(kind, "llvm") ? ".ll" : "");
     }
-    return build(&program, at, output, kind);
+    return build(&program, at, output, kind, native);
 }

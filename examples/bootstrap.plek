@@ -1,0 +1,13 @@
+#import from [standard] *
+
+var digits: i32[2] = 0
+
+fn main() {
+    let text = "42"
+    let i = 0
+    while i < str_len(text) {
+        digits[i] = code_at(text, i) - 48
+        i = i + 1
+    }
+    print(digits[0] * 10 + digits[1])
+}

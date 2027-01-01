@@ -11,3 +11,4 @@ __pycache__/
 /info.md
 /output/
 /.playwright-cli/
+/examples/bootstrap

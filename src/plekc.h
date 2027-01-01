@@ -111,6 +111,7 @@ struct Function {
 };
 
 typedef struct {
+    unsigned symbols;
     bool io, boolean, string, numeric;
     Type *types;
     Variable *globals;
@@ -123,6 +124,7 @@ void check(Program *program, const char *file, bool trace);
 void check_preconditions(const Function *fn, const Expr *args, Site call);
 void check_postconditions(const Function *fn, const Expr *result, Site returned_at);
 void emit(FILE *out, Program *program);
+void emit_native(FILE *out, Program *program);
 
 static inline IntType int_type(const Type *t) {
     return (IntType){t->name.text, t->bits, t->sign};

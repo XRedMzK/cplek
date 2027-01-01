@@ -604,5 +604,6 @@ void check(Program *program, const char *file, bool report) {
             error(f->name.at, "E0107", "MISSING_RETURN", "Не все пути возвращают значение.",
                   "Добавьте return для каждого пути выполнения.");
     }
+    program->symbols = c.next_id;
     if (report) report_success(&c);
 }
