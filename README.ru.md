@@ -36,6 +36,7 @@ make test
 - [Модули](docs/modules.md) подключают функции, записи и глобальные переменные из соседних файлов. Запуск примера из трёх файлов — `./plekc run examples/modules/main.plek`.
 - [Типизированные указатели](docs/memory.md) сохраняют границы доступной памяти. Пример `./plekc run examples/pointers.plek` меняет местами переменную и элемент массива.
 - [Динамическая память](docs/memory.md#owning-a-heap-buffer) освобождается при выходе из области видимости или явно через `free`. В [примере с вводом](examples/grow.plek) буфер растёт по мере поступления данных.
+- [`switch`](examples/switch.plek) проверяет полноту веток для перечислений, `bool` и целых чисел. В D1 и D2 компилятор перечисляет пропущенные варианты.
 - [Перечисления](docs/enums.md) задают именованные варианты с проверяемыми кодами `i32`. Запустите `./plekc run examples/enums.plek` или посмотрите коды через `./plekc api examples/enums.plek`.
 - [Записи и массивы записей](docs/reviewable-code.md#records-by-value) с именованными полями. Функции принимают и возвращают записи по значению. Для размещения полей по правилам System V есть [`repr(C)`](docs/layout.md). Команда `./plekc api examples/layout.plek --format=json` показывает смещения полей.
 - [Внешние функции](docs/ffi.md) объявляются через `extern` и вызываются в `unsafe`. На системе с glibc попробуйте [возврат записи](examples/ffi-records.plek) или `./plekc run examples/ffi-sort.plek` для сортировки через `qsort` с компаратором на C|. Сам компилятор остаётся статическим.

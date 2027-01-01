@@ -61,6 +61,10 @@ Run with `--format=json --diagnostics=D2`. The count is larger than 31 although 
 
 E0132 rejects malformed [enum declarations](../enums.md), including repeated codes and implicit increment overflow. Duplicate names use E0103. E0133 (`UNKNOWN_VARIANT`) points to a misspelled member. E0214 (`INVALID_DISCRIMINANT`) points to a conversion of an invalid `i32`, whether the compiler knew the code or the generated program checked it. At D2 both E0133 and E0214 include `enum`, `enum_declaration` and the complete ordered `variants` array of names and values. E0133 gives the attempted `variant`. E0214 gives the signed `discriminant`.
 
+## Switch diagnostics
+
+E0134 (`INVALID_SWITCH`) rejects an unsupported selector or a non-final default. E0135 (`NON_EXHAUSTIVE_SWITCH`) names the missing alternatives. D1 and D2 provide `selector_type` and an ordered `missing` array containing qualified names, boolean spellings or `"default"`. D2 adds the declaration and legal codes for enum selectors. E0136 (`DUPLICATE_CASE`) points to the repeated label with `previous_declaration` at D1 and D2. E0118 rejects an unreachable default.
+
 ## Foreign call diagnostics
 
 An [external call](../ffi.md) outside `unsafe` reports E0128. Unsupported declarations and callback mismatches report E0131 (`INVALID_FFI`). For incompatible callback signatures, D1 and D2 include `expected` and `received` in the same spelling used by `plekc api`. D2 also identifies the parameter of the foreign function in `expected_declaration` and the supplied C Plek function in `received_declaration`. When parameter types or mutability differ, `callback_parameter` is the zero-based index of the first mismatch. For a result type or arity mismatch there is no such index. A dynamic loader failure before entry is reported by the host.

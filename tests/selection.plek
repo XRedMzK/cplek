@@ -1,0 +1,207 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [schema] *
+#import from [rejections] *
+
+private enum Token { End = -1, Name, Number, Other = 4096 }
+private var calls: i32 = 0
+
+private fn next_token(t: Token) -> Token {
+    calls += 1
+    return t
+}
+
+private fn category(t: Token, toggle: bool) -> i32
+    ensures result >= 0
+{
+    switch next_token(t) {
+        case Token.End { return 0 }
+        case Token.Name, Token.Number {
+            switch toggle {
+                case false { return 1 }
+                case true {
+                    switch t {
+                        case Token.Name { return 2 }
+                        default { return 3 }
+                    }
+                }
+            }
+        }
+        case Token.Other { return 4 }
+    }
+}
+
+private fn signed_select(x: i64) -> i32 {
+    switch x {
+        case -9223372036854775808 { return 1 }
+        case -1, 0x7fff_ffff_ffff_ffff { return 2 }
+        case 0 { return 3 }
+        default { return 4 }
+    }
+}
+
+private fn unsigned_select(x: u64) -> i32 {
+    switch x {
+        case 0 { return 0 }
+        case 0x1_0000_0000 { return 1 }
+        case 0xffff_ffff_ffff_ffff { return 2 }
+        default { return 3 }
+    }
+}
+
+private fn dispatch() {
+    check(category(Token.End, true) == 0, "negative tag")
+    check(category(Token.Name, false) == 1, "first grouped case")
+    check(category(Token.Number, false) == 1, "second grouped case")
+    check(category(Token.Name, true) == 2, "nested same label")
+    check(category(Token.Number, true) == 3, "nested default")
+    check(category(Token.Other, true) == 4, "hash collision")
+    check(calls == 6, "selector runs once per call")
+    check(signed_select(-9223372036854775808) == 1, "signed minimum")
+    check(signed_select(9223372036854775807) == 2, "signed maximum")
+    check(signed_select(-1) == 2 && signed_select(0) == 3 && signed_select(7) == 4, "signed matches")
+    check(unsigned_select(0) == 0 && unsigned_select(0x1_0000_0000) == 1, "high word")
+    check(unsigned_select(0xffff_ffff_ffff_ffff) == 2, "unsigned maximum")
+    check(unsigned_select(0xffff_ffff) == 3, "low word alone does not match")
+
+    let count_down = 0
+    let total = 0
+    for n in 0..6 {
+        switch n {
+            case 0 { continue }
+            case 1 {
+                total += 10
+                break
+            }
+            case 2, 3 {
+                let value = 2
+                total += value
+            }
+            default {
+                let value = 3
+                while true {
+                    count_down += 1
+                    break
+                }
+                switch n {
+                    case 4 { break }
+                    default { total += 1 }
+                }
+                total += value
+            }
+        }
+        total += 100
+    }
+    check(total == 521 && count_down == 2, "break and continue choose distinct scopes")
+    let divisor = 0
+    switch 1 {
+        case 1 { divisor = 1 }
+        default { divisor = 0 }
+    }
+    check(7 / divisor == 7, "no stale constant after a join")
+}
+
+// Generate two exhaustive switches. Each label returns a distinct value.
+// Exercise every byte at runtime and verify the actual branch taken.
+private fn byte_switch(signed: bool) {
+    let fd = writer("all.plek")
+    write_text(fd, "#import from [standard] *\nfn select(x:")
+    if signed { write_text(fd, "i8") } else { write_text(fd, "u8") }
+    write_text(fd, ")->i32 {switch x {\n")
+    for n in 0..256 {
+        let value = n
+        if signed { value -= 128 }
+        write_text(fd, "case ")
+        if value < 0 {
+            write_to(fd, 45)
+            value = -value
+        }
+        write_u32(fd, u32(value))
+        write_text(fd, " {return ")
+        write_u32(fd, u32(n))
+        write_text(fd, "}\n")
+    }
+    write_text(fd, "}}\nfn main(){ for n in 0..256 { if select(")
+    if signed { write_text(fd, "i8(n-128)") } else { write_text(fd, "u8(n)") }
+    write_text(fd, ") != n {print(n)} } }")
+    close_file(fd)
+    argument("./plekc")
+    argument("run")
+    argument("all.plek")
+    run("empty", 0)
+    expect_file("out", "")
+    expect_file("err", "")
+}
+
+private fn invalid_switch(src: str, level: str, code: str) {
+    save("select.plek", src)
+    json_flags(level)
+    argument("check")
+    argument("select.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report(level)
+    expect("code", code)
+}
+
+fn selection_tests() {
+    begin("single evaluation, grouped alternatives and transfer scopes")
+    dispatch()
+    byte_switch(false)
+    byte_switch(true)
+    argument("./plekc")
+    argument("run")
+    argument("examples/switch.plek")
+    run("empty", 0)
+    expect_file("out", "waiting\nwaiting\nin progress\nfinished\n")
+    expect_file("err", "")
+
+    begin("coverage, duplicates and human-readable missing alternatives")
+    save("token.plek", "enum Token { Stop=-1, Name, Number, End=4096 }")
+    let src = "#import from [token] *\nfn main(){switch Token.Stop {case Token.Name,Token.End {}}}"
+    invalid_switch(src, "D2", "E0135")
+    expect("error", "NON_EXHAUSTIVE_SWITCH")
+    expect("selector_type", "Token")
+    position(report, "2", "11")
+    let absent = field(report, "missing")
+    check(count[absent] == 2, "exact number missing")
+    check(scalar_is(head[absent], "Token.Stop") && scalar_is(link[head[absent]], "Token.Number"), "missing in declaration order")
+    expect_field(field(report, "enum_declaration"), "file", "token.plek")
+    check(count[field(report, "variants")] == 4, "all legal alternatives")
+    missing("missing")
+    missing("selector_type")
+    invalid_switch(src, "D1", "E0135")
+    check(count[field(report, "missing")] == 2 && field(report, "variants") == 0, "compact actionable coverage")
+    invalid_switch(src, "D0", "E0135")
+    check(field(report, "missing") == 0, "D0 only has location and identity")
+    invalid_switch("#import from [standard] *\nfn main(){switch false {case true {}}}", "D2", "E0135")
+    expect("selector_type", "bool")
+    check(scalar_is(head[field(report, "missing")], "false"), "missing boolean")
+    invalid_switch("fn main(){switch 1 {case 1 {}}}", "D2", "E0135")
+    check(scalar_is(head[field(report, "missing")], "default"), "integer needs default")
+    invalid_switch("fn main(){switch 1 {\ncase 0xf {}\ncase 0b1111 {}\ndefault {}}}", "D1", "E0136")
+    position(report, "3", "6")
+    position(field(report, "previous_declaration"), "2", "6")
+    missing("previous_declaration")
+    must_reject("enum E{A,B,C} fn main(){switch E.A {case E.B {}}}", "E0135")
+    contains("E.A, E.C")
+    must_reject("enum E{A,B} fn main(){switch E.A {case E.A,E.A {} default {}}}", "E0136")
+    must_reject("enum E{A,B} enum F{A,B} fn main(){switch E.A {case F.A {} default {}}}", "E0102")
+    must_reject("enum E{A} fn main(){switch E.A {case E.Bad {} default {}}}", "E0133")
+    must_reject("fn main(){switch 1 {case 0, -0 {} default {}}}", "E0136")
+    must_reject("fn main(){switch 1 {case 0 {switch 2 {case 0 {} default {}}} case 0 {} default {}}}", "E0136")
+    must_reject("fn main(){switch 1 {default {} case 1 {}}}", "E0134")
+    must_reject("fn main(){switch 1 {default {} default {}}}", "E0134")
+    must_reject("fn main(){switch u8(1) {case 256 {} default {}}}", "E0201")
+    must_reject("fn main(){switch 1 {case 2 {let bad=1/0} default {}}}", "E0202")
+    must_reject("fn main(){switch 1 {case 2 {let x=2} default {let y=x}}}", "E0104")
+    must_reject("fn main(){switch 1 {default {continue}}}", "E0012")
+    must_reject("fn main(){switch 1 {default {break\nlet y=0}}}", "E0118")
+    must_reject("fn f()->i32 {switch 1 {case 2 {break} default {return 1}}} fn main(){}", "E0107")
+    must_reject("#import from [standard] *\nfn main(){switch \"x\" {default {}}}", "E0134")
+    must_reject("#import from [standard] *\nfn main(){switch true {case true,false {} default {}}}", "E0118")
+    must_reject("#import from [standard] *\nfn main(){switch true {case true {return} case false {return}}\nlet y=1}", "E0118")
+}

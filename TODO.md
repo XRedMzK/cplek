@@ -240,6 +240,8 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Exhaustive selection.** [Switch statements](docs/reviewable-code.md#exhaustive-switch) check every label. The [byte tests](tests/selection.plek) exercise each of 256 destinations per type.
+- [ ] **Inspect dispatch costs.** The generated 256-way test emits a linear chain of comparisons. Measure sparse and dense inputs before choosing jump tables or balanced comparisons. Expose the choice and preserve the single evaluation rule in [`plekc explain`](https://github.com/XRedMzK/cplek/issues/63).
 - [x] **Named scalar states.** [Enums](docs/enums.md) give each state a distinct type and checked code. API snapshots expose implicit renumbering.
 - [ ] **Recoverable tag parsing.** In `State(read_byte())` an unknown code currently stops the program. A parser needs to retain the offending code and keep reading. Add a fallible conversion with exhaustive handling alongside [typed errors](https://github.com/XRedMzK/cplek/issues/61).
 

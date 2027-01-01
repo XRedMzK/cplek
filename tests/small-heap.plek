@@ -45,6 +45,33 @@ fn main() {
         }
     }
     unsafe { check(keep[1] == 42, "outer mapping survived inner cleanup") }
+    begin("switch exits release the correct scope")
+    let reached = 0
+    for i in 0..48 {
+        let outer: ptr<i32> = malloc(4194304)
+        switch i % 3 {
+            case 0 {
+                let a: ptr<i32> = malloc(4194304)
+                check(!is_null(a), "mapping on switch break")
+                break
+            }
+            case 1 {
+                let b: ptr<i32> = malloc(4194304)
+                check(!is_null(b), "mapping on loop continue")
+                continue
+            }
+            default {
+                let c: ptr<i32> = malloc(4194304)
+                check(!is_null(c), "mapping on normal arm exit")
+            }
+        }
+        reached += 1
+        unsafe {
+            *outer = i
+            check(*outer == i, "switch preserved enclosing owner")
+        }
+    }
+    check(reached == 32, "only continue skips the enclosing body")
     begin("failed resize leaves the owner usable")
     let data: ptr<i32> = malloc(8192, 37)
     check(!is_null(data), "initial mapping")
