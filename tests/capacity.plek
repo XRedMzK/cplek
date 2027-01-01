@@ -1,0 +1,52 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [schema] *
+
+private fn capacity_check(status: i32, reason: str) {
+    detailed_flags()
+    argument("check")
+    argument("capacity.plek")
+    run("empty", status)
+    if status == 0 {
+        expect_file("out", "{\"ok\":true}\n")
+        expect_file("err", "")
+    } else {
+        expect_file("out", "")
+        check_report("D2")
+        expect("code", "E0305")
+        expect("message", reason)
+    }
+}
+
+fn source_capacity_tests() {
+    begin("exact and excessive source and token budgets across file boundaries")
+    for extra in 0..2 {
+        let start = "fn main(){} // 🐱"
+        let fd = writer("capacity.plek")
+        write_text(fd, start)
+        for i in str_len(start)..524288 + extra { write_to(fd, 32) }
+        close_file(fd)
+        capacity_check(extra, "source exceeds 524288 scalars")
+
+        let root = "#import from [padding] *\nfn main(){}"
+        save("capacity.plek", root)
+        fd = writer("padding.plek")
+        for i in str_len(root)..524288 + extra { write_to(fd, 32) }
+        close_file(fd)
+        capacity_check(extra, "source exceeds 524288 scalars")
+
+        // Root with separator = 14 tokens. Second file has ten tokens
+        // around 32762 four-token assignments. One more minus exceeds it.
+        fd = writer("padding.plek")
+        write_text(fd, "fn f(){let n=")
+        if extra != 0 { write_to(fd, 45) }
+        write_text(fd, "1\n")
+        for i in 0..32762 { write_text(fd, "n=-1\n") }
+        write_to(fd, 125)
+        close_file(fd)
+        capacity_check(extra, "token limit")
+    }
+}
