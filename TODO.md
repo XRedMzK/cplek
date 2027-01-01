@@ -2,6 +2,71 @@
 
 Record a small example and its impact when a language feature makes the compiler or its tests harder to write. These notes describe observations. Proposed syntax still needs a design review. See also [the original feedback](https://github.com/XRedMzK/cplek/issues/15).
 
+## Native compiler feedback after v0.8.0
+
+This snapshot tracks the [v0.8.0 release](https://github.com/XRedMzK/cplek/releases/tag/v0.8.0). Each row describes a gap and a way to verify a future implementation.
+
+| Area | Current boundary | What to verify |
+| --- | --- | --- |
+| Pointers in records and return values | Scoped pointers cannot be stored in fields or returned. | Distinguish transfer of ownership from borrowing. Reject references to expired locals and borrowed fields that outlive the owner. Check release on every exit. |
+| Pointer arithmetic | A checked address such as `&a[i]` covers a suffix. There is no general offset or pointer difference operation. | Define element units, bounds, one-past addresses and a common allocation for subtraction. Keep bounds and provenance visible to diagnostics. |
+| C ABI and FFI | No foreign calls or exports. | Check System V layouts, register and stack arguments, returns, callbacks and ownership with an independent caller. Keep the bootstrap self-contained. |
+| Generics | Each concrete collection needs a separate implementation. | Instantiate one checked algorithm for integers and records. Point mismatches to both the type argument and the offending operation. |
+| `Result<T,E>` and `Option<T>` | The text module returns status records. Callers can ignore a status. | Require exhaustive handling of absence and failure. See [#61](https://github.com/XRedMzK/cplek/issues/61). |
+| Threads and atomics | Programs run on a single thread without atomic operations. | Specify sharing, ordering and lifetime across threads before testing synchronization and races. |
+| Numeric types | Native integers stop at 32 bits. `fp32` and `fp64` are absent. | Check wide signed and unsigned boundaries, conversions and D2 results. Define floating-point rounding, NaNs, signed zero, infinities and formatting separately. |
+| Portability | The emitter and system modules target Linux x86-64. | Separate portable module contracts from operating-system calls and target layout. Run the same observable behavior tests on each supported target. |
+
+## C# feature backlog
+
+The baseline is [C Plek v0.8.0](https://github.com/XRedMzK/cplek/releases/tag/v0.8.0). Generics, enums, closures and pattern matching also appear in the [C](#c-feature-backlog), [Rust](#rust-feature-backlog) or [Python](#python-feature-backlog) lists. They should share a design and tests.
+
+### Types and object model
+
+| C# capability | C Plek in v0.8.0 | Priority |
+| --- | --- | --- |
+| Classes | Missing | High |
+| Interfaces | Missing | High |
+| Inheritance | Missing | Medium |
+| Polymorphism | Missing | High |
+| Properties | Missing | High |
+| Indexers | Missing | Medium |
+| Events | Missing | Medium |
+| Enums | Missing | High |
+| Tuples | Missing | High |
+| Nested types | Missing | Medium |
+| Operator overloading | Missing | High |
+| Extension methods | Missing | Medium |
+| Delegates | Missing | High |
+| Generics | Missing | Critical |
+
+### Syntax and expressions
+
+| C# capability | C Plek in v0.8.0 |
+| --- | --- |
+| `switch` expressions | Missing |
+| Pattern matching | Missing |
+| `foreach` | Missing |
+| `yield return` | Missing |
+| `async` / `await` | Missing |
+| Lambda expressions | Missing |
+| Closures | Missing |
+| Default parameters | Missing |
+| Named arguments | Missing |
+| `params` | Missing |
+| String interpolation | Missing |
+| Null-conditional access `?.` | Missing |
+| Null coalescing `??` | Missing |
+| `using` declarations | Missing |
+
+### Examples to evaluate
+
+These examples are C# design references. C Plek syntax is open.
+
+- [ ] **String interpolation.** For `name = "Vlad"` and `age = 21`, `$"Name: {name}, age: {age}"` should produce `Name: Vlad, age: 21`. Check formatting types, escaped braces, Unicode, allocation failure and single evaluation of each expression.
+- [ ] **Pattern matching.** Use `value switch { 0 => "Zero", 1 => "One", _ => "Other" }` as a reference. Check coverage, unreachable arms, the common result type and handling of every variant in a typed outcome.
+- [ ] **Lambda expressions.** In `values.Where(x => x > 10)`, check the parameter and predicate types, preserve element order and prevent captures from outliving borrowed data. Specify when the predicate runs.
+
 ## C feature backlog
 
 Track the capabilities available to C Plek programs. The baseline is the [v0.6.0 native compiler](https://github.com/XRedMzK/cplek/blob/v0.6.0/docs/bootstrap.md). Keep the compiler, runtime and tests native to C Plek. C interoperability must remain optional for programs and independent of the bootstrap.
