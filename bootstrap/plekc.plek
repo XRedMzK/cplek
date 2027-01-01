@@ -8,6 +8,7 @@ var source: i32[262146] = 0
 var first: i32[65538] = 0
 var last: i32[65538] = 0
 var line_of: i32[65538] = 0
+var column_of: i32[65538] = 0
 var tokens: i32 = 0
 var pos: i32 = 0
 var system_module: i32 = 0
@@ -202,6 +203,7 @@ fn quoted(i: i32, delimiter: i32) -> i32 {
 fn scan() {
     let n = 0
     let row = 1
+    let row_start = 0
     let c = read_byte()
     line_of[0] = 1
     while c != -1 {
@@ -218,7 +220,10 @@ fn scan() {
     while i < n {
         c = source[i]
         if space(c) {
-            if c == 10 { row = row + 1 }
+            if c == 10 {
+                row = row + 1
+                row_start = i + 1
+            }
             i = i + 1
         } else {
             if comment(c, source[i + 1]) {
@@ -229,6 +234,7 @@ fn scan() {
                 pos = tokens
                 first[pos] = i
                 line_of[pos] = row
+                column_of[pos] = i - row_start + 1
                 i = i + 1
                 if letter(c) {
                     while name_byte(source[i]) { i = i + 1 }
@@ -260,6 +266,7 @@ fn scan() {
     first[tokens + 1] = n
     last[tokens + 1] = n
     line_of[tokens + 1] = row
+    column_of[tokens + 1] = n - row_start + 1
     pos = 1
 }
 
@@ -429,13 +436,26 @@ fn terminate() {
     ins("0f05")
 }
 
-fn trap(code: str) -> i32 {
-    let start = pc
+fn ascii(text: str) {
     let i = 0
-    while i < str_len(code) {
-        byte(code_at(code, i))
+    while i < str_len(text) {
+        byte(code_at(text, i))
         i = i + 1
     }
+}
+
+fn digits(n: i32) {
+    if n >= 10 { digits(n / 10) }
+    byte(n % 10 + 48)
+}
+
+fn trap(code: str) -> i32 {
+    let start = pc
+    ascii(code)
+    return trap_handler(start)
+}
+
+fn trap_handler(start: i32) -> i32 {
     byte(10)
     let handler = pc
     constant(1)
@@ -449,6 +469,26 @@ fn trap(code: str) -> i32 {
     word(1)
     terminate()
     return handler
+}
+
+// r15d is reserved for the number of remaining user calls. The check
+// precedes the frame allocation, and the handler uses no additional stack.
+fn check_depth(t: i32) {
+    ins("41ffcf0f89")    // dec r15d, jns
+    let ok = hole()
+    ins("e9")
+    let handler = hole()
+    let start = pc
+    ascii("E0205 CALL_DEPTH_EXCEEDED at line ")
+    digits(line_of[t])
+    ascii(", column ")
+    digits(column_of[t])
+    patch(handler, trap_handler(start) - handler - 4)
+    resolve(ok)
+}
+
+fn leave_function() {
+    ins("41ffc7c9c3")    // inc r15d, leave, ret
 }
 
 // Shared print(i32) routine. Fill a 16-byte stack buffer from the end.
@@ -494,6 +534,8 @@ fn begin_image() {
         emit_printer(false)
     }
     resolve(start)
+    ins("41bf")
+    word(512)
 }
 
 fn emit_input(from_fd: bool) {
@@ -1562,7 +1604,7 @@ fn statement() -> bool {
             if post != 0 { postconditions() }
         }
         end_line()
-        ins("c9c3")
+        leave_function()
         return true
     }
     if eat("if") { return control(false) }
@@ -1600,6 +1642,7 @@ fn compile_function(id: i32) {
         locations[param] = 8 + 8 * (arity[id] - i)
         i = i + 1
     }
+    check_depth(names[id])
     ins("554889e54881ec")  // push rbp, mov rbp,rsp, sub rsp,frame
     let size = hole()
     while eat("requires") { contract_check(1) }
@@ -1625,7 +1668,7 @@ fn compile_function(id: i32) {
         if returns == false { fail("missing return") }
     }
     patch(size, frame)
-    ins("c9c3")
+    leave_function()
     symbols = globals
 }
 

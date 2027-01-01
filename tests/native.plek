@@ -106,6 +106,16 @@ fn streams(compiler: str) {
 }
 
 fn language_tests() {
+    begin("call depth limit, explicit return and fallthrough")
+    example("programs/depth.plek", "510\n")
+    depth_trap("programs/endless.plek")
+    depth_trap("programs/mutual.plek")
+    replace("programs/depth.plek", "count_down(510)", "count_down(511)")
+    compile("./stage3", "changed.plek", "program")
+    argument("./program")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", "E0205 CALL_DEPTH_EXCEEDED at line 3, column 4\n")
     begin("mutual recursion and scopes")
     example("programs/recursion.plek", "-2147483648\n0\n121\n")
     begin("Unicode scalars, escapes and individual modules")
@@ -137,6 +147,14 @@ fn language_tests() {
     trap("var a:i32[2] = 0\nfn main() { let x = a[2] }", "E0204\n")
     trap("#import from [standard] *\nfn main() { print(code_at(\"x\", 1)) }", "E0204\n")
     trap("#import from [standard] *\nfn main() { write_byte(256) }", "E0201\n")
+}
+
+fn depth_trap(path: str) {
+    compile("./stage3", path, "program")
+    argument("./program")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", "E0205 CALL_DEPTH_EXCEEDED at line 2, column 4\n")
 }
 
 fn logic_tests() {
