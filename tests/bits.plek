@@ -1,0 +1,214 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [schema] *
+#import from [rejections] *
+
+private fn signed_byte(v: i32) -> i32 {
+    if v < 128 { return v }
+    return v - 256
+}
+
+// Reference formulas use only arithmetic on nonnegative i32 magnitudes.
+private fn byte_matrix() {
+    begin("all signed and unsigned byte pairs and every legal byte shift")
+    for x in 0..256 {
+        let a = u8(x)
+        let sx = signed_byte(x)
+        let sa = i8(sx)
+        check(i32(~a) == 255 - x, "u8 complement")
+        check(i32(~sa) == -1 - sx, "i8 complement")
+        for y in 0..256 {
+            let b = u8(y)
+            let sb = i8(signed_byte(y))
+            let both = 0
+            let place = 1
+            for bit in 0..8 {
+                both += x / place % 2 * (y / place % 2) * place
+                place *= 2
+            }
+            let either = x + y - both
+            let one = either - both
+            check(i32(a & b) == both, "u8 and")
+            check(i32(a | b) == either, "u8 or")
+            check(i32(a ^ b) == one, "u8 xor")
+            check(i32(sa & sb) == signed_byte(both), "i8 and")
+            check(i32(sa | sb) == signed_byte(either), "i8 or")
+            check(i32(sa ^ sb) == signed_byte(one), "i8 xor")
+        }
+        let scale = 1
+        for n in 0..8 {
+            let low = x * scale % 256
+            let signed_high = sx / scale
+            if sx < 0 { signed_high = (sx - scale + 1) / scale }
+            check(i32(a << n) == low, "u8 left")
+            check(i32(sa << n) == signed_byte(low), "i8 left")
+            check(i32(a >> n) == x / scale, "u8 right")
+            check(i32(sa >> n) == signed_high, "i8 right")
+            scale *= 2
+        }
+    }
+}
+
+// One expression must agree with the specified answer at compile time
+// (a known zero divisor) and in a compiled function with a real parameter.
+private fn bit_case(kind: str, initial: str, expr: str, answer: str) {
+    let fd = writer("bits.plek")
+    write_text(fd, "#import from [standard] *\nfn main(){ if false {let x:")
+    write_text(fd, kind)
+    write_text(fd, "=")
+    write_text(fd, initial)
+    write_text(fd, "\nlet value=")
+    write_text(fd, expr)
+    write_text(fd, "\nlet zero=value-(")
+    write_text(fd, answer)
+    write_text(fd, ")\nlet z=value/zero}}")
+    close_file(fd)
+    reject_file("bits.plek")
+    contains("E0202")
+    fd = writer("bits.plek")
+    write_text(fd, "#import from [standard] *\nfn apply(x:")
+    write_text(fd, kind)
+    write_text(fd, ")->")
+    write_text(fd, kind)
+    write_text(fd, "{return ")
+    write_text(fd, expr)
+    write_text(fd, "}\nfn main(){print(apply(")
+    write_text(fd, initial)
+    write_text(fd, ")==")
+    write_text(fd, answer)
+    write_text(fd, ")}")
+    close_file(fd)
+    argument("./plekc")
+    argument("run")
+    argument("bits.plek")
+    run("empty", 0)
+    expect_file("out", "true\n")
+    expect_file("err", "")
+}
+
+private fn bit_widths() {
+    begin("constant evaluation and nonconstant CPU instructions agree")
+    bit_case("u8", "255", "~x", "0")
+    bit_case("i8", "-128", "~x", "127")
+    bit_case("i8", "64", "x << 1", "-128")
+    bit_case("i8", "-3", "x >> 1", "-2")
+    bit_case("u16", "65535", "x << 15", "32768")
+    bit_case("u16", "1", "~x", "65534")
+    bit_case("i16", "-129", "x & 255", "127")
+    bit_case("i16", "-1", "x ^ 0x7fff", "-32768")
+    bit_case("i16", "-32768", "x >> 15", "-1")
+    bit_case("u32", "1", "x << 31", "2147483648")
+    bit_case("u32", "0xFFFFFFFF", "x >> 31", "1")
+    bit_case("u32", "0x1234", "x | 0xF0000000", "4026536500")
+    bit_case("i32", "1", "x << 31", "-2147483648")
+    bit_case("i32", "-2147483648", "x >> 31", "-1")
+    bit_case("i32", "0", "~x", "-1")
+    bit_case("i64", "1", "x << 63", "-9223372036854775808")
+    bit_case("i64", "-9223372036854775808", "x >> 62", "-2")
+    bit_case("i64", "-9223372036854775808", "~x", "9223372036854775807")
+    bit_case("i64", "-1", "x ^ 0x7FFF_FFFF_FFFF_FFFF", "-9223372036854775808")
+    bit_case("u64", "0x8000000000000000", "x >> 63", "1")
+    bit_case("u64", "0x8000000000000000", "x << 1", "0")
+    bit_case("u64", "0x8000000000000000", "x | 0xFFFFFFFF", "9223372041149743103")
+    bit_case("u64", "0xffff_ffff_ffff_ffff", "x & 0x8000_0000_0000_0001", "9223372036854775809")
+    bit_case("u64", "0", "~x", "18446744073709551615")
+    bit_case("u64", "0x0000_0001_0000_0000", "x >> 32", "1")
+    bit_case("u64", "0x0102_0304_0506_0708", "x << 0", "72623859790382856")
+}
+
+private fn shift_error(src: str, live: bool) {
+    save("shift.plek", src)
+    detailed_flags()
+    if live { argument("run") } else { argument("check") }
+    argument("shift.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0213")
+    expect("error", "INVALID_SHIFT_COUNT")
+    expect("min_count", "0")
+    expect("write_blocked", "true")
+    check(field(report, "result") == 0, "invalid count has no result")
+}
+
+private fn shift_failures() {
+    begin("diagnostics check the full count before x86 can mask it")
+    shift_error("fn main(){let x:u8=255\nlet n=8\nx>>=n}", false)
+    expect("target", "u8")
+    expect("count_type", "i32")
+    expect("shift_count", "8")
+    expect("bit_width", "8")
+    expect("max_count", "7")
+    expect("operator", ">>")
+    operands("255", "8")
+    position(report, "3", "2")
+    expect("end_column", "5")
+    shift_error("var n:i32=8\nfn main(){let x:u8=255\nx>>=n}", true)
+    expect("target", "u8")
+    expect("shift_count", "8")
+    operands("255", "8")
+    let sources = field(report, "sources")
+    check(count[sources] == 2, "both operand declarations")
+    expect_field(head[sources], "name", "x")
+    expect_field(link[head[sources]], "name", "n")
+    shift_error("fn f(a:i64)->i64 { return a << -1 }\nfn main(){}", false)
+    expect("shift_count", "-1")
+    expect("max_count", "63")
+    check(field(report, "operands") == 0, "unknown value stays unknown")
+    shift_error("var n:i8=-1\nfn main(){let x:i16=-32768\nlet y=x<<n}", true)
+    expect("count_type", "i8")
+    expect("bit_width", "16")
+    operands("-32768", "-1")
+    shift_error("var n:u64=4294967296\nfn main(){let x:i32=-9\nx <<= n}", true)
+    expect("shift_count", "4294967296")
+    expect("max_count", "31")
+    operands("-9", "4294967296")
+    shift_error("var n:u32=4294967295\nfn main(){let x:u64=0xffffffffffffffff\nx <<= n}", true)
+    operands("18446744073709551615", "4294967295")
+    shift_error("var n:u64=18446744073709551615\nfn main(){let x:u8=254\nx >>= n}", true)
+    operands("254", "18446744073709551615")
+    shift_error("fn main(){let x:u64=3\nlet n:u64=18446744073709551615\nx >>= n}", false)
+    operands("3", "18446744073709551615")
+    for level in 0..2 {
+        let flag = "D0"
+        if level == 1 { flag = "D1" }
+        save("shift.plek", "var n:i32=-1\nfn main(){let x=2>>n}")
+        json_flags(flag)
+        argument("run")
+        argument("shift.plek")
+        run("empty", 1)
+        check_report(flag)
+        expect("code", "E0213")
+        check(field(report, "shift_count") == 0, "no D2 fields")
+    }
+    must_reject("#import from [standard] *\nfn main(){if false {let bad=1<<32}}", "E0213")
+    must_reject("#import from [standard] *\nfn main(){let b=false && 1>>32==0}", "E0213")
+    must_reject("#import from [standard] *\nfn main(){let b=true&false}", "E0113")
+    must_reject("#import from [standard] *\nfn main(){let b=~true}", "E0113")
+    must_reject("#import from [standard] *\nfn main(){let b=1<<true}", "E0113")
+    must_reject("fn main(){let x:u8=1\nlet y:u16=2\nlet z=x|y}", "E0102")
+    must_reject("fn main(){let x:u8=1\nx<<=7\nx<<=1\nlet bad=1/x}", "E0202")
+}
+
+fn bit_tests() {
+    byte_matrix()
+    bit_widths()
+    shift_failures()
+    begin("precedence, explicit addresses, indexed updates and evaluation order")
+    detailed_flags()
+    argument("run")
+    argument("examples/bits.plek")
+    run("empty", 0)
+    expect_file("out", "1193046\n18\n52\n86\n9\n")
+    expect_file("err", "")
+    save("operators.plek", "#import from [standard] *\nfn index()->i32{print(1)\nreturn 0}\nfn shift()->u64{print(2)\nreturn 3}\nfn main(){let a:u8[1]=0\na[0]=255\na[index()]<<=shift()\nlet p:ptr<u8>=&a\nunsafe{*p>>=3\n*p&=0x1F\n*p^=2\n*p|=1}\nprint(a[0])\nprint(0xf0 & 0x80 != 0 && 2+3<<1==10)\nprint(1|6^3&1)\nprint(1<<2+1)\nprint(16>>1>>1)}")
+    detailed_flags()
+    argument("run")
+    argument("operators.plek")
+    run("empty", 0)
+    expect_file("out", "1\n2\n29\ntrue\n7\n8\n4\n")
+    expect_file("err", "")
+}

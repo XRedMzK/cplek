@@ -258,7 +258,7 @@ fn options() {
         i += 1
         if str_len(opt) == 0 { usage_error("empty argument") }
         if same_text(opt, "--version") {
-            print("plekc 0.10.0 (Linux x86-64)")
+            print("plekc 0.11.0 (Linux x86-64)")
             exit_process(0)
         }
         if same_text(opt, "--help") || same_text(opt, "-h") {
@@ -994,6 +994,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             if same_text(code, "E0201") || same_text(code, "E0202") { arithmetic_details() }
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
             if failed_owner != 0 { static_memory_details() }
+            if bad_shift.target != 0 { shift_details() }
             if oversized_count != 0 {
                 next_key("requested_elements")
                 decimal(oversized_count)
@@ -1119,8 +1120,9 @@ fn space(c: i32) -> bool {
 
 fn pair(c: i32, d: i32) -> bool {
     if c == 46 { return d == 46 }
-    if c == 38 { return d == 38 }
-    if c == 124 { return d == 124 }
+    if c == 38 || c == 124 { return d == c || d == 61 }
+    if c == 94 { return d == 61 }
+    if (c == 60 || c == 62) && c == d { return true }
     if d == 62 { return c == 45 }
     if d != 61 { return false }
     if c == 43 { return true }
@@ -1215,7 +1217,7 @@ fn quoted(i: i32, delimiter: i32) -> i32 {
 }
 
 fn punctuation(c: i32) -> bool {
-    let allowed = "#(){}[],.:+-*/%=<>!&"
+    let allowed = "#(){}[],.:+-*/%=<>!&|^~"
     let i = 0
     while i < str_len(allowed) {
         if code_at(allowed, i) == c { return true }
@@ -1291,7 +1293,8 @@ fn scan() {
                             i = quoted(i, c)
                         } else {
                             if pair(c, source[i]) && !(c == 62 && pointer_close()) {
-                                i = i + 1
+                                i += 1
+                                if (c == 60 || c == 62) && source[i - 1] == c && source[i] == 61 { i += 1 }
                             } else {
                                 if punctuation(c) == false {
                                     invalid_scalar(i - 1, "E0008", "INVALID_TOKEN", "invalid character")
@@ -4738,7 +4741,7 @@ fn number_hint(hint: i32) -> i32 {
         pos = pos + 1
         let order = precedence()
         pos = pos - 1
-        if order <= 2 { return 1 }
+        if order <= 2 || order == 8 { return 1 }
         let t = pos + 2
         let cast = number_type(t)
         if cast != 0 { return cast }
@@ -4795,6 +4798,18 @@ fn primary(hint: i32) -> i32 {
         ins("f7d8")
         if kind == 4 || kind == 11 { guard(130, range_error) } else { guard(128, range_error) }
         if kind > 4 && !wide(kind) { check_width(kind, 1, range_error) }
+        return kind
+    }
+    if eat("~") {
+        enter()
+        let kind = primary(hint)
+        depth -= 1
+        if !integer(kind) { problem(op, "E0113", "INVALID_OPERATION", "complement requires an integer") }
+        if wide(kind) { byte(72) }
+        ins("f7d0")
+        if kind > 4 && !wide(kind) { normalize_scalar(kind) }
+        if known != 0 { fact = fold_bits(kind, 126, fact, fact) }
+        operand_id = 0
         return kind
     }
     if at("&") { pointer_error(pos, "an address requires a pointer binding or parameter") }
@@ -4882,7 +4897,7 @@ fn precedence() -> i32 {
     // At a statement boundary, *p = ... starts a store, not a product.
     if at("*") && pos + 2 <= tokens && line_of[pos - 1] < line_of[pos] {
         let t = pos + 2
-        if matches(t, "=") || matches(t, "+=") || matches(t, "-=") || matches(t, "*=") || matches(t, "/=") || matches(t, "%=") { return 0 }
+        if matches(t, "=") || compound_at(t) { return 0 }
     }
     if at("||") { return 1 }
     if at("&&") { return 2 }
@@ -4892,11 +4907,12 @@ fn precedence() -> i32 {
     if at(">") { return 4 }
     if at("<=") { return 4 }
     if at(">=") { return 4 }
-    if at("+") { return 5 }
-    if at("-") { return 5 }
-    if at("*") { return 6 }
-    if at("/") { return 6 }
-    if at("%") { return 6 }
+    if at("|") { return 5 }
+    if at("^") { return 6 }
+    if at("&") { return 7 }
+    if at("<<") || at(">>") { return 8 }
+    if at("+") || at("-") { return 9 }
+    if at("*") || at("/") || at("%") { return 10 }
     return 0
 }
 
@@ -5089,6 +5105,210 @@ fn math(t: i32, kind: i32, left_id: i32) {
     if kind > 4 && !wide(kind) { check_width(kind, 1, range_error) }
 }
 
+// The seed predates bitwise operators. Evaluate constants as individual
+// bits, separately from the native instructions in the generated program.
+fn expand_bits(v: Bits, dst: mut view i32) {
+    let chunks: i32[4] = 0
+    split_word(v.lo, mut chunks[0..2])
+    split_word(v.hi, mut chunks[2..4])
+    for i in 0..64 {
+        let j = i / 16
+        dst[i] = chunks[j] % 2
+        chunks[j] = chunks[j] / 2
+    }
+}
+
+fn fold_bits(kind: i32, op: i32, left: Bits, right: Bits) -> Bits {
+    let a: i32[64] = 0
+    let b: i32[64] = 0
+    expand_bits(left, mut a)
+    if op == 38 || op == 94 || op == 124 { expand_bits(right, mut b) }
+    let chunks: i32[4] = 0
+    let bits = element_bytes(kind) * 8
+    let i = 64
+    while i > 0 {
+        i -= 1
+        let v = 0
+        if i < bits {
+            if op == 126 { v = 1 - a[i] }
+            if op == 38 { v = a[i] * b[i] }
+            if op == 94 { v = (a[i] + b[i]) % 2 }
+            if op == 124 && a[i] + b[i] != 0 { v = 1 }
+            if op == 60 && i >= right.lo { v = a[i - right.lo] }
+            if op == 62 {
+                if i + right.lo < bits {
+                    v = a[i + right.lo]
+                } else {
+                    if signed_type(kind) { v = a[bits - 1] }
+                }
+            }
+        }
+        let j = i / 16
+        chunks[j] = chunks[j] * 2 + v
+    }
+    // Restore the extended representation used by the integer checker.
+    if signed_type(kind) && bits < 64 {
+        let start = bits / 16
+        let negative = false
+        if bits == 8 {
+            negative = chunks[0] >= 128
+            if negative { chunks[0] += 65280 }
+            start = 1
+        } else {
+            negative = chunks[start - 1] >= 32768
+        }
+        if negative {
+            for j in start..4 { chunks[j] = 65535 }
+        }
+    }
+    return Bits { lo: pair_word(chunks[0], chunks[1]), hi: pair_word(chunks[2], chunks[3]) }
+}
+
+record ShiftInfo {
+    target: i32
+    count_type: i32
+    left_id: i32
+    right_id: i32
+    has_left: bool
+    to_left: bool
+}
+
+var bad_shift: ShiftInfo = ShiftInfo {
+    target: 0, count_type: 0, left_id: 0, right_id: 0, has_left: false, to_left: false
+}
+
+fn shift_header(info: ShiftInfo) {
+    let bits = element_bytes(info.target) * 8
+    operand_sources(info.left_id, info.right_id)
+    next_key("target")
+    json_string(type_name(info.target))
+    next_key("operator")
+    if info.to_left { json_string("<<") } else { json_string(">>") }
+    next_key("count_type")
+    json_string(type_name(info.count_type))
+    next_key("bit_width")
+    decimal(bits)
+    next_key("min_count")
+    decimal(0)
+    next_key("max_count")
+    decimal(bits - 1)
+    next_key("write_blocked")
+    message("true")
+    next_key("shift_count")
+}
+
+fn write_static_integer(v: Bits, kind: i32) {
+    let digits_value: i32[20] = 0
+    let sign = operand_digits(v, kind, mut digits_value)
+    write_magnitude(digits_value, sign)
+}
+
+fn shift_details() {
+    shift_header(bad_shift)
+    write_static_integer(fact, bad_shift.count_type)
+    if bad_shift.has_left {
+        next_key("operands")
+        message("[")
+        write_static_integer(evidence_left, bad_shift.target)
+        message(",")
+        write_static_integer(fact, bad_shift.count_type)
+        message("]")
+    }
+}
+
+fn print_saved(kind: i32, lhs: bool) {
+    if lhs { ins("4c89c8") } else { ins("4c89d0") }
+    if signed_type(kind) { jump(232, wide_signed) } else { jump(232, wide_unsigned) }
+}
+
+fn shift_guard(t: i32, info: ShiftInfo) {
+    // An unsigned comparison also rejects every negative count. Check
+    // all bits before the CPU can silently mask the value in cl.
+    if wide(info.count_type) { byte(72) }
+    ins("83f9")
+    byte(element_bytes(info.target) * 8)
+    ins("0f82")
+    let ok = hole()
+    if diagnostic_level == 2 {
+        save_operands(info.target, false)
+        if wide(info.count_type) {
+            ins("4989ca")
+        } else {
+            if info.count_type == 4 { ins("4189ca") } else { ins("4c63d1") }
+        }
+    }
+    let site = fragment()
+    if diagnostic_level < 0 {
+        message("E0213 INVALID_SHIFT_COUNT at line ")
+        decimal(line_of[t])
+        message(", column ")
+        decimal(column_of[t])
+    } else {
+        error_prefix(t, "E0213", "INVALID_SHIFT_COUNT", "shift count outside the operand width")
+        if diagnostic_level == 2 {
+            shift_header(info)
+            write_fragment(site)
+            print_saved(info.count_type, false)
+            site = fragment()
+            next_key("operands")
+            message("[")
+            write_fragment(site)
+            print_saved(info.target, true)
+            site = fragment()
+            message(",")
+            write_fragment(site)
+            print_saved(info.count_type, false)
+            site = fragment()
+            message("]")
+        }
+        message("}")
+    }
+    diagnostic_byte(10)
+    write_fragment(site)
+    ins("bf")
+    word(1)
+    terminate()
+    resolve(ok)
+}
+
+fn bit_operation(t: i32, kind: i32, rhs: i32, left_id: i32, left_known: i32, left: Bits) {
+    if !integer(kind) || !integer(rhs) {
+        problem(t, "E0113", "INVALID_OPERATION", "bitwise operations require integer operands")
+    }
+    let op = source[first[t]]
+    if wide(rhs) { byte(72) }
+    ins("89c158") // right in rcx, left in rax
+    if op == 60 || op == 62 {
+        let info = ShiftInfo {
+            target: kind, count_type: rhs, left_id: left_id, right_id: operand_id,
+            has_left: left_known != 0, to_left: op == 60
+        }
+        if known != 0 {
+            if fact.hi != 0 || fact.lo < 0 || fact.lo >= element_bytes(kind) * 8 {
+                bad_shift = info
+                evidence_left = left
+                problem(t, "E0213", "INVALID_SHIFT_COUNT", "shift count outside the operand width")
+            }
+        } else {
+            shift_guard(t, info)
+        }
+        if wide(kind) { byte(72) }
+        if op == 60 {
+            ins("d3e0")
+        } else {
+            if signed_type(kind) { ins("d3f8") } else { ins("d3e8") }
+        }
+    } else {
+        if wide(kind) { byte(72) }
+        if op == 38 { ins("21c8") }
+        if op == 94 { ins("31c8") }
+        if op == 124 { ins("09c8") }
+    }
+    if kind > 4 && !wide(kind) { normalize_scalar(kind) }
+    if left_known == 0 { known = 0 }
+    if known != 0 { fact = fold_bits(kind, op, left, fact) }
+}
+
 fn binary(t: i32, order: i32, kind: i32, left_id: i32) -> i32 {
     if wide(kind) { byte(72) }
     ins("89c158")          // right in rcx, left in rax
@@ -5133,17 +5353,23 @@ fn typed(min_order: i32, hint: i32) -> i32 {
             let left_known = known
             let a = fact
             ins("50")
-            let rhs = typed(order + 1, kind)
-            if rhs != kind {
+            let context = kind
+            if order == 8 { context = 0 }
+            let rhs = typed(order + 1, context)
+            if order != 8 && rhs != kind {
                 evidence.left_id = left_id
                 evidence.right_id = operand_id
                 require_at(t, rhs, kind)
             }
-            kind = binary(t, order, kind, left_id)
-            if order > 4 {
-                check_constant(t, kind, left_known, a, left_id)
+            if order >= 5 && order <= 8 {
+                bit_operation(t, kind, rhs, left_id, left_known, a)
             } else {
-                known = 0
+                kind = binary(t, order, kind, left_id)
+                if order > 8 {
+                    check_constant(t, kind, left_known, a, left_id)
+                } else {
+                    known = 0
+                }
             }
         }
         operand_id = 0
@@ -5214,12 +5440,11 @@ fn local_binding() {
     access(id, kind, true)
 }
 
-fn compound() -> bool {
-    if at("+=") { return true }
-    if at("-=") { return true }
-    if at("*=") { return true }
-    if at("/=") { return true }
-    return at("%=")
+fn compound_at(t: i32) -> bool {
+    if matches(t, "+=") || matches(t, "-=") || matches(t, "*=") { return true }
+    if matches(t, "/=") || matches(t, "%=") { return true }
+    if matches(t, "&=") || matches(t, "|=") || matches(t, "^=") { return true }
+    return matches(t, "<<=") || matches(t, ">>=")
 }
 
 fn assign_or_call() {
@@ -5241,18 +5466,27 @@ fn assign_or_call() {
             return
         }
         if indexed(id) { ins("50") }
-        if compound() {
+        if compound_at(pos) {
             let t_op = pos
             pos = pos + 1
             access(id, kind, false)
             ins("50")
-            require_type(typed(1, kind), kind)
-            if wide(kind) { byte(72) }
-            ins("89c158")
+            let op = source[first[t_op]]
+            let shift = op == 60 || op == 62
+            let context = kind
+            if shift { context = 0 }
+            let rhs = typed(1, context)
+            if !shift { require_type(rhs, kind) }
             let left_id = id
             if indexed(id) { left_id = 0 }
-            math(t_op, kind, left_id)
-            check_constant(t_op, kind, has_fact[id], facts[id], left_id)
+            if shift || op == 38 || op == 124 || op == 94 {
+                bit_operation(t_op, kind, rhs, left_id, has_fact[id], facts[id])
+            } else {
+                if wide(kind) { byte(72) }
+                ins("89c158")
+                math(t_op, kind, left_id)
+                check_constant(t_op, kind, has_fact[id], facts[id], left_id)
+            }
         } else {
             expect("=")
             require_type(typed(1, kind), kind)
@@ -5455,7 +5689,7 @@ fn abi_register(index: i32) {
     if index == 5 { ins("4989c1") }
 }
 
-fn abi_scalar(kind: i32) {
+fn normalize_scalar(kind: i32) {
     if kind == 2 || kind == 5 { ins("0fb6c0") }
     if kind == 6 { ins("0fb7c0") }
     if kind == 7 { ins("0fbec0") }
@@ -5516,7 +5750,7 @@ fn foreign_argument(id: i32, a: i32) {
         }
         return
     }
-    if arg_mode[a] == 0 { abi_scalar(kind) }
+    if arg_mode[a] == 0 { normalize_scalar(kind) }
     if location < 0 {
         ins("48898424")
         word(-1 - location)
@@ -5565,7 +5799,7 @@ fn foreign_adapter(id: i32) {
         }
         ins("4889f8") // C Plek returns the address of the result slot
     } else {
-        abi_scalar(types[id])
+        normalize_scalar(types[id])
     }
     ins("c9c3")
 }
@@ -5609,7 +5843,7 @@ fn callback_adapter(id: i32, foreign_call: i32) {
             ins("488b85")
             word(offset)
             if arg_mode[a] == 0 {
-                abi_scalar(arg_types[a])
+                normalize_scalar(arg_types[a])
             } else {
                 // A pointer from the foreign caller promises one object.
                 ins("4885c0")
@@ -5625,7 +5859,7 @@ fn callback_adapter(id: i32, foreign_call: i32) {
         if result_size == 16 { ins("488b5008") }
         if result_size <= 16 { ins("488b00") }
     } else {
-        abi_scalar(types[id])
+        normalize_scalar(types[id])
     }
     ins("488d65d8415f415e415d415c5bc9c3")
 }

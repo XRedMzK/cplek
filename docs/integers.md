@@ -18,7 +18,7 @@ let high = limit / 4_294_967_296
 let count = u32(high)
 ```
 
-- Both operands must have the same type. A conversion such as `u32(high)` succeeds only if it preserves the value. No conversion silently drops high bits or changes the sign.
+- Arithmetic and bitwise AND, OR and XOR require the same type on both sides. Shift counts can have a different integer type. A conversion such as `u32(high)` succeeds only if it preserves the value. No conversion silently drops high bits or changes the sign.
 - The result of `+`, `-`, `*`, `/` or `%` has the operands' type. Division truncates toward zero. A nonzero remainder has the dividend's sign. Dividing the signed minimum by −1 overflows. Its remainder by −1 is zero. Both operations check zero divisors.
 - Comparisons use the declared signedness. Unary minus is checked, including unsigned underflow. Compound assignment evaluates an index once, checks the operation and stores only on success.
 - `print` writes every digit. Functions, contracts, record copies, arrays, views, pointers and heap growth preserve all 64 bits. Array indices, `len`, loop bounds and allocation byte counts still use `i32`. Check the value before narrowing a large count.
@@ -37,6 +37,50 @@ let high: u64 = 0xFFFF_FFFF_FFFF_FFFF
 The mathematical value must fit its type. For example, `0xff` fits a `u8` and overflows an `i8`. The base supplies no implicit type or sign change. The same rules apply to [globals and locals](../examples/literals.plek), array lengths, indices, function arguments, contracts and record fields. Zero-filled arrays accept zero in all three bases.
 
 D2 reports `0x1_00` assigned to a `u8` as E0201 with `literal` equal to `"0x1_00"`, `radix` equal to 16, `operands` equal to `[256]` and `required_bits` equal to 9. The original token preserves spelling and separators. The result and operands are exact decimal JSON numbers even for values wider than 64 bits.
+
+## Bitwise operations
+
+Run `./plekc run examples/bits.plek`. The [example](../examples/bits.plek) packs red, green and blue into a `u32`, extracts each channel and changes individual flags. The output is `1193046`, `18`, `52`, `86` and `9`.
+
+```c
+let pixel: u32 = 0x12_34_56
+let green = u8((pixel >> 8) & 0xFF)
+let flags: u8 = 0b0010
+flags |= 0b1000
+flags ^= 0b0001
+flags &= ~0b0010
+```
+
+| Expression | Result |
+| --- | --- |
+| `~x` | Invert exactly the bits of `x`. |
+| `x & y` | Keep bits set in both operands. |
+| `x \| y` | Keep bits set in either operand. |
+| `x ^ y` | Keep bits set in exactly one operand. |
+| `x << n` | Shift left by `n`, insert zeros and discard high bits outside the type. |
+| `x >> n` | Shift right by `n`. Insert zeros for unsigned values and repeat the sign bit for signed values. |
+
+The result keeps the left operand's width and signedness. Signed integers use two's complement. Shifts select bits, so left shift may discard high bits even though multiplication checks overflow. For example, `u8(128) << 1` is zero. Signed right shift rounds toward negative infinity. Thus `-9 >> 3` is −2 and `-9 / 8` is −1. The signed and unsigned right shifts follow the [Rust operator reference](https://doc.rust-lang.org/reference/expressions/operator-expr.html#arithmetic-and-logical-binary-operators).
+
+For an N-bit value the count must be an integer from zero through N − 1. Its full value is checked before executing the instruction, even when it is wider than the shifted operand. A known invalid count reports [E0213](diagnostics/README.md#invalid-shift-counts) at compile time. Dynamic failures stop execution before the store. A bare count defaults to `i32`. Index expressions in `&=`, `|=`, `^=`, `<<=` and `>>=` are evaluated once, before the right side.
+
+## Operator precedence
+
+The following groups run from tightest to loosest. Binary operators of equal precedence associate to the left. Parentheses override grouping. Bitwise operators bind more tightly than comparisons, as in the [Python precedence table](https://docs.python.org/3/reference/expressions.html#operator-precedence). In `flags & mask != 0` the mask is applied first.
+
+1. Prefix `~`, `!`, unary `-` and pointer dereference `*`
+2. `*`, `/`, `%`
+3. `+`, `-`
+4. `<<`, `>>`
+5. `&`
+6. `^`
+7. `|`
+8. `<`, `<=`, `>`, `>=`
+9. `==`, `!=`
+10. `&&`
+11. `||`
+
+`&` at the start of a pointer binding or argument still takes an address. `!`, `&&` and `||` operate on booleans. The binary logical operators short-circuit. Both sides of an integer bitwise operation are evaluated.
 
 ## Overflow evidence
 

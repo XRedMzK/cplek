@@ -1,0 +1,21 @@
+#import from [standard] *
+
+fn rgb(red: u8, green: u8, blue: u8) -> u32
+    ensures result <= 0xFF_FF_FF
+{
+    return u32(red) << 16 | u32(green) << 8 | u32(blue)
+}
+
+fn main() {
+    let pixel = rgb(0x12, 0x34, 0x56)
+    print(pixel)
+    print(u8(pixel >> 16))
+    print(u8((pixel >> 8) & 0xFF))
+    print(u8(pixel & 0xFF))
+
+    let flags: u8 = 0b0010
+    flags |= 0b1000
+    flags ^= 0b0001
+    flags &= ~0b0010
+    print(flags)
+}
