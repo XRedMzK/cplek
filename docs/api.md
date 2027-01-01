@@ -17,6 +17,8 @@ The compiler sorts exports by ASCII name. It includes public functions, enums, r
 
 For [enum declarations](enums.md), the text signature lists every code in decimal, including implicit values. JSON adds `"representation":"i32"` and a `variants` array with `name` and `value` in declaration order. Changing a code or adding a variant triggers review because callers may rely on the current set of values.
 
+A [tagged union](unions.md) signature retains its alternative order and payload types. `layout.representation` is `"tagged"`. Inspect `tag_type`, `tag_offset` and `alternatives` for the ordinal tags and shared payload offsets. Empty alternatives have only a name and a tag.
+
 For `./plekc api examples/contracts.plek` the text form is
 
 ```c

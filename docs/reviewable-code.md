@@ -54,8 +54,8 @@ fn status(state: State) -> str {
 }
 ```
 
-- A selector can be an [enum](enums.md), a `bool` or any native integer. Use qualified variants, boolean literals or integer literals that fit its type. Signed literals and decimal, binary and hexadecimal spellings work. Duplicate values are errors even across spellings.
-- Cover every possible input. A final `default { ... }` covers any remaining values. It is required for integer selectors unless all 256 values of an eight-bit type have explicit cases. An already exhaustive list makes `default` unreachable. Up to 4,096 labels can be active across nested switches.
+- A selector can be a [tagged union](unions.md), an [enum](enums.md), a `bool` or any native integer. Union switches require a separate arm for each alternative. Use qualified variants, boolean literals or integer literals that fit its type. Signed literals and decimal, binary and hexadecimal spellings work. Duplicate values are errors even across spellings.
+- Cover every possible input. For scalar selectors a final `default { ... }` covers any remaining values. It is required for integer selectors unless all 256 values of an eight-bit type have explicit cases. An already exhaustive list makes `default` unreachable. Up to 4,096 labels can be active across nested switches.
 - Ending an arm resumes execution after the switch. `break` can end the arm early. Inside a loop, `continue` leaves the switch and advances that loop. Each exit releases owners in the scopes it leaves. Every arm is checked, even with a constant selector.
 - A function can end with an exhaustive switch that returns on every path. An arm that reaches its end or uses `break` needs a path to a subsequent return in a value-returning function.
 - Prefer listing all variants when a new state needs an explicit decision. Adding a state then produces [E0135](diagnostics/README.md#switch-diagnostics) with the missing names at every affected switch.
