@@ -15,5 +15,6 @@ fn main() {
         ping(i % 2)
         i += count_down(1)
     }
-    print(count_down(510))
+    print(count_down(1000))
+    print(count_down(4094))
 }

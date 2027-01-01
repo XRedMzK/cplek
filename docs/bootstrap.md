@@ -50,9 +50,11 @@ A previous release can emit different machine code. Stage 0 ensures that stages 
 
 ## Call depth
 
-Programs can have 512 active C Plek functions, including `main`. Entering the 513th function exits with status 1 and reports `E0205 CALL_DEPTH_EXCEEDED` at that function's name. Explicit returns and falling off the end of a void function both restore one slot. Compiler helpers and built-ins do not count. The [boundary test](../tests/programs/depth.plek) makes thousands of calls before using all 512 slots.
+Programs can have up to 4,096 active C Plek functions, including `main`. Entering the next function exits with status 1 and reports `E0205 CALL_DEPTH_EXCEEDED` at that function's name. Explicit returns and falling off the end of a void function both restore one slot. Compiler helpers and built-ins do not count. The [boundary test](../tests/programs/depth.plek) makes thousands of short calls, descends 1,000 levels and then uses all 4,096 slots.
 
-The standalone stream compiler embeds the line and column in the error. Both backends of the reference compiler support `--format=json`. This limit counts calls. Very large frames or an unusually small process stack can exhaust the system stack earlier.
+Large frames can hit the byte budget first. Programs reserve half the initial Linux soft stack limit for calls, capped at 8 MiB. If the limit cannot be read, the budget is 256 KiB. Each native function checks the stack pointer after reserving its frame and before writing locals. The C backend checks the frame address on entry. Exceeding the budget reports `E0206 STACK_LIMIT_EXCEEDED` at the function name and exits with status 1. This leaves space for process startup data, temporary values and error handling. The checks do not cover every temporary push or allocation made by external code.
+
+The stream compiler embeds line and column in each error. Both reference backends support `--format=json`. Regression tests exercise 3,000 locals per frame and [600 locals with a 1 MiB process stack](../tests/small-stack.plek) in both native emitters.
 
 ## Direct code generation
 

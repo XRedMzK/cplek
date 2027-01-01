@@ -1,0 +1,9 @@
+// Run the executable produced by each direct emitter under a 1 MiB soft limit.
+fn main() {
+    begin("600 local variables per frame with a 1 MiB stack")
+    argument("./small-stack")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", "E0206 STACK_LIMIT_EXCEEDED at line 1, column 4\n")
+    done()
+}
