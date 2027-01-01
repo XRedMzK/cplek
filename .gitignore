@@ -5,6 +5,7 @@
 /examples/neuron
 /examples/counter
 /examples/contracts
+/examples/divide-by-eight
 __pycache__/
 /examples/pixel
 /info.md

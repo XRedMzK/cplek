@@ -69,7 +69,7 @@ class CompilerTests(unittest.TestCase):
         for name, result in [
             ("main", "13.14\n"), ("neuron", "1.25\n0\n"),
             ("counter", "0\n1\n2\n"), ("pixel", "255\n"),
-            ("contracts", "4\n"),
+            ("contracts", "4\n"), ("divide-by-eight", "0\n1\n1\n"),
         ]:
             with self.subTest(name=name):
                 self.assertEqual(self.invoke("run", file=EXAMPLES / (name + ".plek")).stdout, result)

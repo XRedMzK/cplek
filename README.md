@@ -9,6 +9,8 @@ C Plek is a compiled language for AI-written, human-reviewed code. Its compiler,
 
 The compiler and runtime are written in **C23**. This prototype targets Linux and uses Clang and LLVM to build native programs.
 
+**[Simple Outside, Engineered Inside](docs/optimization.md)** is a C Plek design principle. Write `a / 8` to express division. The compiler may choose a faster calculation if it preserves the language guarantees and lets you inspect the transformation.
+
 ## Quick start
 
 You need Git, Make and a C23 compiler with `#embed` and `_BitInt(257)`. The tested setup is Linux x86-64 with Clang 21. You can also build `plekc` itself with `make CC=gcc` using GCC 15. Native compilation of C Plek programs requires `clang` on your `PATH`.

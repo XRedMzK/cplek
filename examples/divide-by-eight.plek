@@ -1,0 +1,10 @@
+#import from [standard] *
+
+fn main() {
+    let a: u32 = 7
+    while a <= 9 {
+        let result: u32 = a / 8
+        print(result)
+        a += 1
+    }
+}
