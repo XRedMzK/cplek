@@ -1,6 +1,9 @@
 # C Plek (C |)
 
-[Quick start](#quick-start) · [Examples](examples/) · [Diagnostics](#diagnostics-for-agents) · [Language reference](#language-reference) · [Русский](README.ru.md)
+[![CI](https://github.com/XRedMzK/cplek/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/XRedMzK/cplek/actions/workflows/ci.yml)
+[![License MIT](https://img.shields.io/badge/license-MIT-2563eb)](LICENSE)
+
+[Quick start](#quick-start) · [Examples](examples/) · [Diagnostics](#diagnostics-for-agents) · [Language reference](#language-reference) · [Contributing](CONTRIBUTING.md) · [Русский](README.ru.md)
 
 C Plek is a compiled language for AI-written, human-reviewed code. Its compiler, `plekc`, reports errors with stable identifiers, source locations and suggested fixes. When arithmetic overflows, an agent can read the operands, the exact mathematical result and the limits of the destination type from a single JSON object.
 
@@ -123,3 +126,13 @@ make test
 Without `-o`, build artifacts go next to the source file. The [integration tests](tests/test_plekc.py) use Python 3 and its standard library.
 
 The current prototype supports hosted programs. Contracts, general-purpose arrays, pointers, `fp16`, `bf16`, `fp128`, memory and register tracing at D3–D4, a package manager and bare-metal targets are outside this version.
+
+## Contributing
+
+You can open a pull request from a fork without finding a reviewer. Start with a [good first issue](https://github.com/XRedMzK/cplek/labels/good%20first%20issue) or bring your own change. The [contribution guide](CONTRIBUTING.md) covers local tests, required checks and how maintainers choose PRs for auto-merge.
+
+The [milestones](https://github.com/XRedMzK/cplek/milestones) track compiler stability, diagnostics for agents and function contracts. [Report a bug or propose a change](https://github.com/XRedMzK/cplek/issues/new/choose). For security issues, follow the [private reporting process](SECURITY.md).
+
+## License
+
+C Plek is available under the [MIT License](LICENSE).
