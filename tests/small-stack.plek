@@ -1,6 +1,12 @@
-// Run the executable produced by each direct emitter under a 1 MiB soft limit.
+// This entire native runner and its children run under a 1 MiB stack limit.
 fn main() {
+    save("empty", "")
     begin("600 local variables per frame with a 1 MiB stack")
+    large_frame(600)
+    argument("./stage3")
+    child("large.plek", "small-stack", true, 0)
+    expect_file("err", "")
+    elf("small-stack")
     argument("./small-stack")
     run("empty", 1)
     expect_file("out", "")

@@ -1,7 +1,9 @@
 {
-  "code": "E0102",
-  "error": "TYPE_MISMATCH",
-  "file": "examples/type-mismatch.plek",
+  "file": "<stdin>",
   "line": 4,
-  "column": 20
+  "column": 20,
+  "end_line": 4,
+  "end_column": 21,
+  "code": "E0102",
+  "error": "TYPE_MISMATCH"
 }

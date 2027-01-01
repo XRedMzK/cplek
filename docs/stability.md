@@ -49,4 +49,4 @@ C Plek's [`requires` and `ensures`](contracts.md) express some conditions on arg
 
 The [stream program](../tests/programs/streams.plek) calls `combine(next(), next())`. Each call to `next()` increments the same counter. Left-to-right evaluation produces `12` on the first iteration. Evaluating the right argument first would produce `21`.
 
-The [backend tests](../tests/backend.plek) run that source through the C and direct ELF backends. Both must produce the expected numbers, echo all 256 byte values, write `!` to stderr and exit with status `7`. Run `make test-full` to check those guarantees.
+The [native tests](../tests/native.plek) compile this source at multiple bootstrap stages. The program must produce the expected numbers, echo all 256 byte values, write `!` to stderr and exit with status `7`. Run `make test` to check those guarantees.

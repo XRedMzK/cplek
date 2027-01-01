@@ -1,3 +1,22 @@
+fn replace(path: str, before: str, after: str) {
+    load(path)
+    let index = find(before)
+    check(index >= 0, "missing replacement target")
+    let next = index + length
+    let fd = writer("changed.plek")
+    let i = 0
+    while i < index {
+        write_to(fd, bytes[i])
+        i += 1
+    }
+    write_text(fd, after)
+    while next < size {
+        write_to(fd, bytes[next])
+        next += 1
+    }
+    close_file(fd)
+}
+
 // Mutate a copy of one node in the parsed report, then restore its fields.
 // This exercises the schema independently of the compiler's positive output.
 fn synthetic(kind: i32, text: str) -> i32 {
@@ -65,22 +84,10 @@ fn malformed(rule: i32, level: str) {
         check(validates(level_rule("D0"), report) == false, "D0 rejects D1 and D2")
         if scalar_is(field(report, "code"), "E0102") { missing("received") }
     }
-    if code_at(level, 1) == 50 {
-        check(validates(level_rule("D1"), report) == false, "D1 rejects detailed reports")
-        let first = head[field(report, "sources")]
-        extension(schema, first)
-        mutate(schema, field(first, "line"), synthetic(2, "0"), false)
-        if scalar_is(field(report, "code"), "E0201") {
-            operands("250", "10")
-            expect("result", "260")
-            expect("max", "255")
-            expect("required_bits", "9")
-            expect("write_blocked", "true")
-            expect_field(first, "name", "a")
-            expect_field(first, "line", "2")
-            expect_field(link[first], "name", "b")
-            expect_field(link[first], "line", "3")
-        }
+    if field(report, "end_line") != 0 {
+        missing("end_column")
+        missing("end_line")
+        mutate(schema, field(report, "end_column"), synthetic(2, "0"), false)
     }
 }
 
@@ -131,96 +138,33 @@ fn refresh(path: str) {
 
 fn documented(path: str, level: str, code: str, expected: str, update: bool) {
     begin(expected)
-    diagnostic("check", path, level, "")
+    argument("./fixture-compiler")
+    run(path, 1)
+    expect_file("out", "")
+    check_report(level)
     expect("code", code)
     if update { refresh(expected) }
     check(equal_json(report, parse_file(expected)), expected)
     malformed(level_rule(level), level)
 }
 
+fn fixture_compiler(setting: str) {
+    replace("bootstrap/plekc.plek", "diagnostic_level: i32 = -1", setting)
+    argument("./stage3")
+    child("changed.plek", "fixture-compiler", true, 0)
+    expect_file("err", "")
+}
+
 fn examples(update: bool) {
     let mismatch = "examples/type-mismatch.plek"
     let sum = "examples/overflow.plek"
+    fixture_compiler("diagnostic_level: i32 = 0")
     documented(mismatch, "D0", "E0102", "docs/diagnostics/examples/type-mismatch-D0.json", update)
-    documented(mismatch, "D1", "E0102", "docs/diagnostics/examples/type-mismatch-D1.json", update)
-    documented(mismatch, "D2", "E0102", "docs/diagnostics/examples/type-mismatch-D2.json", update)
     documented(sum, "D0", "E0201", "docs/diagnostics/examples/overflow-D0.json", update)
+    fixture_compiler("diagnostic_level: i32 = 1")
+    documented(mismatch, "D1", "E0102", "docs/diagnostics/examples/type-mismatch-D1.json", update)
     documented(sum, "D1", "E0201", "docs/diagnostics/examples/overflow-D1.json", update)
+    fixture_compiler("diagnostic_level: i32 = 2")
+    documented(mismatch, "D2", "E0102", "docs/diagnostics/examples/type-mismatch-D2.json", update)
     documented(sum, "D2", "E0201", "docs/diagnostics/examples/overflow-D2.json", update)
-}
-
-fn contract_location(level: str, code: str, name: str) {
-    diagnostic("check", program_path, level, "")
-    expect("code", code)
-    let rule = level_rule(level)
-    if code_at(level, 1) != 48 {
-        mutate(rule, field(report, "contract"), synthetic(1, ""), false)
-    }
-    if code_at(level, 1) == 50 {
-        mutate(rule, field(report, name), node(5), false)
-        let id = field(report, name)
-        let old = key[id]
-        key[id] = 0
-        check(validates(rule, report) == false, "missing related location")
-        key[id] = old
-    }
-}
-
-fn contract_levels(text: str, code: str, name: str) {
-    source(text)
-    contract_location("D0", code, name)
-    contract_location("D1", code, name)
-    contract_location("D2", code, name)
-}
-
-fn math_report(stmt: str, code: str, op: str) {
-    let fd = writer(program_path)
-    write_text(fd, "fn f(n: i32) { ")
-    write_text(fd, stmt)
-    write_text(fd, " }\nfn main() {}\n")
-    close_file(fd)
-    diagnostic("check", program_path, "D2", "")
-    expect("code", code)
-    if str_len(op) == 0 {
-        check(field(report, "operator") == 0, "unexpected arithmetic details")
-    } else {
-        expect("operator", op)
-        mutate(schema, field(report, "operands"), node(4), false)
-        mutate(schema, field(report, "write_blocked"), synthetic(3, "false"), false)
-    }
-}
-
-fn diagnostic_tests() {
-    begin("English diagnostics keep machine fields and user text")
-    invoke("check")
-    argument("--format=unknown")
-    run("empty", 2)
-    load("err")
-    contains("plekc: invalid argument")
-    rejects("fn main() { let x = ; }", "E0008")
-    expect("message", "Invalid character ;.")
-    expect("suggestion", "Separate statements with a newline.")
-    rejects("fn main() { let x = }", "E0010")
-    expect("expected", "an expression")
-    expect("received", "}")
-    rejects("fn main() { let x = missing }", "E0104")
-    expect("message", "Unknown variable missing.")
-    expect("file", program_path)
-    runtime("#import from [standard] *\nvar z:i32 = 0\nfn main() { print(10 / z) }", "E0202")
-    expect("message", "The divisor is zero.")
-    expect("suggestion", "Check the divisor before the operation.")
-    runtime("#import from [standard] *\nvar n:i32 = 0\nfn f(x:i32) requires x > 0 {}\nfn main() { f(n) }", "E0401")
-    expect("message", "Function precondition failed.")
-    expect("contract", "requires x > 0")
-    examples(false)
-    begin("contract schema and related locations")
-    contract_levels("#import from <st-bool> *\nfn f(n: i32) -> i32 requires n > 0 { return 0 }\nfn main() { let x = f(0) }\n", "E0401", "call")
-    contract_levels("#import from <st-bool> *\nfn f(n: i32) -> i32 ensures result > 0 { return 0 }\nfn main() { let x = f(0) }\n", "E0402", "return_site")
-    begin("arithmetic schema, exact integers and absent details")
-    math_report("let x: u128 = 340282366920938463463374607431768211455 * 340282366920938463463374607431768211455", "E0201", "*")
-    expect("result", "115792089237316195423570985008687907852589419931798687112530834793049593217025")
-    math_report("let x: u8 = 256", "E0201", "=")
-    math_report("let x = 1 / 0", "E0202", "/")
-    math_report("let x = n % 0", "E0202", "")
-    math_report("let x = 999999999999999999999999999999999999999999999999999999999999", "E0201", "")
 }

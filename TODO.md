@@ -4,20 +4,24 @@ Record a small example and its impact when a language feature makes the compiler
 
 ## Writing the compiler
 
+- [ ] **Fallible results.** Global last-error variables can lose a previous failure between calls. Track typed outcomes with exhaustive handling in [#61](https://github.com/XRedMzK/cplek/issues/61).
+- [ ] **Reusable collection algorithms.** Generic functions should allow one search implementation across numeric types and records. Specify equality, iteration and memory ownership before promising a generic API.
+- [ ] **Auditable capabilities.** Keep one machine-readable registry of supported language features and verify examples against the native compiler. The planned [API snapshot](https://github.com/XRedMzK/cplek/issues/60) should report borrowing, mutation, escaping, effects and failure modes. Distinguish inferred facts from unverified allocation and thread-safety guarantees.
+
 - [x] **Native borrowed buffers and sorting.** [The sorting example](examples/views.plek) operates on a checked mutable view of a local array. The compiler rejects escaping views and conflicting borrows, including indirect access to globals.
 - [ ] **Record the origin of a view.** The compiler carries an extra argument slot for D2 so diagnostics can point through nested views to the original declaration. A typed descriptor would keep the base, length and optional origin together.
 - [x] **Native loop control.** Counted ranges, `break` and `continue` are available in the standalone compiler. The [review guide](docs/reviewable-code.md) covers iteration and proposed contracts for the next features.
 - [ ] **Input and text construction.** Reporting a token requires writing individual bytes. Provide bounded text construction and input parsing with explicit failures. See [#57](https://github.com/XRedMzK/cplek/issues/57).
 - [x] **Native source ranges.** Duplicate declarations now report both names. A regression caught the difference between a symbol index and its token index. Escaped text retains its source width.
 - [x] **Runaway recursion.** [The infinite recursion example](tests/programs/endless.plek) used to exit with signal 11 on all three paths. E0205 reports the function at the 4,096-call limit. E0206 covers large frames with a separate byte budget. Moving diagnostic formatting off the normal path reduced the space each recursive call uses.
-- [x] **Agreement on constant arithmetic.** A zero divisor in a dead branch used to pass the standalone compiler. [Shared rejections](tests/rejections.plek) now run under both front ends. Dynamic failures are tested with genuinely unknown operands.
+- [x] **Agreement on constant arithmetic.** A zero divisor in a dead branch used to pass the standalone compiler. [Shared rejections](tests/rejections.plek) run in the native regression suite. Dynamic failures are tested with genuinely unknown operands.
 - [ ] **Checking arithmetic in the compiler.** The seed only understands i32. Checking a u32 expression like `4294967295 / 2` requires hand-written unsigned arithmetic. A checked result API that returns either a value or an error would let the compiler reuse the language's integer operations without terminating itself.
-- [x] **Language of diagnostics.** The reference compiler and runtime now use English. The regression suite checks that file names and contract clauses retain their original text.
+- [x] **Language of diagnostics.** Native diagnostics use English and stable identifiers.
 - [x] **Boolean operators.** A range check now fits in `index >= 0 && index < length`. [The first regression](tests/programs/logic.plek) guards buffer access. [The second](tests/programs/guarded.plek) checks guarded division and exact evaluation order on all three code paths.
 - [ ] **Names and scope.** Adding a function called `condition` broke an existing parameter of `guard` in a different function. I renamed the new function to `contract_check`. Consider separate namespaces for calls and local values, or at least show both declarations in E0103.
 - [ ] **Compiler data structures.** A symbol occupies the same index in `names`, `types`, `lengths`, `locations` and `fixed`. A forgotten assignment can leak state to the next lexical scope. Explore records, typed collections and local buffers.
 - [ ] **Literal readability.** The lexer spells a quote as 34 and a backslash as 92. A checked conversion between a Unicode scalar and `char` would let code compare named characters directly. The ELF emitter also needs hexadecimal integer literals and byte buffers.
-- [ ] **Bootstrapping new features.** The standalone compiler can now parse `+=`, but using it in its own source would exclude the v0.4.0 seed. Define a documented minimum seed and an upgrade process before adopting new syntax in the compiler.
+- [x] **Bootstrapping new features.** Pin the native seed and [document the upgrade process](bootstrap/seed/README.md).
 - [ ] **Numeric context.** The standalone parser emits code as it parses. An untyped literal on the left of a comparison can require a later operand's type. A typed intermediate representation would avoid relying on lookahead and enable compile-time checks.
 - [x] **Unrelated statements changing a literal's type.** A local `let x = 256` could overflow just because the next statement was `return n` for a parameter of type `u8`. The native parser now looks ahead only across arithmetic and comparison operators.
 
@@ -27,7 +31,7 @@ Record a small example and its impact when a language feature makes the compiler
 - [ ] **Process arguments.** Calls to `argument` accumulate process-wide state until `execute`. Passing a list directly would make the ownership and lifetime of the arguments clear.
 - [ ] **Test imports.** The Makefile concatenates the helper source and the suite because the standalone compiler cannot import a library of ordinary functions yet. Support source-relative modules without introducing path-dependent output. See [#58](https://github.com/XRedMzK/cplek/issues/58).
 - [ ] **Failure messages.** `check` can report a group and assertion number. Source-location intrinsics would let the runner identify the offending line even after another check is inserted.
-- [ ] **Embedded programs.** Multiline regression inputs in `tests/contracts.plek` require many newline and quote escapes. A raw string syntax with an explicit indentation rule would make compiler tests easier to review.
+- [ ] **Embedded programs.** Multiline regression inputs in `tests/native.plek` require many newline and quote escapes. A raw string syntax with an explicit indentation rule would make compiler tests easier to review.
 - [x] **Native indexed assignment.** `count[id] += 1` evaluates the index exactly once and checks bounds before the right side.
 - [ ] **Diagnostics for the developer.** A duplicate name in the combined test executable reports a line in the combined file. Preserve the source filename and range when modules become available.
 - [ ] **Test data and large numbers.** The diagnostic reader compares decimal representations of up to 256-bit results. Supporting wider integers and a shared JSON reader would reduce the amount of test-only code.

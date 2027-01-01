@@ -1,5 +1,4 @@
-// Both runners call this function. Their adapters verify the exit status,
-// empty output and error code with the appropriate front end.
+// A rejected source must produce no executable bytes, a stable code and status 1.
 fn rejected_programs() {
     begin("shared source, name, type and index diagnostics")
     must_reject("fn main() {\nlet n = 1__2\n}", "E0004")
