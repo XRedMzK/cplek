@@ -133,6 +133,7 @@ var oversized_stride: i32 = 0
 var break_sites: i32[65536] = 0
 var break_count: i32 = 0
 var loop_next: i32 = 0
+var break_symbols: i32 = -1
 
 // Four MiB of program data occupy four MiB of zero-filled storage.
 var image: u8[4194304] = 0
@@ -953,6 +954,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 message(received)
             }
         }
+        if uncovered_kind != 0 { missing_arms(false) }
         if failed_enum != 0 {
             message(" ")
             emit_name(names[failed_enum])
@@ -984,6 +986,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
     } else {
         error_prefix(t, code, tag, reason)
         if diagnostic_level > 0 {
+            if uncovered_kind != 0 { missing_arms(true) }
             if failed_callback != 0 { callback_types() }
             if str_len(expected) > 0 {
                 next_key("expected")
@@ -1009,6 +1012,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
         if diagnostic_level >= 2 {
             if same_text(code, "E0201") || same_text(code, "E0202") { arithmetic_details() }
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
+            if uncovered_kind < 0 { enum_header(-uncovered_kind) }
             if failed_enum != 0 {
                 enum_header(failed_enum)
                 if failed_variant != 0 {
@@ -2659,6 +2663,7 @@ fn reserved() -> bool {
     if at("fn") { return true }
     if at("return") { return true }
     if at("while") { return true }
+    if at("switch") || at("case") || at("default") { return true }
     if at("for") { return true }
     if at("in") { return true }
     if at("break") { return true }
@@ -5809,25 +5814,200 @@ fn assign_or_call() {
     }
 }
 
+// A stack of labels keeps outer switches intact during recursive parsing.
+// The selector stays in rax until one of the comparisons succeeds.
+record SwitchLabel {
+    low: i32, high: i32, token: i32, target: i32, bucket: i32, previous: i32
+}
+var labels: SwitchLabel[4097] = SwitchLabel {
+    low: 0, high: 0, token: 0, target: 0, bucket: 0, previous: 0
+}
+var label_count: i32 = 0
+var buckets: i32[8192] = 0
+var uncovered_kind: i32 = 0
+var uncovered_start: i32 = 0
+
+fn label_bucket(value: Bits) -> i32 {
+    return (value.lo % 4096 + value.hi % 4096) % 4096 + 4096
+}
+
+fn label_site(outer: i32, value: Bits) -> i32 {
+    let i = buckets[label_bucket(value)]
+    while i > outer {
+        if labels[i].low == value.lo && labels[i].high == value.hi { return labels[i].token }
+        i = labels[i].previous
+    }
+    return 0
+}
+
+fn missing_arms(json: bool) {
+    let kind = uncovered_kind
+    if json {
+        next_key("selector_type")
+        json_string(type_name(kind))
+        next_key("missing")
+        message("[")
+    } else {
+        message(" ")
+    }
+    if integer(kind) {
+        if json { json_string("default") } else { message("default") }
+    } else {
+        let start = 0
+        let n = 2
+        if kind < 0 {
+            start = enums[-kind].start
+            n = enums[-kind].count
+        }
+        let comma = false
+        for i in start..start + n {
+            let code = i
+            if kind < 0 { code = variants[i].value }
+            if label_site(uncovered_start, signed_fact(code)) != 0 { continue }
+            if comma {
+                if json { message(",") } else { message(", ") }
+            }
+            if json { diagnostic_byte(34) }
+            if kind < 0 {
+                emit_name(names[-kind])
+                message(".")
+                emit_name(variants[i].name)
+            } else {
+                if i == 0 { message("false") } else { message("true") }
+            }
+            if json { diagnostic_byte(34) }
+            comma = true
+        }
+    }
+    if json { message("]") }
+}
+
+fn label_value(kind: i32) -> Bits {
+    if kind < 0 { return signed_fact(variants[qualified_variant(kind)].value) }
+    if kind == 2 {
+        if eat("true") { return signed_fact(1) }
+        expect("false")
+        return signed_fact(0)
+    }
+    return literal(kind, eat("-"))
+}
+
+fn add_label(kind: i32, outer: i32) {
+    if label_count >= 4096 { limit("switch label limit") }
+    let t = pos
+    let value = label_value(kind)
+    let old = label_site(outer, value)
+    if old != 0 {
+        previous_name = old
+        problem(t, "E0136", "DUPLICATE_CASE", "duplicate case value")
+    }
+    if wide(kind) {
+        ins("48b9")
+        word(value.lo)
+        word(value.hi)
+        ins("4839c8")
+    } else {
+        ins("3d")
+        word(value.lo)
+    }
+    ins("0f84")
+    let slot = label_bucket(value)
+    label_count += 1
+    labels[label_count] = SwitchLabel {
+        low: value.lo, high: value.hi, token: t, target: hole(),
+        bucket: slot, previous: buckets[slot]
+    }
+    buckets[slot] = label_count
+}
+
+fn fully_covered(kind: i32, count: i32) -> bool {
+    if kind < 0 { return count == enums[-kind].count }
+    if kind == 2 { return count == 2 }
+    if kind == 5 || kind == 7 { return count == 256 }
+    return false
+}
+
+fn exit_jump() {
+    ins("e9")
+    break_sites[break_count] = hole()
+    break_count += 1
+}
+
+fn end_breaks(outer: i32, saved: i32) {
+    while break_count > outer {
+        break_count -= 1
+        resolve(break_sites[break_count])
+    }
+    break_symbols = saved
+    forget_mutable()
+}
+
+fn selection() -> bool {
+    let t = pos - 1
+    let kind = expression(1)
+    if kind >= 0 && kind != 2 && !integer(kind) {
+        problem(t, "E0134", "INVALID_SWITCH", "switch expects an enum, bool or integer")
+    }
+    expect("{")
+    let outer = label_count
+    let exits = break_count
+    let saved = break_symbols
+    break_symbols = symbols
+    let fallback = false
+    while !at("}") {
+        if fallback { problem(pos, "E0134", "INVALID_SWITCH", "default must be last") }
+        let no = 0
+        if eat("default") {
+            if fully_covered(kind, label_count - outer) {
+                problem(pos - 1, "E0118", "UNREACHABLE", "all values already covered")
+            }
+            fallback = true
+        } else {
+            expect("case")
+            let first_label = label_count + 1
+            add_label(kind, outer)
+            while eat(",") { add_label(kind, outer) }
+            ins("e9")
+            no = hole()
+            for i in first_label..label_count + 1 { resolve(labels[i].target) }
+        }
+        forget_mutable()
+        if !block() { exit_jump() }
+        if no != 0 { resolve(no) }
+    }
+    expect("}")
+    if !fallback && !fully_covered(kind, label_count - outer) {
+        uncovered_kind = kind
+        uncovered_start = outer
+        problem(t, "E0135", "NON_EXHAUSTIVE_SWITCH", "missing switch cases")
+    }
+    while label_count > outer {
+        buckets[labels[label_count].bucket] = labels[label_count].previous
+        label_count -= 1
+    }
+    // A normal arm exit and an explicit break both reach the next statement.
+    let transfers = break_count == exits
+    end_breaks(exits, saved)
+    return transfers
+}
+
 // Each loop resolves just its own forward breaks. Every break consumes
 // a token, so the token limit also bounds the pending jump sites.
 fn loop_body(repeat: i32) {
     let outer = break_count
     let saved_next = loop_next
     let saved_symbols = loop_symbols
+    let saved_break = break_symbols
+    break_symbols = symbols
     loop_symbols = symbols
     loop_next = repeat
     let end = hole()
     let transfers = block()
     jump(233, repeat)
     resolve(end)
-    while break_count > outer {
-        break_count = break_count - 1
-        resolve(break_sites[break_count])
-    }
+    end_breaks(outer, saved_break)
     loop_next = saved_next
     loop_symbols = saved_symbols
-    forget_mutable()
 }
 
 fn counted_loop() {
@@ -5947,12 +6127,11 @@ fn statement() -> bool {
         counted_loop()
         return false
     }
+    if eat("switch") { return selection() }
     if eat("break") {
-        if loop_next == 0 { problem(pos - 1, "E0012", "INVALID_SCOPE", "break outside a loop") }
-        release_scope(loop_symbols)
-        ins("e9")
-        break_sites[break_count] = hole()
-        break_count = break_count + 1
+        if break_symbols < 0 { problem(pos - 1, "E0012", "INVALID_SCOPE", "break outside a loop or switch") }
+        release_scope(break_symbols)
+        exit_jump()
         end_line()
         return true
     }
@@ -5970,8 +6149,8 @@ fn statement() -> bool {
     return false
 }
 
-// A terminating transfer can be a return or a jump to the enclosing loop.
-// A loop consumes its transfers, so only returns reach the function check.
+// A terminating transfer can be a return, a break or a continue.
+// Switches consume their own breaks. Only loops consume continues.
 fn block() -> bool {
     enter()
     expect("{")

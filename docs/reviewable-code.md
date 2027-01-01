@@ -17,7 +17,31 @@ fn main() {
 }
 ```
 
-Local arrays have fixed size and zero-initialize every time execution reaches the declaration. Each call owns its own storage. `len` counts elements. A range evaluates its two i32 bounds once, from left to right, before introducing the read-only index. The end is exclusive. An equal or smaller upper bound yields zero iterations. A `continue` in a counted loop advances the index. In a `while` loop it rechecks the condition. Both jumps target the innermost loop. [Executable cases](../tests/programs/iteration.plek) include the last representable upper bound and a side-effecting compound assignment.
+Local arrays have fixed size and run their initializer every time execution reaches the declaration. Each call owns its own storage. `len` counts elements. A range evaluates its two i32 bounds once, from left to right, before introducing the read-only index. The end is exclusive. An equal or smaller upper bound yields zero iterations. A `continue` in a counted loop advances the index. In a `while` loop it rechecks the condition. A `break` exits the nearest loop or `switch`. A `continue` always targets the nearest loop. [Executable cases](../tests/programs/iteration.plek) include the last representable upper bound and a side-effecting compound assignment.
+
+## Exhaustive switch
+
+Use a [switch](../examples/switch.plek) for a closed set of choices. The selector runs exactly once. Each arm has its own scope. Multiple labels can share a block.
+
+```c
+enum State { Idle, Ready, Running, Done }
+
+fn status(state: State) -> str {
+    switch state {
+        case State.Idle, State.Ready { return "waiting" }
+        case State.Running { return "in progress" }
+        case State.Done { return "finished" }
+    }
+}
+```
+
+- A selector can be an [enum](enums.md), a `bool` or any native integer. Use qualified variants, boolean literals or integer literals that fit its type. Signed literals and decimal, binary and hexadecimal spellings work. Duplicate values are errors even across spellings.
+- Cover every possible input. A final `default { ... }` covers any remaining values. It is required for integer selectors unless all 256 values of an eight-bit type have explicit cases. An already exhaustive list makes `default` unreachable. Up to 4,096 labels can be active across nested switches.
+- Ending an arm resumes execution after the switch. `break` can end the arm early. Inside a loop, `continue` leaves the switch and advances that loop. Each exit releases owners in the scopes it leaves. Every arm is checked, even with a constant selector.
+- A function can end with an exhaustive switch that returns on every path. An arm that reaches its end or uses `break` needs a path to a subsequent return in a value-returning function.
+- Prefer listing all variants when a new state needs an explicit decision. Adding a state then produces [E0135](diagnostics/README.md#switch-diagnostics) with the missing names at every affected switch.
+
+The syntax draws on [C switch labels](https://en.cppreference.com/c/language/switch) and the [Rust exhaustiveness check](https://rustc-dev-guide.rust-lang.org/pat-exhaustive-checking.html). C Plek requires blocks and has no implicit fallthrough. The [native tests](../tests/selection.plek) generate a complete dispatch function for each byte type.
 
 ## Checked views in the standalone compiler
 

@@ -40,6 +40,8 @@
         "module": { "type": "string", "minLength": 1 },
         "function": { "type": "string", "minLength": 1 },
         "contract": { "type": "string", "minLength": 1, "description": "Original clause including its keyword." },
+        "selector_type": { "type": "string", "minLength": 1 },
+        "missing": { "type": "array", "minItems": 1, "items": { "type": "string", "minLength": 1 } },
         "expected": { "type": "string", "description": "Expected type or syntax." },
         "received": { "type": "string", "description": "Actual type or token." },
         "previous_declaration": { "$ref": "#/$defs/location" }
@@ -52,6 +54,14 @@
         {
           "if": { "properties": { "code": { "enum": ["E0010", "E0102"] } } },
           "then": { "required": ["expected", "received"] }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0135" } } },
+          "then": { "required": ["selector_type", "missing"] }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0136" } } },
+          "then": { "required": ["previous_declaration"] }
         },
         {
           "if": { "properties": { "code": { "enum": ["E0401", "E0402"] } } },
@@ -137,6 +147,7 @@
     "D0": {
       "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noEnumDetails" }],
       "properties": {
+        "selector_type": false, "missing": false,
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
         "allocation": false, "released_at": false, "requested_bytes": false,
         "module": false, "function": false, "contract": false, "call": false, "return_site": false
@@ -188,6 +199,9 @@
         "sources": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/source" } }
       },
       "dependentRequired": {
+        "enum": ["enum_declaration", "variants"],
+        "enum_declaration": ["enum", "variants"],
+        "variants": ["enum", "enum_declaration"],
         "expected_declaration": ["received_declaration", "expected", "received"],
         "received_declaration": ["expected_declaration", "expected", "received"],
         "callback_parameter": ["expected_declaration", "received_declaration"],

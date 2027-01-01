@@ -1,0 +1,17 @@
+#import from [standard] *
+
+enum State { Idle, Ready, Running, Done }
+
+fn status(state: State) -> str {
+    switch state {
+        case State.Idle, State.Ready { return "waiting" }
+        case State.Running { return "in progress" }
+        case State.Done { return "finished" }
+    }
+}
+
+fn main() {
+    for code in 0..4 {
+        print(status(State(code)))
+    }
+}
