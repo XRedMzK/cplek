@@ -1,0 +1,58 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [rejections] *
+#import from [diagnostics] *
+#import from [schema] *
+#import from [json] *
+
+private fn run_worker(path: str, detailed: bool) {
+    if detailed { detailed_flags() } else { argument("./plekc") }
+    argument("run")
+    argument(path)
+    run("empty", 0)
+}
+
+fn worker_tests() {
+    begin("shared fetch, compare-exchange retries and release/acquire publication")
+    for mode in 0..2 {
+        let detailed = mode == 1
+        for trial in 0..3 {
+            run_worker("examples/workers.plek", detailed)
+            // Every old value from 0 to 39999 contributes exactly once.
+            expect_file("out", "40000\n40000\n799980000\ntrue\n")
+            expect_file("err", "")
+        }
+        run_worker("programs/worker-status.plek", detailed)
+        expect_file("out", "true\n0\n-22\n-22\n37\n223\n-10\n42\ntrue\n7\n17\ntrue\n")
+        expect_file("err", "")
+        run_worker("programs/worker-overflow.plek", detailed)
+        expect_file("out", "1\n250\n")
+        if detailed {
+            check_report("D2")
+            expect("code", "E0201")
+            expect("operator", "+")
+            operands("250", "10")
+            expect("target", "u8")
+            expect("max", "255")
+            expect("result", "260")
+            expect("write_blocked", "true")
+        } else {
+            expect_file("err", "E0201\n")
+        }
+    }
+
+    begin("process control, shared element types and ownership")
+    must_reject("#import from <st-system> *\nfn main(){let pid=fork_process()}", "E0128")
+    must_reject("#import from <st-system> *\nfn main(){let status=wait_process(1)}", "E0128")
+    must_reject("#import from <st-system> *\nfn main(){unsafe{let status=wait_process(u32(1))}}", "E0102")
+    must_reject("#import from [standard] *\n#import from <st-system> *\nfn f() requires fork_process()==0 {}\nfn main(){}", "E0120")
+    must_reject("fn main(){let p:ptr<i32>=shared_malloc(4)}", "E0032")
+    must_reject("#import from <st-memory> *\nfn main(){let p=shared_malloc(4)}", "E0129")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<u32>=shared_malloc(3)}", "E0210")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<i32>=shared_malloc(4)\nunsafe{let changed=realloc(mut p,8)}}", "E0129")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=shared_malloc(4)\nunsafe{free(p)\nfree(p)}}", "E0209")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<str>=shared_malloc(4,\"text\")}", "E0129")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nrecord Row{value:str}\nfn main(){let p:ptr<Row>=shared_malloc(sizeof(Row),Row{value:\"x\"})}", "E0129")
+    must_reject("#import from <st-memory> *\nfn f(){}\nfn main(){let p:ptr<fn()>=shared_malloc(8,&f)}", "E0129")
+}

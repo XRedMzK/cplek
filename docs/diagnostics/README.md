@@ -81,7 +81,7 @@ An [external call](../ffi.md) outside `unsafe` reports E0128. Unsupported declar
 
 When a fixed array alone exceeds the 256 MiB byte limit, E0121 points to the length. D2 includes `requested_elements`, `element_bytes`, `max_elements` and `byte_limit`. The stride includes record padding. The compiler checks the count before multiplication. E0305 covers a combined frame or global area that exceeds the budget. E0206 covers a valid frame that exceeds the runtime stack budget.
 
-The [memory module](../memory.md) reports E0129 for invalid ownership or initialization. E0207 identifies a null access, E0208 a use after release, E0209 a double release, E0210 an invalid byte count and E0211 a failed unmap. In D2 each E0207–E0211 report includes `allocation` with the owner's name, source location, element type and size. E0208 and E0209 also identify the executed `free` in `released_at`. E0210 includes the exact signed `requested_bytes`. D0 and D1 omit these fields. A normal bounds violation uses E0204.
+The [memory module](../memory.md) reports E0129 for invalid ownership, initialization, unsupported shared elements or resizing shared storage. Calling `fork_process` or `wait_process` outside `unsafe` reports E0128. E0207 identifies a null access, E0208 a use after release, E0209 a double release, E0210 an invalid byte count and E0211 a failed unmap. In D2 each E0207–E0211 report includes `allocation` with the owner's name, source location, element type and size. E0208 and E0209 also identify the executed `free` in `released_at`. E0210 includes the exact signed `requested_bytes`. D0 and D1 omit these fields. A normal bounds violation uses E0204.
 
 ## Maintaining the examples
 

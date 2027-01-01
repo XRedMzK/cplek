@@ -1,0 +1,95 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from <st-system> *
+
+// Each process has its own stack. Only these two mappings are shared.
+record Counters repr(C) align(64) {
+    ready: u64
+    start: u64
+    fetched: u64 align(64)
+    compared: u64 align(64)
+}
+
+record Report repr(C) align(64) {
+    published: u64
+    sum: u64
+    retries: u64
+}
+
+fn wait_for(flag: ptr<const u64>, target: u64) -> bool {
+    unsafe {
+        for spin in 0..50_000_000 {
+            if atomic_load(flag, acquire) == target { return true }
+        }
+    }
+    return false
+}
+
+fn worker(c: ptr<Counters>, reports: ptr<Report>, id: i32) -> i32 {
+    unsafe {
+        // Everyone takes the same initial snapshot before the start signal.
+        let expected = atomic_load(&c[0].compared, relaxed)
+        let arrived = atomic_fetch_add(&mut c[0].ready, 1, release)
+        if !wait_for(&c[0].start, 1) { return 2 }
+        let sum: u64 = 0
+        let retries: u64 = 0
+        for i in 0..10_000 {
+            sum += atomic_fetch_add(&mut c[0].fetched, 1, relaxed)
+            while true {
+                let seen = atomic_compare_exchange(&mut c[0].compared, expected, expected + 1, acq_rel, acquire)
+                if seen == expected {
+                    expected += 1
+                    break
+                }
+                // A failed comparison must have observed a newer value.
+                if seen <= expected || seen > 40_000 { return 3 }
+                expected = seen
+                retries += 1
+            }
+        }
+        reports[id].sum = sum
+        reports[id].retries = retries
+        atomic_store(&mut reports[id].published, 1, release)
+    }
+    return 0
+}
+
+fn main() {
+    let children: i32[4] = 0
+    let c: ptr<Counters> = shared_malloc(sizeof(Counters), Counters { ready:0, start:0, fetched:0, compared:0 })
+    let reports: ptr<Report> = shared_malloc(len(children) * sizeof(Report), Report { published:0, sum:0, retries:0 })
+    if !is_aligned(c, 64) || !is_aligned(reports, 64) { exit_process(1) }
+
+    unsafe {
+        let launched = 0
+        for i in 0..len(children) {
+            let pid = fork_process()
+            if pid < 0 { break }
+            if pid == 0 { exit_process(worker(mut c, mut reports, i)) }
+            children[i] = pid
+            launched += 1
+        }
+        let ok = launched == len(children) && wait_for(&c[0].ready, u64(launched))
+        // Let every child finish even if a later fork failed.
+        atomic_store(&mut c[0].start, 1, release)
+        let sum: u64 = 0
+        let retries: u64 = 0
+        for i in 0..launched {
+            // Read the ordinary payload only after acquiring its flag.
+            if wait_for(&reports[i].published, 1) {
+                sum += reports[i].sum
+                retries += reports[i].retries
+            } else {
+                ok = false
+            }
+        }
+        for i in 0..launched {
+            if wait_process(children[i]) != 0 { ok = false }
+        }
+        if !ok { exit_process(1) }
+        print(atomic_load(&c[0].fetched))
+        print(atomic_load(&c[0].compared))
+        print(sum)
+        print(retries >= 3)
+    }
+}

@@ -57,3 +57,16 @@ For ordinary cacheable Linux x86-64 memory the [x86 mapping](https://www.cl.cam.
 Integer fetches use a compare-exchange loop. Contention retries only the calculation using a fresh observed value. Addition and subtraction share checked arithmetic with normal expressions. An out-of-range result reports E0201 before any store by that operation. D2 includes the observed value, operand, exact result, target range and `write_blocked`. No retry bound or fairness is guaranteed.
 
 The [tests](../tests/atomic_tests.plek) cover all pairs of signed and unsigned bytes, wider limits, all compare-exchange order pairs, emitted instruction widths, errors and owner lifetime. The native compiler and generated operations do not require a separate atomic library.
+
+## Concurrent workers
+
+Run `./plekc run examples/workers.plek` on Linux x86-64 with permission to create four child processes. [The example](../examples/workers.plek) uses [shared storage](memory.md#shared-storage) and [process operations](bootstrap.md#linux-file-and-process-operations). Stacks and ordinary globals stay private. C Plek has no native thread API yet.
+
+1. Four workers read the initial comparison counter before announcing readiness. The parent releases them together.
+2. Each worker increments two aligned counters 10,000 times. One uses `atomic_fetch_add`. The other retries `atomic_compare_exchange` with each observed value. All workers start with the same expected value, so at least three must retry even when scheduled on one CPU.
+3. Each worker writes its sum and retry count to a separate record and publishes a flag with `release`. The parent reads the payload only after `acquire` sees the flag, before waiting for child exit.
+4. The parent reaps every child. Each flag wait allows 50 million polls. A failed fork, a timeout or a failing worker makes the example exit with a nonzero status.
+
+The two counts are `40000`. The third line, `799980000`, is the sum of the old values from 0 through 39,999. The last line is `true` when at least three comparisons retried. The exact number of retries depends on scheduling.
+
+A separate [overflow check](../tests/programs/worker-overflow.plek) lets one worker attempt to add 10 to a shared `u8` containing 250. The parent observes exit status 1 and the unchanged byte. The [native tests](../tests/workers.plek) check the same operation's D2 operands, result and blocked write.

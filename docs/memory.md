@@ -71,8 +71,8 @@ The [Linux x86-64 implementation](https://man7.org/linux/man-pages/man2/mmap.2.h
 | --- | --- | --- |
 | `i8`, `u8`, `bool` | 1 | Zero or false |
 | `i16`, `u16` | 2 | Zero |
-| `i32`, `u32` | 4 | Zero |
-| `i64`, `u64` | 8 | Zero |
+| `i32`, `u32`, `fp32` | 4 | Zero |
+| `i64`, `u64`, `fp64` | 8 | Zero |
 | [Enum](enums.md) | 4 | Explicit variant required |
 | `str`, `char` | 4 | Explicit value required |
 | [Tagged union](unions.md) | Aligned tag and one shared payload slot | Explicit alternative required |
@@ -87,6 +87,14 @@ Use `malloc(bytes, initial)` for a fill value. The compiler evaluates it once an
 - An explicit `unsafe { free(p) }` releases storage early. A borrowed pointer or view cannot release its caller's memory. A live local address into the buffer prevents release until that address leaves scope.
 - An unconditional use after release or repeated release can fail at compile time. After a control-flow join the generated code checks the owner's state before access. Both paths support [D2 evidence](diagnostics/README.md#memory-diagnostics).
 - The [limited-memory test](../tests/small-heap.plek) runs under a 32 MiB address-space limit. It forces a failed 64 MiB request, recovers with a smaller request and exercises repeated 4 MiB mappings on early exits.
+
+### Shared storage
+
+`let p: ptr<u64> = shared_malloc(8 * sizeof(u64), 0)` creates a fixed-size anonymous [shared mapping](https://man7.org/linux/man-pages/man2/mmap.2.html). It follows the same byte count, fill, alignment, null and lifetime rules as `malloc`. Allocate it **before** [forking workers](atomics.md#concurrent-workers). Each process receives its own descriptor for the same storage. A release or scope exit unmaps the storage only in the calling process. A regular `malloc` allocation stays private across a fork.
+
+Supported elements are integers, floats, `bool` and `repr(C)` records of these types, including nested records. This excludes strings and other references to process-local state. The compiler rejects `realloc` on a shared owner with E0129, even when the owner is null. A single process cannot change all processes' descriptors.
+
+The caller must coordinate conflicting accesses across processes. Initialize shared state before starting workers, use [atomic operations](atomics.md) on concurrently updated counters and publish ordinary data with a release store and a matching acquire load. The local borrow checker cannot see another process.
 
 ## Growing an allocation
 
