@@ -18,6 +18,10 @@ fn reject(src: str) {
 
 fn must_reject(src: str, code: str) {
     reject(src)
+    if find(code) < 0 {
+        print(src)
+        for i in 0..size { write_error_byte(bytes[i]) }
+    }
     contains(code)
 }
 

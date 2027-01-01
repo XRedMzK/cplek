@@ -24,6 +24,7 @@
 #import from [layout_tests] *
 #import from [alignment] *
 #import from [volatile_tests] *
+#import from [atomic_tests] *
 #import from [nested] *
 #import from [functions] *
 #import from [sort_cli] *
@@ -680,6 +681,7 @@ fn main() {
     layout_tests()
     alignment_tests()
     volatile_tests()
+    atomic_tests()
     nested_tests()
     function_tests()
     sort_cli_tests()

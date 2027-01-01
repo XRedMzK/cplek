@@ -1,0 +1,19 @@
+#import from [standard] *
+#import from <st-memory> *
+
+var atomic tickets: u64 align(64) = 0
+var atomic ready: bool = false
+
+fn main() {
+    // Each fetch returns the old value.
+    let first = atomic_fetch_add(&mut tickets, 1, relaxed)
+    let second = atomic_fetch_add(&mut tickets, 1, relaxed)
+    print(first)
+    print(second)
+
+    // Transition from 2 to 10 only if the expected count matches.
+    let observed = atomic_compare_exchange(&mut tickets, 2, 10, acq_rel, acquire)
+    print(observed == 2)
+    atomic_store(&mut ready, true, release)
+    if atomic_load(&ready, acquire) { print(atomic_load(&tickets)) }
+}
