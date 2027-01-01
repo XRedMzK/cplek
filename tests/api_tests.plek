@@ -110,6 +110,8 @@ fn api_tests() {
     signature("record S { x:u8, y:u8 }", "old.api")
     review("record S repr(C) { x:u8, y:u8 }", "possible breaking change in public declaration")
     contains("+ record S repr(C) { x: u8, y: u8 }")
+    signature("extern \"a.so\" fn foreign(x:u8)->i64", "old.api")
+    review("extern \"b.so\" fn foreign(x:u8)->i64", "foreign possible breaking change in public declaration")
     save("bad.api", "    requires x > 0\n")
     compare_files("bad.api", "old.api", 2)
     contains("Clause without a declaration")

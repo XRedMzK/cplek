@@ -21,7 +21,7 @@ For an independent starting point, run `make test SEED=/absolute/path/to/plekc-n
 
 Stage 0 contains the new emitter even when the previous release used different instructions. Make compares stages 1 through 3 byte for byte before installing the result as `./plekc` and `build/plekc-native`. The two names refer to identical binaries. [Native tests](../tests/native.plek) compile a changed compiler, restore its source and verify the resulting executable.
 
-Run `./plekc check FILE` for [diagnostics](diagnostics/README.md) without writing an executable. With no file or command, the compiler reads UTF-8 from stdin and buffers a complete static ELF image before writing it to stdout. Compile errors return status 1 and go to stderr. Keep binary output separate from diagnostics. One read/execute segment holds code and literals. Another read/write segment provides zero-initialized globals. The image is limited to 1 MiB and global storage to 256 MiB.
+Run `./plekc check FILE` for [diagnostics](diagnostics/README.md) without writing an executable. With no file or command, the compiler reads UTF-8 from stdin and buffers a complete ELF image before writing it to stdout. Compile errors return status 1 and go to stderr. Keep binary output separate from diagnostics. By default one read/execute segment holds code and literals. Another read/write segment provides zero-initialized globals. The image is limited to 1 MiB and global storage to 256 MiB. Only programs declaring [foreign functions](ffi.md) request the system loader. The compiler itself stays static.
 
 ## File commands
 
