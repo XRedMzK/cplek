@@ -106,6 +106,8 @@ fn space(c: i32) -> bool {
 }
 
 fn pair(c: i32, d: i32) -> bool {
+    if c == 38 { return d == 38 }
+    if c == 124 { return d == 124 }
     if d == 62 { return c == 45 }
     if d != 61 { return false }
     if c == 43 { return true }
@@ -1239,6 +1241,11 @@ fn subscript(id: i32) {
 fn number_hint(hint: i32) -> i32 {
     if integer(hint) { return hint }
     if pos + 2 <= tokens {
+        // Only look across an operator that relates the two numeric types.
+        pos = pos + 1
+        let order = precedence()
+        pos = pos - 1
+        if order <= 2 { return 1 }
         let t = pos + 2
         let cast = number_type(t)
         if cast != 0 { return cast }
@@ -1249,6 +1256,14 @@ fn number_hint(hint: i32) -> i32 {
 }
 
 fn primary(hint: i32) -> i32 {
+    if eat("!") {
+        need_bool()
+        enter()
+        require_type(primary(0), 2)
+        depth = depth - 1
+        ins("83f001")     // bool values are normalized to 0 or 1
+        return 2
+    }
     if eat("(") {
         let kind = typed(1, hint)
         expect(")")
@@ -1318,17 +1333,19 @@ fn primary(hint: i32) -> i32 {
 }
 
 fn precedence() -> i32 {
-    if at("==") { return 1 }
-    if at("!=") { return 1 }
-    if at("<") { return 2 }
-    if at(">") { return 2 }
-    if at("<=") { return 2 }
-    if at(">=") { return 2 }
-    if at("+") { return 3 }
-    if at("-") { return 3 }
-    if at("*") { return 4 }
-    if at("/") { return 4 }
-    if at("%") { return 4 }
+    if at("||") { return 1 }
+    if at("&&") { return 2 }
+    if at("==") { return 3 }
+    if at("!=") { return 3 }
+    if at("<") { return 4 }
+    if at(">") { return 4 }
+    if at("<=") { return 4 }
+    if at(">=") { return 4 }
+    if at("+") { return 5 }
+    if at("-") { return 5 }
+    if at("*") { return 6 }
+    if at("/") { return 6 }
+    if at("%") { return 6 }
     return 0
 }
 
@@ -1382,10 +1399,10 @@ fn math(t: i32, kind: i32) {
 
 fn binary(t: i32, order: i32, kind: i32) -> i32 {
     ins("89c158")          // right in ecx, left in eax
-    if order <= 2 {
+    if order <= 4 {
         need_bool()
         if kind == 2 {
-            if order != 1 { fail("booleans are unordered") }
+            if order != 3 { fail("booleans are unordered") }
         } else {
             if kind == 9 { ins("8b40048b4904") } else {
                 if integer(kind) == false { fail("invalid comparison") }
@@ -1407,9 +1424,20 @@ fn typed(min_order: i32, hint: i32) -> i32 {
     while order >= min_order {
         let t = pos
         pos = pos + 1
-        ins("50")
-        require_type(typed(order + 1, kind), kind)
-        kind = binary(t, order, kind)
+        if order <= 2 {
+            need_bool()
+            require_type(kind, 2)
+            // Keep the left bool in eax on the short branch. Parse and
+            // type-check the right operand even if it can never execute.
+            if order == 1 { ins("85c00f85") } else { ins("85c00f84") }
+            let skip = hole()
+            require_type(typed(order + 1, 0), 2)
+            resolve(skip)
+        } else {
+            ins("50")
+            require_type(typed(order + 1, kind), kind)
+            kind = binary(t, order, kind)
+        }
         order = precedence()
     }
     depth = depth - 1

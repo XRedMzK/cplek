@@ -4,12 +4,13 @@ Record a small example and its impact when a language feature makes the compiler
 
 ## Writing the compiler
 
-- [ ] **Boolean operators.** Checking a range such as `0 <= index < length` takes two branches or a helper. The lexer has separate functions just to combine two conditions. Specify short-circuit evaluation before adding logical operators. Test that the second operand can safely index a buffer.
+- [x] **Native boolean operators.** A range check now fits in `index >= 0 && index < length`. [The regression program](tests/programs/logic.plek) uses the left operand to guard buffer access. The C seed still needs the older syntax.
 - [ ] **Names and scope.** Adding a function called `condition` broke an existing parameter of `guard` in a different function. I renamed the new function to `contract_check`. Consider separate namespaces for calls and local values, or at least show both declarations in E0103.
 - [ ] **Compiler data structures.** A symbol occupies the same index in `names`, `types`, `lengths`, `locations` and `fixed`. A forgotten assignment can leak state to the next lexical scope. Explore records, typed collections and local buffers.
 - [ ] **Literal readability.** The lexer spells a quote as 34 and a backslash as 92. A checked conversion between a Unicode scalar and `char` would let code compare named characters directly. The ELF emitter also needs hexadecimal integer literals and byte buffers.
 - [ ] **Bootstrapping new features.** The standalone compiler can now parse `+=`, but using it in its own source would exclude the v0.4.0 seed. Define a documented minimum seed and an upgrade process before adopting new syntax in the compiler.
 - [ ] **Numeric context.** The standalone parser emits code as it parses. An untyped literal on the left of a comparison can require a later operand's type. A typed intermediate representation would avoid relying on lookahead and enable compile-time checks.
+- [x] **Unrelated statements changing a literal's type.** A local `let x = 256` could overflow just because the next statement was `return n` for a parameter of type `u8`. The native parser now looks ahead only across arithmetic and comparison operators.
 
 ## Writing native tests
 

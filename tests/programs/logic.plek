@@ -1,0 +1,31 @@
+#import from [standard] *
+var trace: i32 = 0
+var data: i32[2] = 0
+
+fn visit(n: i32, value: bool) -> bool {
+    trace = trace * 10 + n
+    return value
+}
+
+fn positive(a: i32, b: i32) -> bool
+    requires b != 0 && a / b > 0
+    ensures !result || a / b > 0
+{
+    return true
+}
+
+fn main() {
+    print(visit(1, false) && visit(2, true) || visit(3, true))
+    print(visit(4, true) || visit(5, false) && visit(6, true))
+    print((visit(7, false) || visit(8, true)) && visit(9, false))
+    print(trace)
+    print(!false != !!false)
+    print(true || false && false)
+    print((true || false) && false)
+    print(1 + 2 * 3 == 7 && !(8 < 3) || false)
+    let i = 0
+    while i < 2 && data[i] == 0 { i += 1 }
+    print(i)
+    print(i == 2 || data[i] != 0)
+    print(positive(8, 2))
+}
