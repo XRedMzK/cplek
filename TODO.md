@@ -242,7 +242,8 @@ def process(data, limit=100, *, strict=True):
 ## Writing the compiler
 
 - [x] **System V variadic imports.** The compiler promotes unnamed arguments and records each call's register count. [Tests](tests/ffi.plek) cover nested calls, spills and record layout.
-- [ ] **Native C string buffers.** [The snprintf example](examples/ffi-variadic.plek) needs a manual ASCII copy and a terminator. Provide a checked UTF-8 conversion into caller storage that reports the required capacity and rejects an interior NUL before a foreign call.
+- [x] **Native C string buffers.** [The snprintf example](examples/ffi-variadic.plek) now calls [cstr_into](docs/ffi.md#nul-terminated-utf-8). It validates the full input before writing UTF-8 bytes and the terminator.
+- [ ] **Reusable text storage.** [The Unicode test](tests/cstr_tests.plek) runs in two processes because repeated `text_from` allocations live until exit. Provide scoped string storage with clear lifetime errors and keep immutable strings valid during nested calls. Test the full scalar range repeatedly in one process.
 
 - [x] **Native variadic functions.** [Typed argument lists](docs/variadic.md) work with values, read-only spreads, contracts and function pointers. The tests verify type evidence and alignment through indirect calls.
 - [x] **Complete array lists.** [The dense example](examples/dense.plek) shows each weight row in source order. E0145 reports the first missing or extra element.

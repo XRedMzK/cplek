@@ -1,0 +1,68 @@
+[package cstr]
+#import from [standard] *
+
+enum CStrIssue { InteriorNul, Capacity }
+record CStrError { kind: CStrIssue, offset: i32, required: i64, available: i32 }
+
+// Count bytes, including exactly one trailing NUL. Error offsets count
+// Unicode scalars, as in code_at and the checked formatting module.
+fn cstr_size(text: str) -> i64 or CStrError {
+    let n: i64 = 1
+    for i in 0..str_len(text) {
+        let c = code_at(text, i)
+        if c == 0 {
+            return Err(CStrError { kind: CStrIssue.InteriorNul, offset: i, required: -1, available: -1 })
+        }
+        n += 1
+        if c >= 0x80 { n += 1 }
+        if c >= 0x800 { n += 1 }
+        if c >= 0x10000 { n += 1 }
+    }
+    return Ok(n)
+}
+
+private fn continuation(c: i32) -> u8 {
+    return u8((c & 0x3f) | 0x80)
+}
+
+// A str already contains valid scalars. Validate the entire input and
+// capacity before writing a single byte into the caller's view.
+fn cstr_into(out: mut view u8, text: str) -> i32 or CStrError {
+    switch cstr_size(text) {
+        case Err(e) { return Err(e) }
+        case Ok(n) {
+            if n > i64(len(out)) {
+                return Err(CStrError { kind: CStrIssue.Capacity, offset: str_len(text),
+                    required: n, available: len(out) })
+            }
+        }
+    }
+    let pos = 0
+    for i in 0..str_len(text) {
+        let c = code_at(text, i)
+        if c < 0x80 {
+            out[pos] = u8(c)
+            pos += 1
+            continue
+        }
+        if c < 0x800 {
+            out[pos] = u8((c >> 6) | 0xc0)
+            pos += 1
+        } else {
+            if c < 0x10000 {
+                out[pos] = u8((c >> 12) | 0xe0)
+                pos += 1
+            } else {
+                out[pos] = u8((c >> 18) | 0xf0)
+                out[pos + 1] = continuation(c >> 12)
+                pos += 2
+            }
+            out[pos] = continuation(c >> 6)
+            pos += 1
+        }
+        out[pos] = continuation(c)
+        pos += 1
+    }
+    out[pos] = 0
+    return Ok(pos + 1)
+}

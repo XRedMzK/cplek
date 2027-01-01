@@ -71,7 +71,7 @@ fn driver_tests() {
     argument("./plekc")
     argument("--version")
     run("empty", 0)
-    expect_file("out", "plekc 0.18.0 (Linux x86-64)\n")
+    expect_file("out", "plekc 0.19.0 (Linux x86-64)\n")
     argument("./plekc")
     argument("--help")
     run("empty", 0)

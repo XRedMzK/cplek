@@ -1,0 +1,20 @@
+#import from [standard] *
+#import from "../lib/cstr.plek" *
+
+extern "libc.so.6" fn strlen(value: ptr<const u8>) -> u64
+
+fn main() {
+    let text = "C| λ🦀"
+    let buffer: u8[16] = 0xff
+    switch cstr_into(mut buffer, text) {
+        case Ok(n) {
+            print(str_len(text))
+            print(n)
+            unsafe { print(strlen(&buffer)) }
+        }
+        case Err(e) {
+            print(e.offset)
+            exit_process(1)
+        }
+    }
+}

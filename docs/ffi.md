@@ -25,9 +25,34 @@ The [complete example](../examples/ffi.plek) also clears two bytes in an array. 
 
 A typical module makes `extern` private and publishes a wrapper with checked lengths and explicit effects. [API snapshots](api.md) include a public declaration's library and signature.
 
+## NUL-terminated UTF-8
+
+[The native cstr module](../lib/cstr.plek) encodes a `str` into a caller-owned `mut view u8`. The module needs no foreign library. Run `./plekc run examples/cstr.plek` to compare the result with glibc.
+
+```c
+#import from [standard] *
+#import from "../lib/cstr.plek" *
+
+fn main() {
+    let buffer: u8[16] = 0xff
+    switch cstr_into(mut buffer, "C| λ🦀") {
+        case Ok(n) { print(n) }
+        case Err(e) { print(e.offset) }
+    }
+}
+```
+
+- `str_len("C| λ🦀")` counts five Unicode scalars. [UTF-8](https://www.rfc-editor.org/rfc/rfc3629#section-3) uses nine bytes for these scalars. [`strlen`](https://man7.org/linux/man-pages/man3/strlen.3.html) returns nine. The buffer must hold ten bytes including the final zero.
+- `cstr_size(text)` returns `i64 or CStrError` with the required capacity **including** the terminator. `cstr_into(mut out, text)` returns `i32 or CStrError` with the number of bytes written, also including the terminator. An empty string takes one byte.
+- Both functions reject the first U+0000 inside the input with `CStrIssue.InteriorNul`. The zero-based scalar `offset` identifies the input character. The `required` and `available` fields are both `-1`. This check takes precedence over capacity.
+- A `CStrIssue.Capacity` error gives `required` and `available` in bytes and `offset` at the end of the input in scalars. Every error leaves the destination unchanged. Success leaves bytes beyond the terminator untouched.
+- The module allocates no heap storage and retains no references. Keep the buffer live for the complete foreign call. The native pointer checks cannot prevent a foreign function from retaining an address after return.
+
+Run `make test-cstr` for every Unicode scalar. [The suite](../tests/cstr_tests.plek) decodes the bytes independently and checks for overlong encodings. It splits the scalar range across two processes so generated inputs fit in the `text_from` arena. Both default and D2 builds use a 1 MiB stack.
+
 ## Variadic imports
 
-Place a bare `...` last in an `extern` declaration. The [example](../examples/ffi-variadic.plek) calls [`snprintf`](https://man7.org/linux/man-pages/man3/snprintf.3.html) with a fixed, zero-terminated ASCII format, checks the returned length and prints `-7 1.25 42`. Try `./plekc run examples/ffi-variadic.plek` on glibc.
+Place a bare `...` last in an `extern` declaration. The [example](../examples/ffi-variadic.plek) calls [`snprintf`](https://man7.org/linux/man-pages/man3/snprintf.3.html) with a fixed ASCII format encoded by `cstr_into`, checks the returned length and prints `-7 1.25 42`. Try `./plekc run examples/ffi-variadic.plek` on glibc.
 
 ```c
 extern "libc.so.6" fn snprintf(out: ptr<u8>, capacity: u64, format: ptr<const u8>, ...) -> i32

@@ -378,6 +378,12 @@ private fn variadic_abi() {
         run("empty", 0)
         expect_file("out", "-7 1.25 42\n")
         expect_file("err", "")
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/cstr.plek")
+        run("empty", 0)
+        expect_file("out", "5\n10\n9\n")
+        expect_file("err", "")
     }
     argument("./plekc")
     argument("api")

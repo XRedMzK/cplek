@@ -1,0 +1,145 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from "../lib/cstr.plek" *
+
+private fn boundary(text: str, expected: view u8) {
+    switch cstr_size(text) {
+        case Ok(n) { check(n == i64(len(expected)), "byte count includes terminator") }
+        case Err(_) { fail("unexpected sizing error") }
+    }
+    let out: u8[40] = 0xff
+    for limit in 0..len(expected) + 2 {
+        switch cstr_into(mut out[1..limit + 1], text) {
+            case Ok(n) {
+                check(limit >= len(expected) && n == len(expected), "exact fit or extra space")
+                for i in 0..n { check(out[i + 1] == expected[i], "UTF-8 byte") }
+            }
+            case Err(e) {
+                check(limit < len(expected) && e.kind == CStrIssue.Capacity, "short buffer")
+                check(e.required == i64(len(expected)) && e.available == limit, "capacity facts")
+                check(e.offset == str_len(text), "end offset counts scalars")
+            }
+        }
+        for i in 0..len(out) {
+            if limit < len(expected) || i == 0 || i > len(expected) {
+                check(out[i] == 255, "guard or untouched destination")
+            }
+            out[i] = 255
+        }
+    }
+}
+
+private fn boundaries() {
+    begin("empty, multibyte and boundary scalars on every capacity")
+    let zero: u8[1] = {0}
+    boundary("", zero)
+    let mixed: u8[10] = {67, 124, 32, 0xce, 0xbb, 0xf0, 0x9f, 0xa6, 0x80, 0}
+    boundary("C| λ🦀", mixed)
+    let codes: i32[10] = {1, 0x7f, 0x80, 0x7ff, 0x800, 0xd7ff, 0xe000, 0xffff, 0x10000, 0x10ffff}
+    let expected: u8[27] = {
+        1, 0x7f, 0xc2, 0x80, 0xdf, 0xbf, 0xe0, 0xa0, 0x80,
+        0xed, 0x9f, 0xbf, 0xee, 0x80, 0x80, 0xef, 0xbf, 0xbf,
+        0xf0, 0x90, 0x80, 0x80, 0xf4, 0x8f, 0xbf, 0xbf, 0,
+    }
+    boundary(text_from(codes), expected)
+}
+
+private fn check_nul(e: CStrError, at: i32) {
+    check(e.kind == CStrIssue.InteriorNul && e.offset == at, "first NUL scalar")
+    check(e.required == -1 && e.available == -1, "invalid input has no required size")
+}
+
+private fn interior_nuls() {
+    begin("embedded NUL before any write, even on a short buffer")
+    for pos in 0..5 {
+        let codes: i32[5] = {0x10ffff, 65, 0xe000, 0x80, 0}
+        codes[pos] = 0
+        let text = text_from(codes)
+        switch cstr_size(text) {
+            case Ok(_) { fail("measured a string with interior NUL") }
+            case Err(e) { check_nul(e, pos) }
+        }
+        let out: u8[24] = 0x55
+        for limit in 0..len(out) + 1 {
+            switch cstr_into(mut out[0..limit], text) {
+                case Ok(_) { fail("wrote an invalid string") }
+                case Err(e) { check_nul(e, pos) }
+            }
+            for j in 0..len(out) { check(out[j] == 0x55, "partial output") }
+        }
+    }
+}
+
+// Decode independently by lead-byte class and base-64 accumulation.
+// A matching value alone would miss overlong forms. Check minimality too.
+private fn verify(codes: view i32, encoded_text: view u8) {
+    let pos = 0
+    for i in 0..len(codes) {
+        let first = i32(encoded_text[pos])
+        pos += 1
+        let extra = 0
+        let scalar = first
+        let minimum = 1
+        if first >= 128 {
+            check(first >= 194 && first <= 244, "UTF-8 lead byte")
+            if first < 224 {
+                scalar -= 192
+                minimum = 128
+                extra = 1
+            } else {
+                if first < 240 {
+                    scalar -= 224
+                    minimum = 2048
+                    extra = 2
+                } else {
+                    scalar -= 240
+                    minimum = 65536
+                    extra = 3
+                }
+            }
+        }
+        for j in 0..extra {
+            let tail = i32(encoded_text[pos])
+            check(tail >= 128 && tail <= 191, "UTF-8 continuation")
+            scalar = scalar * 64 + tail - 128
+            pos += 1
+        }
+        check(scalar >= minimum && scalar == codes[i], "minimal round trip")
+    }
+    check(pos + 1 == len(encoded_text) && encoded_text[pos] == 0, "one trailing NUL")
+}
+
+private fn range_test(start: i32, end: i32) {
+    let codes: i32[512] = 0
+    let out: u8[2049] = 0xff
+    let cursor = start
+    while cursor < end {
+        let n = 0
+        while cursor < end && n < len(codes) {
+            codes[n] = cursor
+            cursor += 1
+            n += 1
+        }
+        let text = text_from(codes[0..n])
+        switch cstr_into(mut out, text) {
+            case Ok(written) { verify(codes[0..n], out[0..written]) }
+            case Err(_) { fail("valid scalar rejected") }
+        }
+    }
+}
+
+// Two processes keep each text_from arena below its 8 MiB limit.
+fn main() {
+    if arg_count() == 1 {
+        boundaries()
+        interior_nuls()
+        begin("Unicode scalars below U+90000 excluding NUL and surrogates")
+        range_test(1, 0xd800)
+        range_test(0xe000, 0x90000)
+    } else {
+        begin("Unicode scalars from U+90000 through U+10FFFF")
+        range_test(0x90000, 0x110000)
+    }
+    done()
+}

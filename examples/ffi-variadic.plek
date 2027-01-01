@@ -1,12 +1,14 @@
 #import from [standard] *
+#import from "../lib/cstr.plek" *
 
 extern "libc.so.6" fn snprintf(out: ptr<u8>, capacity: u64, format: ptr<const u8>, ...) -> i32
 
 fn main() {
-    // A fixed ASCII format with room for its terminating zero.
-    let pattern = "%d %.2f %u"
     let format: u8[16] = 0
-    for i in 0..str_len(pattern) { format[i] = u8(code_at(pattern, i)) }
+    switch cstr_into(mut format, "%d %.2f %u") {
+        case Ok(_) {}
+        case Err(_) { exit_process(1) }
+    }
     let out: u8[64] = 0
     let written = 0
     unsafe {

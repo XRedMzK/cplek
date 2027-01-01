@@ -48,7 +48,7 @@ jobs:
         run: |
           make check-api
           if [[ "${{ github.event_name }}" == pull_request ]]; then
-            for module in text decimal input sort vector format; do
+            for module in text decimal input sort vector format cstr; do
               snapshot="api/$module.api"
               if ! git cat-file -e "HEAD^1:$snapshot" 2>/dev/null; then
                 echo "::notice file=$snapshot::New public API snapshot."
