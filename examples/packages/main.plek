@@ -1,0 +1,9 @@
+#import from [colors] *
+#import from <st-io> *
+
+fn main() {
+    let red: u8 = 250
+    let green: u8 = 10
+    let total: @channel_sum = red + green
+    print(total)
+}

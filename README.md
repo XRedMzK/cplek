@@ -107,7 +107,17 @@ The core supports functions and numeric computation without imports. Select indi
 | `#import from <st-numeric> *` | `@int` backed by `i32`, `@float` by `fp32`, and `@double` by `fp64` |
 | `#import from [standard] *` | All four modules |
 
-For a local `#import from [colors] *`, place `colors.plek` beside the main source file. Start it with `[package colors]`, followed by imports and `object` definitions. Cyclic imports and name conflicts are errors.
+#### Run a local package
+
+[main.plek](examples/packages/main.plek) imports `[colors]` from the neighboring [colors.plek](examples/packages/colors.plek) and uses `<st-io>` for printing. The package defines `@channel_sum` with `u16` storage and a direct conversion from `u8`. This lets the compiler widen both color channels before adding them.
+
+```sh
+./plekc run examples/packages/main.plek
+```
+
+The program prints `260` for `250 + 10`. The compiler looks for `colors.plek` beside the main source file, even when you run the command from another directory with an absolute path. Start the package file with `[package colors]`, followed by imports and `object` definitions. Cyclic imports and name conflicts are errors.
+
+#### Custom operators
 
 [Pixel arithmetic](examples/pixel.plek) defines an `@pixel` backed by `u8`, a checked conversion from `u16` and a custom `operator +` using `saturating_add`. An implicit integer conversion requires the entire source range to fit. A checked conversion validates each value. The compiler considers direct rules only. Two valid directions without an explicit target object produce `E0108`.
 

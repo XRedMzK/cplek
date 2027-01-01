@@ -1,0 +1,6 @@
+[package colors]
+
+object @channel_sum {
+    storage: u16
+    convert u8 -> implicit
+}
