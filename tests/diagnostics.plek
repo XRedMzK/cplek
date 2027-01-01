@@ -1,3 +1,9 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+
 fn replace(path: str, before: str, after: str) {
     load(path)
     let index = find(before)

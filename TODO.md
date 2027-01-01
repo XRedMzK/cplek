@@ -184,9 +184,10 @@ def process(data, limit=100, *, strict=True):
 
 - [ ] **Byte strings and UTF-8.** Both the emitter and the test harness implement a scalar-to-UTF-8 loop. A shared text writer and a byte-slice type would make file output and binary comparisons shorter.
 - [ ] **Process arguments.** Calls to `argument` accumulate process-wide state until `execute`. Passing a list directly would make the ownership and lifetime of the arguments clear.
-- [ ] **Test imports.** The Makefile concatenates the helper source and the suite because the standalone compiler cannot import a library of ordinary functions yet. Support source-relative modules without introducing path-dependent output. See [#58](https://github.com/XRedMzK/cplek/issues/58).
+- [x] **Test imports.** All three test runners build directly from their entry files using [source modules](docs/modules.md). The compiler checks repeated imports, cycles and conflicting declarations. See [#58](https://github.com/XRedMzK/cplek/issues/58).
 - [ ] **Failure messages.** `check` can report a group and assertion number. Source-location intrinsics would let the runner identify the offending line even after another check is inserted.
 - [ ] **Embedded programs.** Multiline regression inputs in `tests/native.plek` require many newline and quote escapes. A raw string syntax with an explicit indentation rule would make compiler tests easier to review.
 - [x] **Native indexed assignment.** `count[id] += 1` evaluates the index exactly once and checks bounds before the right side.
-- [ ] **Diagnostics for the developer.** A duplicate name in the combined test executable reports a line in the combined file. Preserve the source filename and range when modules become available.
+- [x] **Diagnostics for the developer.** A duplicate imported name reports the files and ranges of both declarations. The lexer keeps a separate end position for each source.
+- [ ] **Choosing imported names.** The driver and the fixture writer each import a list of modules with `*`. Add explicit selections or qualified access so two libraries with the same exported name can coexist in one file.
 - [ ] **Test data and large numbers.** The diagnostic reader compares decimal representations of up to 256-bit results. Supporting wider integers and a shared JSON reader would reduce the amount of test-only code.

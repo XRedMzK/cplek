@@ -1,28 +1,19 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+#import from [diagnostics] *
+#import from [driver] *
+#import from [modules] *
+#import from [rejections] *
+
 // Standalone compiler tests. Each program is compiled in a new process.
 fn compile(compiler: str, src: str, binary: str) {
     argument(compiler)
     child(src, binary, true, 0)
     expect_file("err", "")
     elf(binary)
-}
-
-fn reject_file(path: str) {
-    argument("./stage3")
-    run(path, 1)
-    expect_file("out", "")
-    load("err")
-    contains("plekc-native line ")
-    contains(" - ")
-}
-
-fn reject(src: str) {
-    save("case.plek", src)
-    reject_file("case.plek")
-}
-
-fn must_reject(src: str, code: str) {
-    reject(src)
-    contains(code)
 }
 
 fn example(path: str, answer: str) {
@@ -417,15 +408,6 @@ fn ranges() {
     key[end] = old
 }
 
-fn cli_error(opt: str) {
-    argument("./plekc")
-    argument(opt)
-    run("empty", 2)
-    expect_file("out", "")
-    load("err")
-    contains("--help")
-}
-
 fn static_report(src: str, code: str) {
     save("case.plek", src)
     detailed_flags()
@@ -630,6 +612,7 @@ fn main() {
     ranges()
     cli_tests()
     driver_tests()
+    module_tests()
     runtime_arithmetic()
     bounds_reports()
     errors()

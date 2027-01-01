@@ -5,7 +5,41 @@
 // Source bytes -> tokens -> declarations -> checked code -> ELF.
 // Token 0 and symbol 0 are sentinels. Source and image offsets start at zero.
 
-var source: i32[262146] = 0
+// Each file owns an independent token interval and EOF, plus its imports.
+// Hold descriptors until output is safe, so aliases have one identity.
+record SourceUnit {
+    path: str
+    fd: i32
+    body: i32
+    end_token: i32
+    package_name: i32
+    complete: bool
+    io: i32
+    booleans: i32
+    strings: i32
+    system: i32
+}
+
+var units: SourceUnit[129] = SourceUnit {
+    path: "", fd: 0, body: 0, end_token: 0, package_name: 0, complete: false,
+    io: 0, booleans: 0, strings: 0, system: 0
+}
+var unit_count: i32 = 0
+var active_unit: i32 = 0
+var unit_of: i32[65538] = 0
+var dependency: i32[16641] = 0
+var unit_order: i32[128] = 0
+var loaded_units: i32 = 0
+var source_used: i32 = 0
+var stored_tokens: i32 = 0
+var hidden: i32[4097] = 0
+var name_group: i32[4097] = 0
+var import_slot: i32[4097] = 0
+var has_system: bool = false
+var file_input: bool = false
+var requested_path: str = ""
+
+var source: i32[262402] = 0
 var first: i32[65538] = 0
 var last: i32[65538] = 0
 var line_of: i32[65538] = 0
@@ -122,7 +156,10 @@ var cli_raw: i32[4096] = 0
 var cli_size: i32 = -1
 var cli_offset: i32 = 0
 
-fn source_name() -> str { return input_name }
+fn source_name(t: i32) -> str {
+    if unit_of[t] == 0 { return input_name }
+    return units[unit_of[t]].path
+}
 
 fn input_byte() -> i32 {
     if cli_size < 0 { return read_from(input_fd) }
@@ -254,6 +291,7 @@ fn options() {
     if command_mode != 2 && str_len(output_name) > 0 { usage_error("-o requires build") }
     if str_len(path) > 0 && !same_text(path, "-") {
         input_name = path
+        file_input = true
         input_fd = open_read(path)
         if input_fd < 0 { problem(0, "E0001", "SOURCE_OPEN_FAILED", "cannot open source file") }
     }
@@ -288,7 +326,10 @@ fn protect_source() {
     let existing = open_read(output_name)
     if existing == -2 { return }
     if existing < 0 { output_error(output_name, "cannot inspect output path") }
-    let aliases = same_handle(input_fd, existing)
+    let aliases = false
+    for u in 1..unit_count + 1 {
+        if same_handle(units[u].fd, existing) { aliases = true }
+    }
     close_file(existing)
     if aliases { output_error(output_name, "output refers to the source file") }
 }
@@ -301,7 +342,9 @@ fn deliver() {
         return
     }
     if command_mode == 2 { protect_source() }
-    if input_fd != 0 { close_file(input_fd) }
+    for u in 1..unit_count + 1 {
+        if units[u].fd != 0 { close_file(units[u].fd) }
+    }
     if command_mode >= 2 {
         let prefix = output_name
         if command_mode == 3 { prefix = "./" }
@@ -394,7 +437,7 @@ fn next_key(text: str) {
 
 fn json_position(t: i32) {
     key("file")
-    json_string(source_name())
+    json_string(source_name(t))
     next_key("line")
     decimal(line_of[t])
     next_key("column")
@@ -688,7 +731,13 @@ fn arithmetic_details() {
 fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str) {
     embedding = 0
     if diagnostic_level < 0 {
-        message("plekc-native line ")
+        if file_input {
+            let path = source_name(t)
+            for i in 0..str_len(path) { utf8(code_at(path, i)) }
+            message(" line ")
+        } else {
+            message("plekc-native line ")
+        }
         decimal(line_of[t])
         message(", column ")
         decimal(column_of[t])
@@ -714,8 +763,17 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 message(received)
             }
         }
+        if str_len(requested_path) != 0 {
+            message(" ")
+            json_string(requested_path)
+        }
         if previous_name != 0 {
-            message(", first declared at line ")
+            message(", first declared at ")
+            if unit_of[previous_name] != unit_of[t] {
+                json_string(source_name(previous_name))
+                message(" ")
+            }
+            message("line ")
             decimal(line_of[previous_name])
             message(", column ")
             decimal(column_of[previous_name])
@@ -732,6 +790,10 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             if field_problem != 0 {
                 next_key("field")
                 token_text(field_problem)
+            }
+            if str_len(requested_path) != 0 {
+                next_key("module")
+                json_string(requested_path)
             }
             if previous_name != 0 {
                 next_key("previous_declaration")
@@ -923,15 +985,17 @@ fn punctuation(c: i32) -> bool {
 }
 
 fn scan() {
-    let n = 0
+    tokens = stored_tokens
+    let start = tokens + 1
+    let n = source_used
     let row = 1
-    let row_start = 0
+    let row_start = source_used
     let c = input_byte()
     line_of[0] = 1
     column_of[0] = 1
     let initial = true
     while c != -1 {
-        if n >= 262144 { limit("source exceeds 262144 scalars") }
+        if n - 2 * (active_unit - 1) >= 262144 { problem(0, "E0305", "UNSUPPORTED_NATIVE", "source exceeds 262144 scalars") }
         if c == 0 { invalid_source("NUL in source") }
         let value = scalar(c)
         let skip = false
@@ -951,7 +1015,7 @@ fn scan() {
     }
 
     // Two zero slots after the input make single-byte lookahead safe.
-    let i = 0
+    let i = source_used
     while i < n {
         c = source[i]
         if space(c) {
@@ -964,6 +1028,7 @@ fn scan() {
             if comment(c, source[i + 1]) {
                 while comment_byte(source[i]) { i = i + 1 }
             } else {
+                unit_of[tokens + 1] = active_unit
                 if tokens >= 65536 {
                     pos = tokens + 1
                     line_of[pos] = row
@@ -1015,11 +1080,14 @@ fn scan() {
             }
         }
     }
+    unit_of[tokens + 1] = active_unit
     first[tokens + 1] = n
     last[tokens + 1] = n
     line_of[tokens + 1] = row
     column_of[tokens + 1] = n - row_start + 1
-    pos = 1
+    pos = start
+    source_used = n + 2
+    stored_tokens = tokens + 1
 }
 
 fn matches(t: i32, text: str) -> bool {
@@ -1766,21 +1834,21 @@ fn access(id: i32, store: bool) {
 
 fn utf8(c: i32) {
     if c < 128 {
-        byte(c)
+        diagnostic_byte(c)
         return
     }
     if c < 2048 {
-        byte(192 + c / 64)
+        diagnostic_byte(192 + c / 64)
     } else {
         if c < 65536 {
-            byte(224 + c / 4096)
+            diagnostic_byte(224 + c / 4096)
         } else {
-            byte(240 + c / 262144)
-            byte(128 + c / 4096 % 64)
+            diagnostic_byte(240 + c / 262144)
+            diagnostic_byte(128 + c / 4096 % 64)
         }
-        byte(128 + c / 64 % 64)
+        diagnostic_byte(128 + c / 64 % 64)
     }
-    byte(128 + c % 64)
+    diagnostic_byte(128 + c % 64)
 }
 
 // A scalar table supports O(1) indexing. Programs that print text also
@@ -1799,10 +1867,12 @@ fn emit_string(t: i32) {
     if text_output != 0 {
         let size = hole()
         i = 0
+        embedding = 1
         while i < n {
             utf8(source[first[t] + 1 + i])
             i = i + 1
         }
+        embedding = 0
         patch(size, pc - size - 4)
         byte(0)
     }
@@ -1876,7 +1946,7 @@ fn same(a: i32, b: i32) -> bool {
 fn find(t: i32) -> i32 {
     let id = symbols
     while id > 0 {
-        if same(t, names[id]) { return id }
+        if same(t, names[id]) && visible(id) { return id }
         id = id - 1
     }
     return 0
@@ -1896,6 +1966,7 @@ fn bind(t: i32, kind: i32) -> i32 {
     }
     if symbols >= 4096 { limit("symbol limit") }
     symbols = symbols + 1
+    hidden[symbols] = 0
     fixed[symbols] = 0
     has_fact[symbols] = 0
     lengths[symbols] = 0
@@ -2365,6 +2436,7 @@ fn signature() {
     arity[id] = arguments - arg_start[id]
     if eat("->") { types[id] = read_type() }
     if matches(t, "main") {
+        if active_unit != 1 { problem(t, "E0111", "INVALID_MAIN", "imported module cannot define main") }
         if types[id] != 0 { problem(t, "E0111", "INVALID_MAIN", "main must return void") }
         if arity[id] != 0 { problem(t, "E0111", "INVALID_MAIN", "main cannot take arguments") }
         entry = id
@@ -2410,36 +2482,204 @@ fn import_module() {
     expect(">")
 }
 
-fn declarations() {
+fn select_unit(u: i32) {
+    active_unit = u
+    input_name = units[u].path
+    input_fd = units[u].fd
+    tokens = units[u].end_token
+    io_module = units[u].io
+    bool_module = units[u].booleans
+    string_module = units[u].strings
+    system_module = units[u].system
+}
+
+fn save_imports(u: i32) {
+    units[u].io = io_module
+    units[u].booleans = bool_module
+    units[u].strings = string_module
+    units[u].system = system_module
+    if system_module != 0 { has_system = true }
+}
+
+fn module_path(t: i32, sibling: bool) -> str {
+    if !file_input { problem(t, "E0033", "SOURCE_PATH_REQUIRED", "local imports need a source file") }
+    let chars: i32[4096] = 0
+    let n = str_len(input_name)
+    while n > 0 && code_at(input_name, n - 1) != 47 { n -= 1 }
+    for i in 0..n { chars[i] = code_at(input_name, i) }
+    let start = first[t]
+    let end = last[t]
+    if !sibling {
+        start += 1
+        end -= 1
+        if start >= end || source[start] == 47 {
+            problem(t, "E0034", "INVALID_MODULE_PATH", "expected a relative .plek path")
+        }
+    }
+    let ext = ".plek"
+    let suffix = 0
+    if sibling { suffix = str_len(ext) }
+    if n + end - start + suffix > len(chars) { limit("module path exceeds 4096 scalars") }
+    for i in start..end {
+        if source[i] == 0 { problem(t, "E0034", "INVALID_MODULE_PATH", "NUL in module path") }
+        chars[n] = source[i]
+        n += 1
+    }
+    if sibling {
+        for i in 0..suffix {
+            chars[n] = code_at(ext, i)
+            n += 1
+        }
+    } else {
+        for i in 0..str_len(ext) {
+            if end - start <= str_len(ext) || chars[n - str_len(ext) + i] != code_at(ext, i) {
+                problem(t, "E0034", "INVALID_MODULE_PATH", "expected a relative .plek path")
+            }
+        }
+    }
+    return text_from(chars[0..n])
+}
+
+fn load_import(parent: i32, t: i32, sibling: bool) {
+    let path = module_path(t, sibling)
+    let fd = open_read(path)
+    if fd < 0 {
+        requested_path = path
+        problem(t, "E0031", "UNKNOWN_MODULE", "cannot open imported module")
+    }
+    let next = pos
+    save_imports(parent)
+    let child = load_unit(path, fd, t)
+    select_unit(parent)
+    pos = next
+    let declared = units[child].package_name
+    if sibling && declared != 0 && !same(t, declared) {
+        previous_name = declared
+        problem(t, "E0035", "PACKAGE_MISMATCH", "package name does not match import")
+    }
+    dependency[parent * 129 + child] = t
+}
+
+// Visit each source before its importer. A second edge to a completed unit
+// shares its declarations. A second edge to a visiting unit is a cycle.
+fn load_unit(path: str, fd: i32, site: i32) -> i32 {
+    for u in 1..unit_count + 1 {
+        if same_handle(fd, units[u].fd) {
+            close_file(fd)
+            if !units[u].complete {
+                requested_path = units[u].path
+                problem(site, "E0030", "IMPORT_CYCLE", "cyclic module import")
+            }
+            return u
+        }
+    }
+    if unit_count == 128 || stored_tokens >= 65536 {
+        problem(site, "E0305", "UNSUPPORTED_NATIVE", "module or token limit")
+    }
+    unit_count += 1
+    let u = unit_count
+    units[u].path = path
+    units[u].fd = fd
+    select_unit(u)
+    scan()
+    units[u].end_token = tokens
+    if eat("[") {
+        expect("package")
+        units[u].package_name = identifier()
+        expect("]")
+        end_line()
+    }
     while eat("#") {
         if last[pos - 1] != first[pos] { syntax("#import") }
         expect("import")
         expect("from")
-        if eat("[") {
-            expect("standard")
+        let local = 0
+        let sibling = eat("[")
+        if sibling {
+            if eat("standard") {
+                io_module = 1
+                bool_module = 1
+                string_module = 1
+            } else {
+                local = identifier()
+            }
             expect("]")
-            io_module = 1
-            bool_module = 1
-            string_module = 1
         } else {
-            import_module()
+            if source[first[pos]] == 34 {
+                local = pos
+                pos += 1
+            } else {
+                import_module()
+            }
         }
         expect("*")
         end_line()
+        if local != 0 { load_import(u, local, sibling) }
     }
+    save_imports(u)
+    units[u].body = pos
+    units[u].complete = true
+    unit_order[loaded_units] = u
+    loaded_units += 1
+    return u
+}
 
-    if system_module != 0 { system_start() }
+fn visible(id: i32) -> bool {
+    let owner = unit_of[names[id]]
+    if owner == active_unit { return true }
+    return hidden[id] == 0 && dependency[active_unit * 129 + owner] != 0
+}
+
+// Give equal exported names the same representative once. Each consumer
+// can then check its wildcard imports with a single pass over the symbols.
+fn register_export(id: i32) {
+    name_group[id] = id
+    for earlier in 1..id {
+        if hidden[earlier] == 0 && same(names[id], names[earlier]) {
+            name_group[id] = name_group[earlier]
+            return
+        }
+    }
+}
+
+fn check_imports() {
+    for id in 1..symbols + 1 { import_slot[id] = 0 }
+    for id in 1..symbols + 1 {
+        if !visible(id) { continue }
+        let index = name_group[id]
+        let earlier = import_slot[index]
+        if earlier != 0 {
+            previous_name = names[earlier]
+            problem(names[id], "E0103", "DUPLICATE_NAME", "conflicting imported names")
+        }
+        if system_module != 0 && system_name(names[id]) != 0 {
+            problem(names[id], "E0103", "DUPLICATE_NAME", "import conflicts with st-system")
+        }
+        import_slot[index] = id
+    }
+}
+
+fn declarations() {
+    if has_system { system_start() }
     if dynamic_text != 0 { global_bytes = 8389120 }
-    while pos <= tokens {
-        if eat("fn") {
-            signature()
-        } else {
-            if eat("record") {
-                record_declaration()
+    for order in 0..loaded_units {
+        let u = unit_order[order]
+        select_unit(u)
+        pos = units[u].body
+        check_imports()
+        while pos <= tokens {
+            let restricted = eat("private")
+            if eat("fn") {
+                signature()
             } else {
-                expect("var")
-                global_binding()
+                if eat("record") {
+                    record_declaration()
+                } else {
+                    expect("var")
+                    global_binding()
+                }
             }
+            if restricted { hidden[symbols] = 1 } else { register_export(symbols) }
         }
     }
     if entry == 0 { problem(pos, "E0111", "MISSING_MAIN", "missing main") }
@@ -2773,7 +3013,7 @@ fn check_global_loan(t: i32) {
 
 fn check_loans() {
     let i = 1
-    while i <= tokens {
+    while i < stored_tokens {
         if loan_target[i] != 0 { check_global_loan(i) }
         i = i + 1
     }
@@ -3649,6 +3889,7 @@ fn block() -> bool {
 }
 
 fn compile_function(id: i32) {
+    select_unit(unit_of[names[id]])
     pos = bodies[id]
     locations[id] = pc
     current = id
@@ -3701,7 +3942,8 @@ fn compile_function(id: i32) {
 
 fn main() {
     options()
-    scan()
+    let root_unit = load_unit(input_name, input_fd, 0)
+    select_unit(root_unit)
     begin_image()
     declarations()
     let id = 1
