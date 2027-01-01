@@ -60,7 +60,33 @@ fn unsupported(text: str) {
     expect_file("artifact", "old")
 }
 
+fn depth_failure(path: str, backend: str, level: str) {
+    cli("run", path)
+    argument(backend)
+    argument("--format=json")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report(level)
+    expect("code", "E0205")
+    expect("error", "CALL_DEPTH_EXCEEDED")
+    expect("file", path)
+    expect("line", "2")
+    expect("column", "4")
+}
+
+fn call_depth(backend: str, level: str) {
+    cli("run", "programs/depth.plek")
+    argument(backend)
+    success()
+    expect_file("out", "510\n")
+    depth_failure("programs/endless.plek", backend, level)
+    depth_failure("programs/mutual.plek", backend, level)
+}
+
 fn backend_tests() {
+    begin("call depth reports a function location without a signal")
+    call_depth("--backend=c", "D1")
+    call_depth("--backend=native", "D0")
     begin("native ELF and full backend agree")
     range_input()
     cli("run", "programs/streams.plek")
