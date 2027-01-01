@@ -1,6 +1,6 @@
 # Bootstrapping on Linux x86-64
 
-The standalone compiler [`plekc-native`](../bootstrap/plekc.plek) is written in C Plek. It compiles its own source and other programs in the same subset. Each invocation reads one source file from stdin and writes a complete executable to stdout. Compile errors go to stderr with a line number and return status 1 before any executable bytes are written. Redirect stdout to a fresh file.
+The standalone compiler [`plekc-native`](../bootstrap/plekc.plek) is written in C Plek. It compiles its own source and other programs in the same subset. Each invocation reads one source file from stdin and writes a complete executable to stdout. Compile errors go to stderr with a stable code, line and Unicode scalar column. They return status 1 before any executable bytes are written. Redirect stdout to a fresh file.
 
 ## Start with the release binary
 

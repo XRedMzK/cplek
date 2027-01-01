@@ -162,8 +162,8 @@ fn language_tests() {
     program("#import from [standard] *\nfn main() { let z = 0\nwhile z < 1 { z += 1 }\nprint(1 / z) }", "1\n")
     program("#import from [standard] *\nfn one(n:i32) -> i32 { return n + 1 }\nfn main() { print(1 / one(0)) }", "1\n")
     program("#import from [standard] *\nfn main() { let n:u32 = 2147483647 + 1\nn -= 1\nn *= 2\nprint(n)\nprint(-2147483648 % -1) }", "4294967294\n0\n")
-    trap("#import from [standard] *\nvar a:i32[2] = 0\nfn side() -> i32 { print(1)\nreturn 2 }\nfn main() { a[-1] = side() }", "E0204\n")
-    trap("var a:i32[2] = 0\nfn main() { let x = a[2] }", "E0204\n")
+    trap("#import from [standard] *\nvar a:i32[2] = 0\nvar n:i32 = -1\nfn side() -> i32 { print(1)\nreturn 2 }\nfn main() { a[n] = side() }", "E0204\n")
+    trap("var a:i32[2] = 0\nvar n:i32 = 2\nfn main() { let x = a[n] }", "E0204\n")
     trap("#import from [standard] *\nfn main() { print(code_at(\"x\", 1)) }", "E0204\n")
     trap("#import from [standard] *\nfn main() { write_byte(256) }", "E0201\n")
 }
@@ -249,6 +249,62 @@ fn logic_tests() {
     reject("fn main() { let x = !true }")
 }
 
+fn located(src: str, code: str, row: str, column: str, end: str) {
+    save("case.plek", src)
+    argument("./reporter")
+    run("case.plek", 1)
+    expect_file("out", "")
+    check_report("D1")
+    expect("code", code)
+    expect("file", "<stdin>")
+    position(report, row, column)
+    expect("end_line", row)
+    expect("end_column", end)
+}
+
+fn ranges() {
+    init_schema()
+    begin("native D1 ranges and related declarations")
+    replace("bootstrap/plekc.plek", "diagnostic_level: i32 = -1", "diagnostic_level: i32 = 1")
+    compile("./stage3", "changed.plek", "reporter")
+    located("fn main() {\n\tlet x = missing\n}", "E0104", "2", "10", "17")
+    expect("error", "UNKNOWN_VARIABLE")
+    located("fn main() {\r\n    let n: u8 = 2_56\r\n}\r\n", "E0201", "2", "17", "21")
+    located("fn main() {", "E0010", "1", "12", "12")
+    expect("expected", "}")
+    expect("received", "<eof>")
+    located("fn main() {\r\n", "E0010", "2", "1", "1")
+    located("#import from <st-string> *\nfn main() {\n    let b = \"🚀\" == \"x\"\n}", "E0113", "3", "17", "19")
+    located("#import from [standard] *\nfn main() {\nlet n:i32 = \"a\\n🌱\"\n}", "E0102", "3", "13", "19")
+    expect("expected", "i32")
+    expect("received", "str")
+    located("fn main() {\nlet n = 1\nlet n = 2\n}", "E0103", "3", "5", "6")
+    let first = field(report, "previous_declaration")
+    position(first, "2", "5")
+    expect_field(first, "end_column", "6")
+    located("fn main() {\nlet n = 1__2\n}", "E0004", "2", "10", "11")
+    located("fn main() {\nlet n = \"a\\q\"\n}", "E0003", "2", "11", "12")
+    located("fn main() {\nlet n = 1 / 0\n}", "E0202", "2", "11", "12")
+    located("fn main() {\nmissing()\n}", "E0105", "2", "1", "8")
+    located("fn main() {\n\t// 🐱\n\t🌱\n}", "E0008", "3", "2", "3")
+    located("﻿fn main() { let n = missing }", "E0104", "1", "21", "28")
+    begin("D0 omits explanations and preserves the same coordinates")
+    replace("bootstrap/plekc.plek", "diagnostic_level: i32 = -1", "diagnostic_level: i32 = 0")
+    compile("./stage3", "changed.plek", "compact")
+    argument("./compact")
+    run("case.plek", 1)
+    expect_file("out", "")
+    check_report("D0")
+    expect("code", "E0104")
+    position(report, "1", "21")
+    expect("end_column", "28")
+    let end = field(report, "end_line")
+    let old = key[end]
+    key[end] = 0
+    check(!validates(schema, report), "a range must include both end fields")
+    key[end] = old
+}
+
 fn errors() {
     begin("source errors produce no executable")
     reject("")
@@ -321,6 +377,7 @@ fn main() {
     constant_boundaries()
     language_tests()
     logic_tests()
+    ranges()
     errors()
     done()
 }

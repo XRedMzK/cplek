@@ -1,6 +1,19 @@
 // Both runners call this function. Their adapters verify the exit status,
 // empty output and error code with the appropriate front end.
 fn rejected_programs() {
+    begin("shared source, name, type and index diagnostics")
+    must_reject("fn main() {\nlet n = 1__2\n}", "E0004")
+    must_reject("fn main() { let s = \"bad\\q\" }", "E0003")
+    must_reject("fn main() { let n = 2; }", "E0008")
+    must_reject("fn main() {", "E0010")
+    must_reject("fn main() { let n:missing = 1 }", "E0101")
+    must_reject("fn main() { let x:u8 = 2\nlet y:i32 = x }", "E0102")
+    must_reject("fn main() { let x = 1\nlet x = 2 }", "E0103")
+    must_reject("fn main() { let x = unknown }", "E0104")
+    must_reject("fn main() { unknown() }", "E0105")
+    must_reject("fn main() { let const x = 1\nx = 2 }", "E0106")
+    must_reject("var a:i32[2] = 0\nfn main() { let x = a[2] }", "E0204")
+    must_reject("var a:i32[2] = 0\nfn main() { a[-1] = 1 }", "E0204")
     begin("compile-time arithmetic errors including dead code")
     must_reject("#import from [standard] *\nfn main() { let x = true || 1 / 0 == 0 }", "E0202")
     must_reject("#import from [standard] *\nfn main() { if false { let x: i32 = 1 / 0 }\nprint(1) }", "E0202")
