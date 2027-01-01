@@ -101,7 +101,7 @@ var arg_start: i32[4097] = 0
 var arity: i32[4097] = 0
 var arg_names: i32[8192] = 0
 var arg_types: i32[8192] = 0
-// Parameter modes: 0 value, 1/2 read/write view, 3/4 read/write pointer.
+// Parameter modes: 0 value, 1/2 read/write view, 3/4 read/write pointer, 5 callback.
 var arg_mode: i32[8192] = 0
 var arg_slot: i32[8192] = 0
 var arg_slots: i32[4097] = 0
@@ -114,6 +114,9 @@ var use_id: i32[65538] = 0
 var use_mode: i32[65538] = 0
 var next_use: i32[65538] = 0
 var first_edge: i32[4097] = 0
+// An external borrow can reach exactly the callbacks at that call site.
+var callback_head: i32[65538] = 0
+var callback_next: i32[65536] = 0
 var next_edge: i32[65536] = 0
 var visited: i32[4097] = 0
 var pending: i32[4097] = 0
@@ -251,7 +254,7 @@ fn options() {
         i += 1
         if str_len(opt) == 0 { usage_error("empty argument") }
         if same_text(opt, "--version") {
-            print("plekc 0.9.0 (Linux x86-64)")
+            print("plekc 0.10.0 (Linux x86-64)")
             exit_process(0)
         }
         if same_text(opt, "--help") || same_text(opt, "-h") {
@@ -849,6 +852,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 message(received)
             }
         }
+        if failed_callback != 0 { callback_types() }
         if str_len(requested_path) != 0 {
             message(" ")
             json_string(requested_path)
@@ -867,6 +871,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
     } else {
         error_prefix(t, code, tag, reason)
         if diagnostic_level > 0 {
+            if failed_callback != 0 { callback_types() }
             if str_len(expected) > 0 {
                 next_key("expected")
                 json_string(expected)
@@ -1368,7 +1373,7 @@ fn finish() {
     let i = 0
     while i < calls {
         let site = call_sites[i]
-        patch(site, locations[callees[i]] - site - 4)
+        if site != 0 { patch(site, locations[callees[i]] - site - 4) }
         i = i + 1
     }
 }
@@ -1955,14 +1960,25 @@ fn system_call(kind: i32, t: i32) -> i32 {
     return 0
 }
 
-fn emit_call(id: i32) {
+fn call_edge(id: i32, site: i32, foreign_call: i32) {
     if calls >= 65536 { limit("call limit") }
-    ins("e8")
-    call_sites[calls] = hole()
+    call_sites[calls] = site
     callees[calls] = id
     next_edge[calls] = first_edge[current]
     first_edge[current] = calls + 1
-    calls = calls + 1
+    if foreign_call != 0 {
+        callback_next[calls] = callback_head[foreign_call]
+        callback_head[foreign_call] = calls + 1
+    }
+    calls += 1
+}
+
+fn emit_call(id: i32) { emit_invocation(id, 0) }
+
+fn emit_invocation(id: i32, foreign_call: i32) {
+    ins("e8")
+    call_edge(id, hole(), foreign_call)
+
     let slots = arg_slots[id]
     if types[id] > record_base { slots += 1 }
     if slots > 0 {
@@ -2780,6 +2796,60 @@ fn import_function(id: i32, library: i32) {
     libraries += 1
 }
 
+record Parameter { kind: i32, mode: i32 }
+record Prototype { first_arg: i32, count: i32, result_kind: i32, end_token: i32 }
+var prototypes: Prototype[8192] = Prototype { first_arg: 0, count: 0, result_kind: 0, end_token: 0 }
+var parameter_pool: Parameter[8192] = Parameter { kind: 0, mode: 0 }
+var parameter_count: i32 = 0
+
+fn parameter_type() -> Parameter {
+    let mode = 0
+    if pointer_type() {
+        pos += 2
+        if eat("const") { mode = 3 } else { mode = 4 }
+        let kind = layout_type()
+        expect(">")
+        return Parameter { kind: kind, mode: mode }
+    }
+    if eat("mut") {
+        expect("view")
+        mode = 2
+    } else {
+        if eat("view") { mode = 1 }
+    }
+    return Parameter { kind: layout_type(), mode: mode }
+}
+
+// Callback types appear only in foreign parameter lists. Their own
+// parameters are unnamed and must also have a defined System V layout.
+fn callback_type(a: i32) {
+    arg_mode[a] = 5
+    prototypes[a].first_arg = parameter_count
+    expect("(")
+    if !at(")") {
+        let more = true
+        while more {
+            if parameter_count >= 8192 { limit("callback parameter limit") }
+            let t = pos
+            if at("fn") { foreign_error(t, "nested callbacks are unsupported") }
+            let param = parameter_type()
+            foreign_type(t, param.kind, param.mode)
+            parameter_pool[parameter_count] = param
+            parameter_count += 1
+            more = eat(",")
+        }
+    }
+    expect(")")
+    prototypes[a].count = parameter_count - prototypes[a].first_arg
+    if eat("->") {
+        let start = pos
+        let kind = layout_type()
+        foreign_type(start, kind, 0)
+        prototypes[a].result_kind = kind
+    }
+    prototypes[a].end_token = pos
+}
+
 fn signature(library: i32) {
     let t = identifier()
     let id = bind(t, 0)
@@ -2791,23 +2861,17 @@ fn signature(library: i32) {
             if arguments >= 8192 { limit("parameter limit") }
             arg_names[arguments] = identifier()
             expect(":")
-            if pointer_type() {
-                pos += 2
-                if eat("const") { arg_mode[arguments] = 3 } else { arg_mode[arguments] = 4 }
-                arg_types[arguments] = layout_type()
-                expect(">")
+            if eat("fn") {
+                if library == 0 { foreign_error(pos - 1, "callback parameters require an extern declaration") }
+                callback_type(arguments)
             } else {
-                if eat("mut") {
-                    expect("view")
-                    arg_mode[arguments] = 2
-                } else {
-                    if eat("view") { arg_mode[arguments] = 1 }
+                let param = parameter_type()
+                arg_mode[arguments] = param.mode
+                arg_types[arguments] = param.kind
+                if param.mode != 0 {
+                    arg_slots[id] += 1
+                    if diagnostic_level >= 2 { arg_slots[id] += 1 }
                 }
-                arg_types[arguments] = layout_type()
-            }
-            if arg_mode[arguments] != 0 {
-                arg_slots[id] = arg_slots[id] + 1
-                if diagnostic_level >= 2 { arg_slots[id] = arg_slots[id] + 1 }
             }
             arg_slots[id] = arg_slots[id] + 1
             arg_slot[arguments] = arg_slots[id]
@@ -3230,6 +3294,10 @@ fn api_snapshot() {
 fn declarations() {
     if has_system { system_start() }
     if dynamic_text != 0 { global_bytes = 8389120 }
+    if dynamic_image {
+        active_adapter = 268435456 + global_bytes
+        global_bytes += 8
+    }
     for order in 0..loaded_units {
         let u = unit_order[order]
         select_unit(u)
@@ -4219,9 +4287,23 @@ fn global_use(t: i32, id: i32, mode: i32) {
 // function with the loan token. This bounds the work list by symbol count.
 fn check_global_loan(t: i32) {
     let root = loan_target[t]
-    visited[root] = t
-    pending[0] = root
-    let n = 1
+    let n = 0
+    if root < 0 {
+        let edge = callback_head[-root]
+        while edge != 0 {
+            let dest = callees[edge - 1]
+            if visited[dest] != t {
+                visited[dest] = t
+                pending[n] = dest
+                n += 1
+            }
+            edge = callback_next[edge - 1]
+        }
+    } else {
+        visited[root] = t
+        pending[0] = root
+        n = 1
+    }
     while n > 0 {
         n = n - 1
         let id = pending[n]
@@ -4378,6 +4460,11 @@ fn call(t: i32) -> i32 {
     while i < arity[id] {
         if i > 0 { expect(",") }
         let a = arg_start[id] + i
+        if arg_mode[a] == 5 {
+            callback_argument(t, a)
+            i += 1
+            continue
+        }
         if arg_mode[a] == 0 {
             let wanted = arg_types[a]
             let start = pos
@@ -4392,7 +4479,9 @@ fn call(t: i32) -> i32 {
             ins("50")
         } else {
             if arg_mode[a] > 2 {
-                pointer_argument(id, arg_mode[a] - 2, arg_types[a])
+                let target = id
+                if bodies[id] < 0 { target = -t }
+                pointer_argument(target, arg_mode[a] - 2, arg_types[a])
             } else {
                 view_argument(id, arg_mode[a], arg_types[a])
             }
@@ -5274,7 +5363,12 @@ fn foreign_adapter(id: i32) {
     locations[id] = pc
     let stack_bytes = abi_classify(id)
     let result_size = abi_size(types[id], 0)
-    ins("554889e54883e4f0") // push rbp, mov rbp,rsp, and rsp,-16
+    ins("554889e541564157") // frame, saved r14 and r15
+    ins("ff3425")
+    word(active_adapter)
+    ins("48892c25")
+    word(active_adapter)
+    ins("4883e4f0") // align before reserving stack arguments
     if stack_bytes > 0 {
         ins("4881ec")
         word(stack_bytes)
@@ -5294,6 +5388,8 @@ fn foreign_adapter(id: i32) {
     }
     ins("ff1425") // call qword ptr [GOT slot]
     word(got_slot[id])
+    ins("4c8b5de84c891c25") // restore previous callback context
+    word(active_adapter)
     if types[id] > record_base {
         ins("488bbd")
         word(abi_result(id))
@@ -5306,6 +5402,126 @@ fn foreign_adapter(id: i32) {
         abi_scalar(types[id])
     }
     ins("c9c3")
+}
+
+// A synchronous callback enters while an outer adapter is active.
+// Foreign code may use the callee-saved registers for its own values.
+// Save those values and recover the real C Plek stack limits from the
+// outer adapter frame. A nested import temporarily replaces that frame.
+var active_adapter: i32 = 0
+var callback_entry: i32[4097] = 0
+
+fn callback_adapter(id: i32, foreign_call: i32) {
+    let stack_bytes = abi_classify(id)
+    let result_size = abi_size(types[id], 0)
+    ins("554889e5534154415541564157") // rbp, rbx, r12..r15
+    ins("4151415051525657") // spill r9..rdi, consecutive slots from rbp-88
+    ins("4c8b1c25")
+    word(active_adapter)
+    ins("4d85db")
+    stack_guard(names[id], 133, "E0212 INACTIVE_CALLBACK")
+    ins("4d8b73f84d8b7bf0") // r14 and r15 saved by foreign_adapter
+    ins("488d8424")
+    word(-8 * arg_slots[id] - 48)
+    ins("4c39f0")
+    stack_guard(names[id], 131, "E0206 STACK_LIMIT_EXCEEDED")
+    if types[id] > record_base {
+        if result_size > 16 {
+            ins("ff75a8") // hidden destination from rdi
+        } else {
+            ins("4883ec1054") // private result area and its address
+        }
+    }
+    for a in arg_start[id]..arg_start[id] + arity[id] {
+        let offset = 15 - abi_place[a]
+        if abi_place[a] >= 0 { offset = -88 + 8 * abi_place[a] }
+        if arg_mode[a] == 0 && arg_types[a] > record_base {
+            // Both the spilled registers and incoming stack arguments
+            // already hold private by-value copies.
+            local_address(offset)
+        } else {
+            ins("488b85")
+            word(offset)
+            if arg_mode[a] == 0 {
+                abi_scalar(arg_types[a])
+            } else {
+                // A pointer from the foreign caller promises one object.
+                ins("4885c0")
+                memory_guard(133, arg_names[a], arg_names[a], arg_types[a], 0, "E0207", "NULL_POINTER", "null callback argument")
+                if diagnostic_level >= 2 { push_location(arg_names[a]) }
+                ins("6a01")
+            }
+        }
+        ins("50")
+    }
+    emit_invocation(id, foreign_call)
+    if types[id] > record_base {
+        if result_size == 16 { ins("488b5008") }
+        if result_size <= 16 { ins("488b00") }
+    } else {
+        abi_scalar(types[id])
+    }
+    ins("488d65d8415f415e415d415c5bc9c3")
+}
+
+var failed_callback: i32 = 0
+var callback_slot: i32 = 0
+var mismatch_index: i32 = -1
+
+fn callback_types() {
+    let a = callback_slot
+    let id = failed_callback
+    if diagnostic_level < 0 { message(" Expected ") } else { next_key("expected") }
+    api_range(arg_names[a] + 2, prototypes[a].end_token)
+    if diagnostic_level < 0 { message(", received ") } else { next_key("received") }
+    api_range(api_start[id], bodies[id])
+    if diagnostic_level >= 2 {
+        next_key("expected_declaration")
+        message("{")
+        json_position(arg_names[a])
+        message("}")
+        next_key("received_declaration")
+        message("{")
+        json_position(names[id])
+        message("}")
+        if mismatch_index >= 0 {
+            next_key("callback_parameter")
+            decimal(mismatch_index)
+        }
+    }
+}
+
+fn callback_argument(foreign_call: i32, a: i32) {
+    if !eat("&") { foreign_error(pos, "pass a named C Plek callback with &") }
+    let site = identifier()
+    let id = lookup(site)
+    if bodies[id] <= 0 || id == entry { foreign_error(site, "expected a C Plek function other than main") }
+    failed_callback = id
+    callback_slot = a
+    let prototype = prototypes[a]
+    if prototype.result_kind != types[id] { foreign_error(site, "callback result type mismatch") }
+    if prototype.count != arity[id] { foreign_error(site, "callback argument count mismatch") }
+    for i in 0..arity[id] {
+        let param = parameter_pool[prototype.first_arg + i]
+        let index = arg_start[id] + i
+        if param.kind != arg_types[index] || param.mode != arg_mode[index] {
+            mismatch_index = i
+            foreign_error(site, "callback parameter type or mutability mismatch")
+        }
+    }
+    failed_callback = 0
+    // Reuse a single function address and record an edge at every use.
+    if callback_entry[id] == 0 {
+        ins("e9")
+        let skip = hole()
+        callback_entry[id] = pc
+        callback_adapter(id, foreign_call)
+        resolve(skip)
+    } else {
+        call_edge(id, 0, foreign_call)
+    }
+    ins("68")
+    word(image_base + callback_entry[id])
 }
 
 fn compile_function(id: i32) {

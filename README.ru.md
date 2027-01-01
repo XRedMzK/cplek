@@ -36,7 +36,7 @@ make test
 - [Типизированные указатели](docs/memory.md) сохраняют границы доступной памяти. Пример `./plekc run examples/pointers.plek` меняет местами переменную и элемент массива.
 - [Динамическая память](docs/memory.md#owning-a-heap-buffer) освобождается при выходе из области видимости или явно через `free`. В [примере с вводом](examples/grow.plek) буфер растёт по мере поступления данных.
 - [Записи и массивы записей](docs/reviewable-code.md#records-by-value) с именованными полями. Функции принимают и возвращают записи по значению. Для размещения полей по правилам System V есть [`repr(C)`](docs/layout.md). Команда `./plekc api examples/layout.plek --format=json` показывает смещения полей.
-- [Внешние функции](docs/ffi.md) объявляются через `extern` и вызываются в `unsafe`. На системе с glibc попробуйте `./plekc run examples/ffi.plek`. Сам компилятор остаётся статическим.
+- [Внешние функции](docs/ffi.md) объявляются через `extern` и вызываются в `unsafe`. На системе с glibc попробуйте [возврат записи](examples/ffi-records.plek) или `./plekc run examples/ffi-sort.plek` для сортировки через `qsort` с компаратором на C|. Сам компилятор остаётся статическим.
 - [Библиотека для работы с текстом](docs/text.md) читает строки, собирает текст и разбирает целые числа. Попробуйте `printf '42\n' | ./plekc run examples/input.plek`.
 - Пакеты [для работы с байтовыми строками](packages/text/) и [коллекциями](packages/collections/) подключаются через обычные импорты. Их примеры и контракты проверяет `make test-packages`.
 - [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает библиотеку с эталоном.

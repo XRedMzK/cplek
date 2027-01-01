@@ -14,7 +14,7 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 
 The runners [native.plek](native.plek), [small-stack.plek](small-stack.plek), [small-heap.plek](small-heap.plek) and [update.plek](update.plek) import their own dependencies. Make builds each entry file directly. [Module tests](modules.plek) cover nested imports, aliasing, independent file scopes, cycles, deterministic builds and cross-file diagnostic positions.
 
-The [foreign call tests](ffi.plek) require glibc and `/lib64/ld-linux-x86-64.so.2` on the test host. The runner writes its own independent test library in the private directory and passes the search path only to that child. It checks all six integer registers, stack slots, alignment, narrow returns, by-value record spills and hidden result pointers. Bootstrap and ordinary programs keep the two-segment static ELF check.
+The [foreign call tests](ffi.plek) require glibc and `/lib64/ld-linux-x86-64.so.2` on the test host. The runner writes its own independent test library in the private directory and passes the search path only to that child. It checks all six integer registers, stack slots, alignment, narrow returns, by-value record spills and hidden result pointers. It also checks callbacks with deliberately changed register values, nested calls, depth limits, cross-module diagnostics and a real `qsort` call. The small-stack suite verifies that callback frames share the original budget. Bootstrap and ordinary programs keep the two-segment static ELF check.
 
 The [file driver tests](driver.plek) exercise executable output, source protection, argument forwarding, exit status, runtime arithmetic reports and a self-rebuild with D2 enabled.
 

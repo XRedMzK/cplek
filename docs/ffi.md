@@ -38,6 +38,34 @@ Run `./plekc run examples/ffi-records.plek` to see `-3333333333` and `-2`. A val
 
 These records contain only integer-class fields. Under the [AMD64 parameter and return rules](https://jyywiki.cn/OS/manuals/sysv-abi.pdf#page=24), up to eight bytes take one register. Nine through sixteen bytes take two. If the remaining registers cannot hold the entire record, it goes on the stack and later scalars can use the unused registers. Larger records always go on the stack. For results of up to sixteen bytes the adapter reads RAX and, when needed, RDX. For larger results it passes a hidden destination in RDI, shifting the explicit arguments by one register.
 
+## Synchronous callbacks
+
+[The sort example](../examples/ffi-sort.plek) gives the system [`qsort`](https://man7.org/linux/man-pages/man3/qsort.3.html) a C Plek comparator. The caller of `sort` only needs a mutable view. The wrapper computes the count and width, and the foreign call stays visible at the point where addresses cross the boundary.
+
+```c
+private extern "libc.so.6" fn qsort(
+    base: ptr<i32>,
+    count: u64,
+    width: u64,
+    compare: fn(ptr<const i32>, ptr<const i32>) -> i32
+)
+
+fn sort(values: mut view i32) {
+    if len(values) < 2 { return }
+    unsafe {
+        qsort(&mut values, u64(len(values)), u64(sizeof(i32)), &ascending)
+    }
+}
+```
+
+`&ascending` takes the address of a named C Plek function. The compiler checks the complete signature including mutability, record identity and return type. The comparator compares elements directly, so the distance between the smallest and largest `i32` cannot overflow. Run `./plekc run examples/ffi-sort.plek` to sort both extremes and repeated values.
+
+- Use `fn(...)` only in a foreign parameter list. A callback can take and return the same integer-class values as an import. Its pointer parameters borrow one non-null, correctly aligned object for the duration of the callback. D2 reports E0207 for a null argument and E0204 for indexing beyond the single element. The location is the callback parameter, the earliest declaration available to C Plek.
+- The library must call synchronously on the same thread, provide valid live storage with exclusive access for writable pointers, and discard callback addresses before returning. Captures, nested function types, function variables, asynchronous calls, foreign unwinding and retained pointers are unsupported. The check for an inactive adapter (E0212) cannot validate the lifetime of a saved address.
+- The adapter saves the foreign caller's preserved registers and restores the active C Plek call and byte budgets on re-entry. Nested calls can enter another library and return. Guards cover C Plek frames. The stack use of foreign code is outside the compiler's control.
+- Each call's global borrow check follows the callbacks supplied at that site, including functions they call. Pointer ownership and output bounds inside foreign code remain part of the manual review.
+- A signature mismatch reports E0131. [D2](diagnostics/README.md) includes the required and supplied signatures and both declarations. Public callback types are part of `plekc api` output.
+
 ## Linking and calling convention
 
 Specify a plain library name of 1–255 ASCII bytes. The first byte is a letter, digit or underscore. Subsequent bytes can also include `.`, `-` and `+`. Paths and loader substitutions are rejected. The compiler emits one `DT_NEEDED` per distinct name, including declarations from imported modules. Symbols resolve in the [loader's normal search scope](https://man7.org/linux/man-pages/man8/ld.so.8.html). A library name requests a dependency and does not pin the provider or version of an individual symbol.

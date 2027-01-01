@@ -139,6 +139,9 @@
             "element_bytes": { "type": "integer", "minimum": 1 }
           }
         },
+        "expected_declaration": { "$ref": "#/$defs/location" },
+        "received_declaration": { "$ref": "#/$defs/location" },
+        "callback_parameter": { "type": "integer", "minimum": 0, "description": "First mismatched callback parameter, zero-based." },
         "released_at": { "$ref": "#/$defs/location" },
         "requested_bytes": { "type": "integer" },
         "index": { "type": "integer" },
@@ -149,6 +152,9 @@
         "sources": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/source" } }
       },
       "dependentRequired": {
+        "expected_declaration": ["received_declaration", "expected", "received"],
+        "received_declaration": ["expected_declaration", "expected", "received"],
+        "callback_parameter": ["expected_declaration", "received_declaration"],
         "index": ["length", "declaration"],
         "length": ["index", "declaration"],
         "declaration": ["index", "length"]
