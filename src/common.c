@@ -70,14 +70,14 @@ char *read_source(const char *path, Site at) {
     FILE *f = fopen(path, "rb");
     if (!f || fseek(f, 0, SEEK_END))
         error(at, "E0001", "SOURCE_IO", format("%s: %s", path, strerror(errno)),
-              "Проверьте имя файла и права доступа.");
+              "Check the file name and access permissions.");
     long size = ftell(f);
     if (size < 0 || fseek(f, 0, SEEK_SET))
-        error(at, "E0001", "SOURCE_IO", "Не удалось определить размер файла.", NULL);
+        error(at, "E0001", "SOURCE_IO", "Could not determine the file size.", NULL);
     char *s = allocate((size_t)size + 1);
     if (fread(s, 1, (size_t)size, f) != (size_t)size || fclose(f))
-        error(at, "E0001", "SOURCE_IO", "Не удалось прочитать файл.", NULL);
+        error(at, "E0001", "SOURCE_IO", "Could not read the file.", NULL);
     if (memchr(s, 0, (size_t)size))
-        error(at, "E0002", "INVALID_SOURCE", "В файле есть нулевой байт.", "Сохраните исходник в UTF-8.");
+        error(at, "E0002", "INVALID_SOURCE", "The source contains a NUL byte.", "Save the source as UTF-8.");
     return s;
 }

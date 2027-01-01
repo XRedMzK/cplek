@@ -4,10 +4,10 @@
   "file": "examples/type-mismatch.plek",
   "line": 4,
   "column": 20,
-  "message": "Типы не совпадают.",
+  "message": "Types do not match.",
   "expected": "u8",
   "received": "u16",
-  "suggestion": "Приведите операнды к одному типу явно или задайте прямое правило convert для объекта.",
+  "suggestion": "Convert the operands to the same type explicitly or declare a direct convert rule on the object.",
   "sources": [
     {
       "operand": 0,

@@ -23,8 +23,8 @@ typedef struct {
 
 static void enter(Parser *p) {
     if (++p->depth > 128)
-        error(p->token.at, "E0011", "TOO_DEEP", "Слишком большая вложенность.",
-              "Разбейте код на более короткие выражения или функции.");
+        error(p->token.at, "E0011", "TOO_DEEP", "Nesting is too deep.",
+              "Split the code into shorter expressions or functions.");
 }
 
 static bool is(Parser *p, const char *s) { return eq(p->token.text, s); }
@@ -45,8 +45,8 @@ static bool accept(Parser *p, const char *s) {
 
 [[noreturn]] static void expected(Parser *p, const char *text) {
     p_fail((Diagnostic){.at = p->token.at, .code = "E0010", .error = "EXPECTED_TOKEN",
-            .message = "Неожиданная лексема.", .expected = text, .received = p->token.text,
-            .suggestion = format("Здесь ожидается %s.", text)});
+            .message = "Unexpected token.", .expected = text, .received = p->token.text,
+            .suggestion = format("Expected %s here.", text)});
 }
 
 static void expect(Parser *p, const char *s) {
@@ -58,9 +58,9 @@ static Token identifier(Parser *p) {
         "fn", "let", "var", "const", "return", "if", "else", "while", "object",
         "true", "false", "operator", "convert", "storage", "null"
     };
-    if (p->token.kind != IDENT || *p->token.text == '#') expected(p, "имя");
+    if (p->token.kind != IDENT || *p->token.text == '#') expected(p, "a name");
     for (size_t i = 0; i < sizeof keywords / sizeof *keywords; ++i)
-        if (is(p, keywords[i])) expected(p, "имя, отличное от ключевого слова");
+        if (is(p, keywords[i])) expected(p, "a non-keyword name");
     return take(p);
 }
 
@@ -71,7 +71,7 @@ static Token type_name(Parser *p) {
 
 static void end_line(Parser *p) {
     if (p->previous_line == p->token.at.line && p->token.kind != END && !is(p, "}"))
-        expected(p, "перевод строки");
+        expected(p, "a newline");
 }
 
 static Expr *expression(Parser *p, int min_precedence);
@@ -93,7 +93,7 @@ static Expr *primary(Parser *p) {
         e->kind = LITERAL;
         take(p);
     } else {
-        if (p->token.kind != IDENT && p->token.kind != OBJECT_ID) expected(p, "выражение");
+        if (p->token.kind != IDENT && p->token.kind != OBJECT_ID) expected(p, "an expression");
         type_name(p);
         if (accept(p, "[")) {
             e->kind = INDEX;
@@ -154,11 +154,11 @@ static Variable *binding(Parser *p, bool global) {
         if (accept(p, "[")) {
             if (!global || v->constant || p->token.kind != NUMBER)
                 error(v->name.at, "E0121", "INVALID_BUFFER",
-                      "Буфер объявляется через var с постоянным размером.", NULL);
+                      "Declare a fixed-size buffer with var.", NULL);
             Token size = take(p);
             unsigned long count = strtoul(size.text, NULL, 10);
             if (!count || count > 1048576)
-                error(size.at, "E0121", "INVALID_BUFFER", "Размер буфера вне диапазона 1..1048576.", NULL);
+                error(size.at, "E0121", "INVALID_BUFFER", "Buffer size must be between 1 and 1048576.", NULL);
             v->length = (unsigned)count;
             expect(p, "]");
         }
@@ -180,8 +180,8 @@ static Stmt *statement(Parser *p) {
         return s;
     }
     if (is(p, "var"))
-        error(p->token.at, "E0012", "INVALID_SCOPE", "var объявляется вне функции.",
-              "Внутри функции используйте let.");
+        error(p->token.at, "E0012", "INVALID_SCOPE", "A var declaration belongs outside a function.",
+              "Use let inside a function.");
     if (is(p, "if") || is(p, "while")) {
         s->kind = is(p, "if") ? IF : WHILE;
         take(p);
@@ -203,7 +203,7 @@ static Stmt *statement(Parser *p) {
             if (lhs->kind == INDEX) {
                 if (!is(p, "=")) expected(p, "=");
                 s->index = lhs->left;
-            } else if (lhs->kind != NAME) expected(p, "имя переменной слева от присваивания");
+            } else if (lhs->kind != NAME) expected(p, "a variable name on the left side of the assignment");
             s->kind = ASSIGN;
             s->token = lhs->token;
             Token op = take(p);
@@ -261,13 +261,13 @@ static Function *function(Parser *p, Type *owner) {
         Token keyword = take(p);
         if (owner || eq(f->name.text, "main"))
             error(keyword.at, "E0120", "INVALID_CONTRACT",
-                  "Контракты недоступны для main и операторов.", NULL);
+                  "Contracts are unavailable on main and operators.", NULL);
         if (after && !f->returns.text)
             error(keyword.at, "E0120", "INVALID_CONTRACT",
-                  "Для ensures функция должна возвращать значение.", NULL);
+                  "A function with ensures must return a value.", NULL);
         if (!after && f->post)
             error(keyword.at, "E0120", "INVALID_CONTRACT",
-                  "Условие requires должно идти перед ensures.", NULL);
+                  "Place requires before ensures.", NULL);
         Contract *clause = NEW(Contract);
         clause->at = keyword.at;
         clause->predicate = expression(p, 0);
@@ -290,7 +290,7 @@ static Function *function(Parser *p, Type *owner) {
 }
 
 static void object(Parser *p) {
-    if (p->token.kind != OBJECT_ID) expected(p, "@имя");
+    if (p->token.kind != OBJECT_ID) expected(p, "@name");
     Type *t = NEW(Type);
     t->name = take(p);
     expect(p, "{");
@@ -308,10 +308,10 @@ static void object(Parser *p) {
             t->rules = rule;
         } else if (accept(p, "operator")) {
             if (t->add)
-                error(p->token.at, "E0108", "AMBIGUOUS_RULE", "Повторное определение operator +.",
-                      "Оставьте одно определение.");
+                error(p->token.at, "E0108", "AMBIGUOUS_RULE", "Duplicate definition of operator +.",
+                      "Keep one definition.");
             t->add = function(p, t);
-        } else expected(p, "convert, operator или }");
+        } else expected(p, "convert, operator or }");
     }
     t->next = p->program->types;
     p->program->types = t;
@@ -324,8 +324,8 @@ static void import_package(Parser *p, Token name) {
     for (Package *i = prog->packages; i; i = i->next) {
         if (!eq(i->name, name.text)) continue;
         if (i->loading)
-            error(name.at, "E0030", "IMPORT_CYCLE", "Циклический импорт пакетов.",
-                  "Уберите обратный импорт.");
+            error(name.at, "E0030", "IMPORT_CYCLE", "Cyclic package import.",
+                  "Remove the import that closes the cycle.");
         return;
     }
     Package *item = NEW(Package);
@@ -364,8 +364,8 @@ static void import_module(Parser *p) {
                 prog->numeric = true;
                 module(p, "<st-numeric>", numeric, "");
             }
-        } else error(prefix.at, "E0031", "UNKNOWN_MODULE", format("Нет модуля <%s>.", name),
-                     "Доступны st-io, st-string, st-bool, st-numeric.");
+        } else error(prefix.at, "E0031", "UNKNOWN_MODULE", format("Unknown module <%s>.", name),
+                     "Available modules include st-io, st-string, st-bool and st-numeric.");
     }
 }
 
@@ -385,15 +385,15 @@ static void module(Parser *parent, const char *file, const char *text, const cha
     while (p->token.kind != END) {
         if (accept(p, "#import")) import_module(p);
         else if (accept(p, "object")) object(p);
-        else if (package) expected(p, "#import или object");
+        else if (package) expected(p, "#import or object");
         else if (accept(p, "fn")) function(p, NULL);
         else if (accept(p, "var")) {
             *tail = binding(p, true);
             tail = &(*tail)->next;
         } else if (is(p, "let")) {
-            error(p->token.at, "E0012", "INVALID_SCOPE", "let объявляется внутри функции.",
-                  "Для глобальной переменной используйте var и укажите тип.");
-        } else expected(p, "#import, object, var или fn");
+            error(p->token.at, "E0012", "INVALID_SCOPE", "A let declaration belongs inside a function.",
+                  "Use var with an explicit type for a global variable.");
+        } else expected(p, "#import, object, var or fn");
     }
 }
 

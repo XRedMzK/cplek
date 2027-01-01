@@ -14,7 +14,7 @@ static void usage(FILE *out) {
 }
 
 [[noreturn]] static void bad_option(const char *arg) {
-    fprintf(stderr, "plekc: неверный аргумент %s\n", arg);
+    fprintf(stderr, "plekc: invalid argument %s\n", arg);
     usage(stderr);
     exit(2);
 }
@@ -64,7 +64,7 @@ static int execute(char *const args[], const char *input, const char *log) {
 
 [[noreturn]] static void output_error(Site at, const char *name) {
     error(at, "E0301", "OUTPUT_IO", format("%s: %s", name, strerror(errno)),
-          "Проверьте каталог вывода и права на запись.");
+          "Check the output directory and write permissions.");
 }
 
 static int build(Program *program, Site at, const char *output, const char *kind, bool native) {
@@ -78,8 +78,8 @@ static int build(Program *program, Site at, const char *output, const char *kind
             (exists && (!S_ISREG(output_stat.st_mode) ||
                         (!stat(at.file, &input_stat) && input_stat.st_dev == output_stat.st_dev &&
                          input_stat.st_ino == output_stat.st_ino))))
-            error(at, "E0302", "INVALID_OUTPUT", "Нельзя записать результат в указанный файл.",
-                  "Задайте отдельный выходной файл через -o.");
+            error(at, "E0302", "INVALID_OUTPUT", "Cannot write the result to this file.",
+                  "Choose a separate output file with -o.");
     }
 
     directory = mkdtemp(format("/tmp/plekc.XXXXXX"));
@@ -116,8 +116,8 @@ static int build(Program *program, Site at, const char *output, const char *kind
                 buf[length] = 0;
                 fclose(log);
             }
-            error(at, "E0303", "BACKEND_FAILED", *buf ? buf : "Ошибка запуска Clang.",
-                  "Проверьте доступность clang с поддержкой C23 и попробуйте --emit=c.");
+            error(at, "E0303", "BACKEND_FAILED", *buf ? buf : "Failed to run Clang.",
+                  "Check that clang supports C23 or try --emit=c.");
         }
     }
     if (run) {

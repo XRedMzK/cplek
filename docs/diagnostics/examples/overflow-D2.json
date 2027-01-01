@@ -4,8 +4,8 @@
   "file": "examples/overflow.plek",
   "line": 4,
   "column": 19,
-  "message": "Значение 260 вне диапазона u8.",
-  "suggestion": "Расширьте операнды до сложения или выберите wrapping_add либо saturating_add.",
+  "message": "Value 260 is outside the range of u8.",
+  "suggestion": "Widen the operands before addition or use wrapping_add or saturating_add.",
   "sources": [
     {
       "operand": 0,

@@ -10,6 +10,8 @@ Run this command from the repository root to reproduce a type error.
 
 The [JSON Schema](error.schema.json) uses Draft 2020-12. Its root accepts an error at any level, including arithmetic errors from generated programs. To validate a particular level, use the fragment `#/$defs/D0`, `#/$defs/D1` or `#/$defs/D2` with that schema. Keep the requested level with the invocation. Some D2 errors have exactly the same fields as D1.
 
+The compiler and generated runtime use English for their own explanations and suggestions. Source paths, identifiers and original contract clauses retain their spelling. Tools should match the stable `code` and `error` fields.
+
 ## Complete reports
 
 Each link shows the full stderr object, formatted for reading.
