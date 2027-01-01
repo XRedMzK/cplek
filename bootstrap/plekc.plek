@@ -1161,6 +1161,7 @@ fn scan() {
 
                 width[pos] = i - first[pos]
                 if last[pos] == 0 { last[pos] = i }
+                if c == 34 && tokens > start && matches(pos - 1, "extern") { dynamic_image = true }
                 if at("print") { text_output = 1 }
                 if at("text_from") { dynamic_text = 1 }
                 if at("u32") || at("u64") { unsigned_output = 1 }
@@ -1252,18 +1253,118 @@ fn segment(index: i32, flags: i32, address: i32, size: i32, memory: i32) {
     patch(index + 48, 4096)
 }
 
+// The static profile keeps its two LOAD segments. Foreign calls opt into
+// eight headers, a 28-byte interpreter name and four bytes of padding.
+var dynamic_image: bool = false
+var const image_base: i32 = 4194304
+var const got_base: i32 = 8388608
+var libraries: i32 = 0
+var library_name: i32[4096] = 0
+var library_string: i32[4096] = 0
+var imports: i32 = 0
+var imported: i32[4096] = 0
+var import_string: i32[4096] = 0
+var got_slot: i32[4097] = 0
+
+fn quad(value: i32) {
+    word(value)
+    word(0)
+}
+
+fn dynamic_entry(tag: i32, value: i32) {
+    quad(tag)
+    quad(value)
+}
+
+fn elf_string(t: i32, trim: i32, table: i32) -> i32 {
+    let offset = pc - table
+    for i in first[t] + trim..last[t] - trim { byte(source[i]) }
+    byte(0)
+    return offset
+}
+
+fn program_header(index: i32, kind: i32, flags: i32, offset: i32, base: i32, size: i32, alignment: i32) {
+    let site = 64 + index * 56
+    segment(site, flags, base, size, size)
+    patch(site, kind)
+    patch(site + 8, offset)
+    patch(site + 48, alignment)
+}
+
+fn dynamic_headers() {
+    // All imported symbols are undefined global functions. A single
+    // empty ELF hash bucket suffices because the executable exports none.
+    let strings = pc
+    byte(0)
+    for i in 0..libraries { library_string[i] = elf_string(library_name[i], 1, strings) }
+    for i in 0..imports { import_string[i] = elf_string(names[imported[i]], 0, strings) }
+    let string_bytes = pc - strings
+    reserve(align_up(pc, 8) - pc)
+    let table = pc
+    reserve(24)
+    for i in 0..imports {
+        word(import_string[i])
+        word(18) // STB_GLOBAL | STT_FUNC
+        reserve(16)
+    }
+    let hash = pc
+    word(1)
+    word(imports + 1)
+    reserve(4 * (imports + 2))
+    reserve(align_up(pc, 8) - pc)
+    let rela = pc
+    for i in 0..imports {
+        quad(got_slot[imported[i]])
+        word(6) // R_X86_64_GLOB_DAT, resolve before entering the program
+        word(i + 1)
+        quad(0)
+    }
+    let code_end = pc
+    reserve(align_up(pc, 4096) - pc)
+    let data = pc
+    reserve(imports * 8)
+    let dynamic = pc
+    for i in 0..libraries { dynamic_entry(1, library_string[i]) }
+    dynamic_entry(4, image_base + hash)
+    dynamic_entry(5, image_base + strings)
+    dynamic_entry(6, image_base + table)
+    dynamic_entry(10, string_bytes)
+    dynamic_entry(11, 24)
+    dynamic_entry(7, image_base + rela)
+    dynamic_entry(8, imports * 24)
+    dynamic_entry(9, 24)
+    dynamic_entry(0, 0)
+    let dynamic_bytes = pc - dynamic
+    reserve(align_up(pc, 4096) - pc)
+    patch(24, image_base + 544)
+    patch(56, 8)
+    program_header(0, 6, 4, 64, image_base + 64, 448, 8)
+    program_header(1, 3, 4, 512, image_base + 512, 28, 1)
+    segment(176, 5, image_base, code_end, code_end)
+    program_header(3, 1, 6, data, got_base, pc - data, 4096)
+    segment(288, 6, 268435456, 0, global_bytes + 4096)
+    program_header(5, 2, 6, dynamic, got_base + dynamic - data, dynamic_bytes, 8)
+    program_header(6, 1685382481, 6, 0, 0, 0, 16) // GNU_STACK
+    program_header(7, 1685382482, 4, data, got_base, pc - data, 1) // GNU_RELRO
+}
+
 fn finish() {
-    // ELF64, little endian, ET_EXEC, EM_X86_64. Code begins after both headers.
+    // ELF64, little endian, ET_EXEC, EM_X86_64.
     patch(0, 1179403647)
     patch(4, 65794)
     patch(16, 4063234)
     patch(20, 1)
-    patch(24, 4194304 + 176)
     patch(32, 64)
     patch(52, 3670080)
-    patch(56, 2)
-    segment(64, 5, 4194304, pc, pc)
-    segment(120, 6, 268435456, 0, global_bytes + 4096)
+    if dynamic_image {
+        dynamic_headers()
+    } else {
+        patch(24, image_base + 176)
+        patch(56, 2)
+        segment(64, 5, image_base, pc, pc)
+        segment(120, 6, 268435456, 0, global_bytes + 4096)
+    }
+
     let i = 0
     while i < calls {
         let site = call_sites[i]
@@ -1424,7 +1525,13 @@ fn emit_printer(signed_value: bool, error_output: bool) {
 }
 
 fn begin_image() {
-    reserve(176)
+    if dynamic_image {
+        reserve(512)
+        ascii("/lib64/ld-linux-x86-64.so.2")
+        reserve(5)
+    } else {
+        reserve(176)
+    }
     ins("e9")
     let start = hole()
     overflow = trap("E0201")
@@ -2610,7 +2717,63 @@ fn global_binding() {
     end_line()
 }
 
-fn signature() {
+fn foreign_error(t: i32, reason: str) {
+    problem(t, "E0131", "INVALID_FFI", reason)
+}
+
+fn read_library() -> i32 {
+    let t = pos
+    if source[first[t]] != 34 || last[t] - first[t] < 3 || last[t] - first[t] > 257 {
+        foreign_error(t, "expected a library name of 1 to 255 bytes")
+    }
+    for i in first[t] + 1..last[t] - 1 {
+        let c = source[i]
+        if !name_byte(c) && (i == first[t] + 1 || (c != 46 && c != 45 && c != 43)) {
+            foreign_error(t, "expected a plain ASCII library name without a path")
+        }
+    }
+    pos += 1
+    return t
+}
+
+fn foreign_type(t: i32, kind: i32, mode: i32) {
+    if mode == 1 || mode == 2 { foreign_error(t, "pass a pointer and a separate length instead of a view") }
+    if kind == 0 || integer(kind) || kind == 2 { return }
+    if kind > record_base && c_layout[kind - record_base] != 0 && mode >= 3 { return }
+    foreign_error(t, "expected an integer, bool or pointer to compatible storage")
+}
+
+fn import_function(id: i32, library: i32) {
+    let t = names[id]
+    if matches(t, "main") { foreign_error(t, "main must be defined in C Plek") }
+    for i in 0..imports {
+        if same(t, names[imported[i]]) {
+            previous_name = names[imported[i]]
+            problem(t, "E0103", "DUPLICATE_NAME", "duplicate foreign symbol")
+        }
+    }
+    for a in arg_start[id]..arguments {
+        for j in arg_start[id]..a {
+            if same(arg_names[a], arg_names[j]) {
+                previous_name = arg_names[j]
+                problem(arg_names[a], "E0103", "DUPLICATE_NAME", "duplicate parameter name")
+            }
+        }
+        foreign_type(arg_names[a], arg_types[a], arg_mode[a])
+    }
+    foreign_type(t, types[id], 0)
+    bodies[id] = -1
+    got_slot[id] = got_base + imports * 8
+    imported[imports] = id
+    imports += 1
+    for i in 0..libraries {
+        if same(library_name[i], library) { return }
+    }
+    library_name[libraries] = library
+    libraries += 1
+}
+
+fn signature(library: i32) {
     let t = identifier()
     let id = bind(t, 0)
     expect("(")
@@ -2648,6 +2811,11 @@ fn signature() {
     expect(")")
     arity[id] = arguments - arg_start[id]
     if eat("->") { types[id] = layout_type() }
+    if library != 0 {
+        import_function(id, library)
+        end_line()
+        return
+    }
     if matches(t, "main") {
         if active_unit != 1 { problem(t, "E0111", "INVALID_MAIN", "imported module cannot define main") }
         if types[id] != 0 { problem(t, "E0111", "INVALID_MAIN", "main must return void") }
@@ -3042,7 +3210,7 @@ fn api_snapshot() {
         api_range(api_start[id], api_end[id])
         if json && field_count[id] != 0 { api_layout(id) }
         if !json { message("\n") }
-        if bodies[id] != 0 {
+        if bodies[id] > 0 {
             let next = api_clauses(bodies[id], "requires")
             let end = api_clauses(next, "ensures")
         }
@@ -3063,8 +3231,11 @@ fn declarations() {
         while pos <= tokens {
             let restricted = eat("private")
             let start = pos
-            if eat("fn") {
-                signature()
+            let library = 0
+            if eat("extern") { library = read_library() }
+            if library != 0 || at("fn") {
+                expect("fn")
+                signature(library)
             } else {
                 if eat("record") {
                     record_declaration()
@@ -3075,7 +3246,7 @@ fn declarations() {
             }
             api_start[symbols] = start
             api_end[symbols] = pos
-            if bodies[symbols] != 0 { api_end[symbols] = bodies[symbols] }
+            if bodies[symbols] > 0 { api_end[symbols] = bodies[symbols] }
             if restricted { hidden[symbols] = 1 } else { register_export(symbols) }
         }
     }
@@ -4187,6 +4358,9 @@ fn call(t: i32) -> i32 {
         problem(t, "E0032", "MISSING_IMPORT", "missing st-memory import")
     }
     if bodies[id] == 0 { problem(t, "E0105", "UNKNOWN_FUNCTION", "unknown function") }
+    if bodies[id] < 0 && unsafe_depth == 0 {
+        problem(t, "E0128", "UNSAFE_REQUIRED", "foreign call requires an unsafe block")
+    }
     // A hidden slot before the arguments points to the caller's result.
     if types[id] > record_base {
         local_address(reserve_record(types[id]))
@@ -5007,6 +5181,53 @@ fn block() -> bool {
     return returns
 }
 
+// Integer-class System V calls. Read from stable rbp offsets after
+// alignment. A pointer's address is its last internal slot. The foreign
+// function never sees the length or D2 origin.
+fn abi_register(index: i32) {
+    if index == 0 { ins("4889c7") }
+    if index == 1 { ins("4889c6") }
+    if index == 2 { ins("4889c2") }
+    if index == 3 { ins("4889c1") }
+    if index == 4 { ins("4989c0") }
+    if index == 5 { ins("4989c1") }
+}
+
+fn abi_scalar(kind: i32) {
+    if kind == 2 || kind == 5 { ins("0fb6c0") }
+    if kind == 6 { ins("0fb7c0") }
+    if kind == 7 { ins("0fbec0") }
+    if kind == 8 { ins("0fbfc0") }
+    if kind == 1 || kind == 4 { ins("89c0") }
+}
+
+fn foreign_adapter(id: i32) {
+    locations[id] = pc
+    ins("554889e54883e4f0") // push rbp, mov rbp,rsp, and rsp,-16
+    if arity[id] > 6 {
+        ins("4881ec")
+        word(align_up((arity[id] - 6) * 8, 16))
+    }
+    ins("4c39f4")
+    stack_guard(names[id], 131, "E0206 STACK_LIMIT_EXCEEDED")
+    for i in 0..arity[id] {
+        let a = arg_start[id] + i
+        ins("488b85")
+        word(16 + 8 * (arg_slots[id] - arg_slot[a]))
+        if arg_mode[a] == 0 { abi_scalar(arg_types[a]) }
+        if i < 6 {
+            abi_register(i)
+        } else {
+            ins("48898424")
+            word(8 * (i - 6))
+        }
+    }
+    ins("ff1425") // call qword ptr [GOT slot]
+    word(got_slot[id])
+    abi_scalar(types[id])
+    ins("c9c3")
+}
+
 fn compile_function(id: i32) {
     select_unit(unit_of[names[id]])
     pos = bodies[id]
@@ -5074,7 +5295,8 @@ fn main() {
     declarations()
     let id = 1
     while id <= globals {
-        if bodies[id] != 0 { compile_function(id) }
+        if bodies[id] > 0 { compile_function(id) }
+        if bodies[id] < 0 { foreign_adapter(id) }
         id = id + 1
     }
     check_loans()

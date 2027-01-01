@@ -1,0 +1,187 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [rejections] *
+
+// Independent ABI fixture. Write one small ET_DYN library exporting
+// "probe". No compiler code, assembler, linker or prebuilt test binary.
+// RX [0,4096) contains the header, tables and a test-specific leaf function.
+// RW [4096,4192) holds six dynamic entries.
+private var probe_pc: i32 = 0
+
+private fn put32(offset: i32, value: i32) {
+    for i in 0..4 {
+        bytes[offset + i] = value % 256
+        value = value / 256
+    }
+}
+
+private fn header(at: i32, kind: i32, flags: i32, offset: i32, span: i32) {
+    put32(at, kind)
+    put32(at + 4, flags)
+    put32(at + 8, offset)
+    put32(at + 16, offset)
+    put32(at + 24, offset)
+    put32(at + 32, span)
+    put32(at + 40, span)
+    put32(at + 48, 4096)
+}
+
+private fn tag_pair(offset: i32, kind: i32, value: i32) {
+    put32(offset, kind)
+    put32(offset + 8, value)
+}
+
+private fn start_probe() {
+    for i in 0..4192 { bytes[i] = 0 }
+    put32(0, 1179403647)
+    put32(4, 65794)
+    put32(16, 4063235)
+    put32(20, 1)
+    put32(32, 64)
+    put32(52, 3670080)
+    put32(56, 3)
+    header(64, 1, 5, 0, 4096)
+    header(120, 1, 6, 4096, 96)
+    header(176, 2, 6, 4096, 96)
+    for i in 0..5 { bytes[265 + i] = code_at("probe", i) }
+    put32(312, 1)
+    bytes[316] = 18
+    bytes[318] = 1
+    put32(320, 512)
+    put32(336, 1)
+    put32(340, 2)
+    put32(344, 1)
+    tag_pair(4096, 4, 336)
+    tag_pair(4112, 5, 264)
+    tag_pair(4128, 6, 288)
+    tag_pair(4144, 10, 7)
+    tag_pair(4160, 11, 24)
+    probe_pc = 512
+}
+
+private fn machine(hex: str) {
+    for i in 0..str_len(hex) / 2 {
+        bytes[probe_pc] = 16 * hex_digit(code_at(hex, 2 * i)) + hex_digit(code_at(hex, 2 * i + 1))
+        probe_pc += 1
+    }
+}
+
+private fn verify(cmp: str) {
+    machine(cmp)
+    machine("740331c0c3") // return zero on mismatch
+}
+
+private fn run_probe(src: str, expected: str) {
+    check(probe_pc < 4096, "probe fits its code page")
+    put32(328, probe_pc - 512)
+    let fd = writer("libplekprobe.so")
+    for i in 0..4192 { write_to(fd, bytes[i]) }
+    close_file(fd)
+    save("probe.plek", src)
+    detailed_flags()
+    argument("build")
+    argument("probe.plek")
+    argument("-o")
+    argument("probing")
+    run("empty", 0)
+    expect_file("err", "")
+    argument("/lib64/ld-linux-x86-64.so.2")
+    argument("--library-path")
+    argument(".")
+    argument("./probing")
+    run("empty", 0)
+    expect_file("out", expected)
+    expect_file("err", "")
+}
+
+private fn check_image() {
+    load("foreign")
+    check(little(56) == 8 && little(24) == 4194304 + 544, "entry and header count")
+    check(little(64) == 6 && little(120) == 3, "PHDR and INTERP precede LOAD")
+    check(find("/lib64/ld-linux-x86-64.so.2\0") == 512, "absolute interpreter")
+    check(little(176) == 1 && little(180) == 5, "RX code")
+    check(little(232) == 1 && little(236) == 6 && little(240) % 4096 == 0, "aligned RW linkage")
+    check(little(288) == 1 && little(292) == 6 && little(320) == 0, "zero-filled globals")
+    check(little(344) == 2 && little(400) == 1685382481 && little(404) == 6, "dynamic and non-executable stack")
+    check(little(456) == 1685382482 && little(472) == little(248) && little(496) == little(272), "RELRO covers linkage")
+    let table = little(352)
+    check(little(table) == 1 && little(table + 16) != 1, "one dependency for two symbols")
+    contains("libc.so.6\0")
+    contains("labs\0")
+    contains("bzero\0")
+}
+
+fn ffi_tests() {
+    begin("native ELF imports with a separate read-only relocation area")
+    argument("./plekc")
+    child("examples/ffi.plek", "foreign", true, 0)
+    expect_file("err", "")
+    check_image()
+    argument("./foreign")
+    run("empty", 0)
+    expect_file("out", "5000000000\n0\n42\n")
+    expect_file("err", "")
+    detailed_flags()
+    argument("run")
+    argument("examples/ffi.plek")
+    run("empty", 0)
+    expect_file("out", "5000000000\n0\n42\n")
+    expect_file("err", "")
+    save("ffi_mod.plek", "extern \"libc.so.6\" fn abs(x:i32)->i32\nextern \"libc.so.6\" fn getpid()->i32\nextern \"libc.so.6\" fn memcmp(a:ptr<const u8>,b:ptr<const u8>,n:u64)->i32")
+    save("client.plek", "#import from [standard] *\n#import from [ffi_mod] *\nfn main(){ let a:u8[2]=0\nlet b:u8[2]=0\nb[1]=7\nunsafe { print(abs(-42))\nprint(getpid()>0)\nprint(memcmp(&a,&b,2)<0) } }")
+    detailed_flags()
+    argument("run")
+    argument("client.plek")
+    run("empty", 0)
+    expect_file("out", "42\ntrue\ntrue\n")
+    expect_file("err", "")
+
+    begin("independent System V register and stack checks")
+    start_probe()
+    verify("4889e083e00f83f808") // rsp mod 16 == 8
+    verify("83fff9")             // edi = -7
+    verify("81feffff0000")       // esi = 65535
+    verify("81fa2c010000")       // edx = 300
+    verify("4889c848c1e82083f802") // high half of rcx = 2
+    verify("4183f801")           // r8d = 1
+    verify("4183f985")           // r9d = -123
+    verify("48837c2408f7")       // slot 7 = -9
+    verify("807c2410ff")         // slot 8 = 255
+    verify("817c2418ffffffff")   // slot 9 = 2^32 - 1
+    machine("4889c8c3")           // return rcx
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(a:i8,b:u16,c:i32,d:u64,e:bool,f:i16,g:i64,h:u8,i:u32)->u64\nfn main(){unsafe {print(probe(-7,65535,300,8589934593,true,-123,-9,255,4294967295))}}", "8589934593\n")
+    start_probe()
+    machine("b880341200c3") // upper bytes of a narrow return are unspecified
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe()->i8\nfn main(){unsafe{print(probe())}}", "-128\n")
+
+    begin("foreign declarations and explicit unsafe boundaries")
+    must_reject("extern \"libc.so.6\" fn abs(x:i32)->i32\nfn main(){let a=abs(1)}", "E0128")
+    must_reject("extern \"libc.so.6\" fn abs(x:i32)->i32\nfn main(){unsafe{let x:u8=1\nlet a=abs(x)}}", "E0102")
+    must_reject("extern \"\" fn f()\nfn main(){}", "E0131")
+    must_reject("extern \"../lib.so\" fn f()\nfn main(){}", "E0131")
+    must_reject("extern \"lib\\0.so\" fn f()\nfn main(){}", "E0131")
+    must_reject("extern \"lib.so\" fn main()", "E0131")
+    must_reject("extern \"lib.so\" fn a(x:i32,x:u8)\nfn main(){}", "E0103")
+    must_reject("extern \"lib.so\" fn a(x:view u8)\nfn main(){}", "E0131")
+    must_reject("#import from [standard] *\nextern \"lib.so\" fn a()->str\nfn main(){}", "E0131")
+    must_reject("record R{x:i32}\nextern \"lib.so\" fn a(x:ptr<R>)\nfn main(){}", "E0131")
+    must_reject("extern \"lib.so\" fn f(p:ptr<u8>)\nfn main(){let x:u8=1\nunsafe{f(&x)}}", "E0127")
+    must_reject("extern \"lib.so\" fn f(a:ptr<i32>,b:ptr<const i32>)\nfn main(){let x=1\nunsafe{f(&mut x,&x)}}", "E0123")
+    must_reject("extern \"lib.so\" fn f()->ptr<i32>\nfn main(){}", "E0127")
+    save("absent.plek", "extern \"libplekmissing.so\" fn missing()\nfn main(){}")
+    detailed_flags()
+    argument("check")
+    argument("absent.plek")
+    run("empty", 0)
+    expect_file("out", "{\"ok\":true}\n")
+    expect_file("err", "")
+    argument("./plekc")
+    argument("run")
+    argument("absent.plek")
+    run("empty", 127)
+    load("err")
+    contains("libplekmissing.so")
+}

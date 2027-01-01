@@ -1,0 +1,16 @@
+#import from [standard] *
+
+extern "libc.so.6" fn labs(value: i64) -> i64
+extern "libc.so.6" fn bzero(data: ptr<u8>, count: u64)
+
+fn main() {
+    let data: u8[4] = 0
+    data[1] = 7
+    data[3] = 42
+    unsafe {
+        print(labs(-5000000000))
+        bzero(&mut data[1], 2)
+    }
+    print(data[1])
+    print(data[3])
+}
