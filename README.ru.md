@@ -53,6 +53,7 @@ make test
 - [Ввод с обработкой ошибок](docs/input.md) возвращает `i32 or ParseError`. Попробуйте `printf '1\nbad\n42\n' | ./plekc run examples/checked-input.plek`. После ошибочной строки программа прочитает число 42.
 - [Библиотека для работы с текстом](docs/text.md) читает строки, собирает текст и разбирает целые числа. Попробуйте `printf '42\n' | ./plekc run examples/input.plek`.
 - Пакеты [для работы с байтовыми строками](packages/text/) и [коллекциями](packages/collections/) подключаются через обычные импорты. Их примеры и контракты проверяет `make test-packages`.
+- [Массивы](docs/reviewable-code.md#initializing-arrays) можно заполнить одним значением `let a: i32[3] = 7` или полным списком `let a: i32[3] = {10, 12, 20}`. Выражения вычисляются слева направо. См. [пример весов нейронной сети](examples/dense.plek).
 - [Форматирование](docs/format.md) проверяет шаблон и все аргументы до записи в буфер. Пример можно запустить командой `./plekc run examples/format.plek`, а тесты — `make test-format`.
 - [Вариативные вызовы System V](docs/ffi.md#variadic-imports) учитывают типы аргументов в каждом месте вызова. Пример с glibc можно запустить командой `./plekc run examples/ffi-variadic.plek`.
 - [Функции с переменным числом аргументов](docs/variadic.md) принимают отдельные значения или срез. Пример можно запустить командой `./plekc run examples/variadic.plek`.

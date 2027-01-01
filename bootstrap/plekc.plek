@@ -1065,6 +1065,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             }
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
             variadic_evidence()
+            list_evidence()
             if uncovered_kind < 0 { enum_header(-uncovered_kind) }
             if tagged(uncovered_kind) { union_details(uncovered_kind - record_base) }
             if failed_union != 0 { union_details(failed_union) }
@@ -4255,6 +4256,50 @@ fn assign_record(kind: i32, copies: i32) {
     copy_record(kind, copies)
 }
 
+// An active list adds the array declaration and element index to D2 errors,
+// including errors produced inside a nested constructor or call.
+var list_name: i32 = 0
+var list_index: i32 = 0
+var list_expected: i32 = 0
+var list_received: i32 = 0
+
+fn list_evidence() {
+    if list_name == 0 { return }
+    next_key("array")
+    message("{")
+    json_position(list_name)
+    next_key("name")
+    token_text(list_name)
+    message("}")
+    next_key("element_index")
+    decimal(list_index)
+    next_key("expected_elements")
+    decimal(list_expected)
+    next_key("received_elements")
+    decimal(list_received)
+}
+
+fn array_list(t: i32, kind: i32, location: i32, n: i32) {
+    expect("{")
+    let count = list_count("}", true)
+    list_name = t
+    list_expected = n
+    list_received = count
+    list_index = 0
+    while list_index < n && list_index < count {
+        if at(",") { syntax("an array element") }
+        initialize_member(kind, location + list_index * element_bytes(kind))
+        list_index += 1
+        if !at("}") { expect(",") }
+    }
+    if at(",") { syntax("an array element") }
+    if count != n {
+        problem(pos, "E0145", "ARRAY_LENGTH_MISMATCH", "supply one initializer for every array element")
+    }
+    expect("}")
+    list_name = 0
+}
+
 fn record_binding(t: i32, kind: i32, immutable: bool, global: bool) {
     let n = 1
     let array = eat("[")
@@ -4270,15 +4315,22 @@ fn record_binding(t: i32, kind: i32, immutable: bool, global: bool) {
         if size > storage_limit - global_bytes { limit("global storage limit") }
         location = 268435456 + global_bytes
         global_bytes += size
-        construct(layout, location)
-        if n > 1 {
-            ins("4889c7")
-            copy_record(kind, n)
-        }
     } else {
         location = reserve_aligned((size + 3) / 4, alignment)
-        local_address(location)
-        assign_record(kind, n)
+    }
+    if array && at("{") {
+        array_list(t, kind, location, n)
+    } else {
+        if global {
+            construct(layout, location)
+            if n > 1 {
+                ins("4889c7")
+                copy_record(kind, n)
+            }
+        } else {
+            local_address(location)
+            assign_record(kind, n)
+        }
     }
     let id = bind(t, kind)
     if immutable { fixed[id] = 1 }
@@ -4325,8 +4377,12 @@ fn global_binding() {
     expect("=")
     if lengths[id] > 0 || function_kind(kind) {
         let n = lengths[id]
-        if n == 0 { n = 1 }
-        scalar_fill(kind, locations[id], n)
+        if n > 0 && at("{") {
+            array_list(t, kind, locations[id], n)
+        } else {
+            if n == 0 { n = 1 }
+            scalar_fill(kind, locations[id], n)
+        }
     } else {
         if integer(kind) || floating(kind) || kind < 0 {
             let initial = Bits { lo: 0, hi: 0 }
@@ -6751,15 +6807,17 @@ fn variadic_error(t: i32, reason: str) {
     problem(t, "E0144", "INVALID_VARIADIC", reason)
 }
 
-// Count top-level arguments to reserve one aligned, contiguous frame
-// region. Nested calls, slices and named record constructors may contain
-// commas. The ordinary parser still validates every expression.
-fn pack_count() -> i32 {
-    if at(")") { return 0 }
+// Count only top-level commas. The ordinary parser still checks each
+// expression. Initializer lists also permit a final comma.
+fn list_count(ending: str, trailing: bool) -> i32 {
+    if at(ending) { return 0 }
     let nesting = 0
     let count = 1
     for t in pos..tokens + 1 {
-        if matches(t, ")") && nesting == 0 { return count }
+        if nesting == 0 && matches(t, ending) {
+            if trailing && matches(t - 1, ",") { count -= 1 }
+            return count
+        }
         if matches(t, "(") || matches(t, "[") || matches(t, "{") { nesting += 1 }
         if matches(t, ")") || matches(t, "]") || matches(t, "}") {
             if nesting == 0 { break }
@@ -6767,6 +6825,7 @@ fn pack_count() -> i32 {
         }
         if nesting == 0 && matches(t, ",") { count += 1 }
     }
+    if trailing { syntax("closing brace") }
     syntax("closing parenthesis")
     return 0
 }
@@ -6804,7 +6863,7 @@ fn pack_argument(t: i32, id: i32, a: i32) {
         return
     }
 
-    let count = pack_count()
+    let count = list_count(")", false)
     let stride = element_bytes(kind)
     if count > storage_limit / stride { limit("variadic argument storage limit") }
     let offset = reserve_aligned((count * stride + 3) / 4, natural_alignment(kind))
@@ -8084,7 +8143,11 @@ fn local_binding() {
         expect("=")
         let cells = (n * element_bytes(annotation) + 3) / 4
         let location = reserve_aligned(cells, alignment)
-        scalar_fill(annotation, location, n)
+        if at("{") {
+            array_list(t, annotation, location, n)
+        } else {
+            scalar_fill(annotation, location, n)
+        }
         let buffer = bind(t, annotation)
         access_mode[buffer] = qualified
         if immutable { fixed[buffer] = 1 }

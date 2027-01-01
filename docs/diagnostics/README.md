@@ -106,3 +106,7 @@ E0141 (`INVALID_VOLATILE`) and E0142 (`INVALID_ATOMIC`) identify invalid storage
 E0144 (`INVALID_VARIADIC`) reports an invalid [typed variadic declaration or list](../variadic.md). A mismatched element reports E0102. D2 includes `argument_index` in the complete call and `variadic_index` in the trailing list, both zero-based. For direct calls, `parameter` gives the name and source location of the variadic declaration. A function value can have multiple compatible targets, so an indirect call has no single named parameter to report.
 
 Unsupported trailing types in a [variadic import](../ffi.md#variadic-imports) report E0131. D1 and D2 identify the required value category and the received type. D2 also reports `argument_index` and `variadic_index`. For a rejected pointer target, the type refers to the pointee.
+
+## Array initializers
+
+E0145 (`ARRAY_LENGTH_MISMATCH`) identifies an incomplete or oversized [initializer list](../reviewable-code.md#initializing-arrays). The primary location is the closing brace for a short list and the first excess element for a long one. D2 gives the declaration in `array`, the zero-based `element_index` and both `expected_elements` and `received_elements`. An element with the wrong type or a constant overflow keeps its own diagnostic code and includes this list context at D2.
