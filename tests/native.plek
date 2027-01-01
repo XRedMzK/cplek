@@ -22,6 +22,7 @@
 #import from [outcomes] *
 #import from [post_test] *
 #import from [layout_tests] *
+#import from [alignment] *
 #import from [nested] *
 #import from [functions] *
 #import from [sort_cli] *
@@ -676,6 +677,7 @@ fn main() {
     post_test_loops()
     example("examples/layout.plek", "24\n8\n2\n8\n16\n")
     layout_tests()
+    alignment_tests()
     nested_tests()
     function_tests()
     sort_cli_tests()

@@ -239,6 +239,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Storage alignment.** [Explicit requests](docs/layout.md#explicit-alignment) now cover local and global storage, record types and fields. The [ABI probes](tests/ffi.plek) check padding-only chunks and aligned stack arguments.
+- [ ] **Constant alignment expressions.** Sharing a boundary between a type declaration and `is_aligned` currently repeats a literal. Allow named compile-time integers and layout queries. Detect cycles, point to the original declaration and retain evaluated values in API snapshots.
+
 - [x] **Floating-point calls and callbacks.** [System V probes](tests/ffi.plek) cover nested `repr(C)` fields crossing a register boundary, spills in either bank and restoration of the rounding environment.
 - [ ] **Inspect the foreign calling convention.** `plekc api` shows field offsets, but checking whether a callback returns a mixed pair in RAX and XMM0 still involves manual classification. Expose parameter and return locations for each target, including hidden destinations and stack offsets.
 

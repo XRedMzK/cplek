@@ -50,3 +50,28 @@ Like a [C structure member](https://en.cppreference.com/w/c/language/struct.html
 `offsetof(Span, end.column)` adds the offset of `end` in `Span` and the offset of `column` in `Point`. JSON lists the child type, offset, size and type alignment. Each declaration describes its immediate members once. See [the executable example](../examples/nested.plek). A record, union or checked result exceeding 256 MiB reports E0130 at declaration time, even if the program never allocates one.
 
 The [layout suite](../tests/layout_tests.plek) uses an independent byte-by-byte calculation for all 256 sequences of four fields with widths 1, 2, 4 and 8. The [storage program](../tests/programs/layout.plek) exercises small records, aligned fields, contracts, mutation through pointers, value copies and resizing.
+
+## Explicit alignment
+
+Use `align(N)` after a record name, after `repr(C)` if present, after a field type or after the full type of a local or global binding. The [example](../examples/alignment.plek) runs with `./plekc run examples/alignment.plek`.
+
+```c
+record Row align(64) {
+    id: u32
+    sample: fp64 align(32)
+}
+
+fn main() {
+    let rows: Row[2] align(256) = Row { id: 1, sample: 0.25 }
+}
+```
+
+The first row starts on a 256-byte boundary. The second row starts 64 bytes later. Each `sample` starts 32 bytes into its row. The binding changes the base address only. The record type determines the stride, including tail padding. Use `alignof(Row)` for the type requirement and `is_aligned(p, 256)` for a particular address.
+
+- Specify one positive integer literal, a power of two through 4096. Use an explicit type for a local with a storage request. The compiler rejects weaker requirements, including a record alignment below that of any member. The default native layout keeps its minimum four-byte field slots. As in the [C23 alignment rules](https://www.open-std.org/JTC1/SC22/WG14/www/docs/n3096.pdf#page=143), stronger requirements can increase alignment. C Plek rejects zero to catch accidental requests.
+- Field alignment can increase the offset of that field and the alignment and stride of the containing record. Nested records and tagged payloads retain the requirement of their type. Arrays and heap buffers of a record use its full stride, including after resizing.
+- Stack frames account for realignment, parameter slots and temporary copies in the stack budget. E0206 covers exhaustion before accessing the aligned frame. A stricter local does not change the function signature.
+- `plekc api` retains explicit requests in public declarations. Its JSON layout includes the effective record alignment, the alignment of explicitly aligned fields, field offsets and stride. An alignment change can break an existing ABI.
+- For `repr(C)` at a [foreign call](ffi.md), match the alignment and offsets of the external declaration. Pure tail padding consumes no return register. Stack arguments respect the strongest required alignment, including padding between arguments. The caller must guarantee alignment when passing a foreign pointer.
+
+Run the [native checks](../tests/alignment.plek), the [ABI probes](../tests/ffi.plek) and the [small-stack suite](../tests/small-stack.plek) with `make test`.
