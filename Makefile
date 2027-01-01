@@ -3,7 +3,7 @@ DEFAULT_SEED := bootstrap/seed/linux-x86_64
 SEED ?= ./$(DEFAULT_SEED)
 SOURCE := bootstrap/plekc.plek
 NATIVE_TESTS := tests/support.plek tests/json.plek tests/schema.plek \
-                tests/rejections.plek tests/diagnostics.plek tests/native.plek
+                tests/rejections.plek tests/diagnostics.plek tests/driver.plek tests/native.plek
 .PHONY: all bootstrap verify-seed test test-native test-limits update-diagnostics clean
 .DELETE_ON_ERROR:
 

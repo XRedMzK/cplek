@@ -10,6 +10,8 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 | `make test SEED=/path/to/plekc` | Repeat with another trusted native seed. |
 | `make update-diagnostics` | Regenerate six native JSON reports and validate them. |
 
+The [file driver tests](driver.plek) exercise executable output, source protection, argument forwarding, exit status, runtime arithmetic reports and a self-rebuild with D2 enabled.
+
 The [native suite](native.plek) compiles [programs](programs/) and inspects output, exit codes, locations and ELF headers. [Negative cases](rejections.plek) require a specific code and empty stdout. [Diagnostic tests](diagnostics.plek) mutate reports and validate the [JSON schema](../docs/diagnostics/error.schema.json) using [the parser](json.plek) and [validator](schema.plek).
 
 Every diagnostic level is selected by passing flags to the public `./plekc` binary. The suite also runs the exact stdin command `./plekc --format=json --diagnostics=D2`. Both the tests and `make update-diagnostics` assert the expected arithmetic facts and binding locations independently before comparing or refreshing fixtures.
