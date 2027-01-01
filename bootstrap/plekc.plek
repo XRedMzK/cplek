@@ -259,7 +259,7 @@ fn options() {
         i += 1
         if str_len(opt) == 0 { usage_error("empty argument") }
         if same_text(opt, "--version") {
-            print("plekc 0.11.0 (Linux x86-64)")
+            print("plekc 0.12.0 (Linux x86-64)")
             exit_process(0)
         }
         if same_text(opt, "--help") || same_text(opt, "-h") {
@@ -2662,7 +2662,7 @@ fn reserved() -> bool {
     if at("const") { return true }
     if at("fn") { return true }
     if at("return") { return true }
-    if at("while") { return true }
+    if at("while") || at("do") { return true }
     if at("switch") || at("case") || at("default") { return true }
     if at("for") { return true }
     if at("in") { return true }
@@ -5991,23 +5991,59 @@ fn selection() -> bool {
     return transfers
 }
 
-// Each loop resolves just its own forward breaks. Every break consumes
-// a token, so the token limit also bounds the pending jump sites.
-fn loop_body(repeat: i32) {
-    let outer = break_count
-    let saved_next = loop_next
-    let saved_symbols = loop_symbols
-    let saved_break = break_symbols
-    break_symbols = symbols
+// Breaks belong to the closest loop or switch. A continue belongs to
+// the closest loop and may need a forward jump to a do/while test.
+record OuterLoop { next: i32, locals: i32, break_scope: i32, exits: i32 }
+var advances: i32[65536] = 0
+var advance_count: i32 = 0
+
+fn begin_loop(repeat: i32) -> OuterLoop {
+    let saved = OuterLoop {
+        next: loop_next, locals: loop_symbols,
+        break_scope: break_symbols, exits: break_count
+    }
     loop_symbols = symbols
+    break_symbols = symbols
     loop_next = repeat
+    return saved
+}
+
+fn end_loop(saved: OuterLoop) {
+    end_breaks(saved.exits, saved.break_scope)
+    loop_next = saved.next
+    loop_symbols = saved.locals
+}
+
+fn loop_body(repeat: i32) {
+    let saved = begin_loop(repeat)
     let end = hole()
     let transfers = block()
     jump(233, repeat)
     resolve(end)
-    end_breaks(outer, saved_break)
-    loop_next = saved_next
-    loop_symbols = saved_symbols
+    end_loop(saved)
+}
+
+fn post_test_loop() -> bool {
+    let saved = begin_loop(-1)
+    let outer = advance_count
+    forget_mutable()
+    let start = pc
+    let transfers = block()
+    // The test is still type-checked after an unconditional transfer.
+    // Only a body that returns on every path can guarantee a return.
+    let returns = transfers && break_count == saved.exits && advance_count == outer
+    expect("while")
+    if advance_count > outer { forget_mutable() }
+    while advance_count > outer {
+        advance_count -= 1
+        resolve(advances[advance_count])
+    }
+    require_type(expression(1), 2)
+    end_line()
+    ins("85c0")
+    guard(133, start)
+    end_loop(saved)
+    return returns
 }
 
 fn counted_loop() {
@@ -6138,12 +6174,19 @@ fn statement() -> bool {
     if eat("continue") {
         if loop_next == 0 { problem(pos - 1, "E0012", "INVALID_SCOPE", "continue outside a loop") }
         release_scope(loop_symbols)
-        jump(233, loop_next)
+        if loop_next < 0 {
+            ins("e9")
+            advances[advance_count] = hole()
+            advance_count += 1
+        } else {
+            jump(233, loop_next)
+        }
         end_line()
         return true
     }
     if eat("if") { return control(false) }
     if eat("while") { return control(true) }
+    if eat("do") { return post_test_loop() }
     assign_or_call()
     end_line()
     return false

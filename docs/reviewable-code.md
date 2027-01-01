@@ -19,6 +19,25 @@ fn main() {
 
 Local arrays have fixed size and run their initializer every time execution reaches the declaration. Each call owns its own storage. `len` counts elements. A range evaluates its two i32 bounds once, from left to right, before introducing the read-only index. The end is exclusive. An equal or smaller upper bound yields zero iterations. A `continue` in a counted loop advances the index. In a `while` loop it rechecks the condition. A `break` exits the nearest loop or `switch`. A `continue` always targets the nearest loop. [Executable cases](../tests/programs/iteration.plek) include the last representable upper bound and a side-effecting compound assignment.
 
+### Post-test loops
+
+`do` runs the body before the first test. The [digit counter](../examples/do-while.plek) handles zero in one iteration.
+
+```c
+fn decimal_digits(value: u64) -> i32 {
+    let digits = 0
+    do {
+        digits += 1
+        value /= 10
+    } while value != 0
+    return digits
+}
+```
+
+As in a [C post-test loop](https://en.cppreference.com/c/language/do), a true condition starts another iteration. The condition must be `bool`. The body has its own scope, so a binding declared inside the braces is unavailable in the test. `continue` runs the test, including when it comes from a nested switch. `break` and `return` skip the test. The compiler checks the condition even when every path through the body returns.
+
+Use `while` if the loop can legitimately run zero times. Use `do` when skipping the first step would require a special case. [Native tests](../tests/post_test.plek) count condition calls and check the return paths in nested loops.
+
 ## Exhaustive switch
 
 Use a [switch](../examples/switch.plek) for a closed set of choices. The selector runs exactly once. Each arm has its own scope. Multiple labels can share a block.

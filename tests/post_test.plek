@@ -1,0 +1,121 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [schema] *
+#import from [json] *
+#import from [rejections] *
+
+private var evaluations: i32 = 0
+
+private fn again(limit: i32) -> bool {
+    evaluations += 1
+    return evaluations < limit
+}
+
+private fn first_pass(flag: bool) -> i32
+    ensures result > 0
+{
+    do {
+        if flag { return 7 } else { return 11 }
+    } while again(4)
+}
+
+private fn retry(value: i32) -> i32 {
+    do {
+        switch value {
+            case 0 { return 20 }
+            case 1 { continue }
+            default { break }
+        }
+        value = 0
+    } while again(2)
+    return 40
+}
+
+private fn nested_transfers() {
+    let outer = 0
+    let turns = 0
+    let visits = 0
+    do {
+        outer += 1
+        check(outer <= 4, "outer condition runs after continue")
+        if outer == 1 { continue }
+        let inner = 0
+        do {
+            inner += 1
+            turns += 1
+            check(inner <= 3, "inner condition runs after continue")
+            if inner != 2 { continue }
+            for index in 0..3 {
+                if index == 0 { continue }
+                if index == 2 { break }
+                visits += 1
+            }
+        } while inner < 3
+        if outer < 4 { continue }
+        break
+    } while outer < 5
+    check(outer == 4 && turns == 9 && visits == 3, "nested loop scopes")
+}
+
+fn post_test_loops() {
+    begin("post-test body runs once, continue retests and break skips the test")
+    argument("./plekc")
+    argument("run")
+    argument("examples/do-while.plek")
+    run("empty", 0)
+    expect_file("out", "1\n5\n20\n")
+    expect_file("err", "")
+    let iterations = 0
+    do { iterations += 1 } while false
+    check(iterations == 1, "initially false")
+    iterations = 0
+    do {
+        iterations += 1
+        check(iterations <= 4, "iteration bound")
+        if iterations == 1 { continue }
+        if iterations == 2 { continue }
+        if iterations == 4 { break }
+    } while again(5)
+    check(iterations == 4 && evaluations == 3, "exact number of tail calls")
+    check(first_pass(true) == 7 && first_pass(false) == 11, "definite return")
+    check(evaluations == 3, "return skips the test")
+    evaluations = 0
+    check(retry(1) == 40 && evaluations == 2, "continue from switch")
+    evaluations = 0
+    check(retry(2) == 20 && evaluations == 1, "break from switch")
+    nested_transfers()
+    let x = 1
+    do {
+        if x == 1 {
+            x = 2
+            continue
+        }
+        x = 0
+    } while x != 0 && 2 / x == 1
+    check(x == 0, "tail joins and short-circuiting")
+
+    begin("post-test scopes, return analysis and diagnostic positions")
+    must_reject("fn main(){do {} while 1}", "E0102")
+    must_reject("fn main(){do {let x=1} while x}", "E0104")
+    must_reject("fn main(){do {}}", "E0010")
+    must_reject("fn main(){do {break} while 1/0}", "E0202")
+    must_reject("#import from [standard] *\nfn main(){do {} while false let x=2}", "E0010")
+    must_reject("#import from [standard] *\nfn main(){do {continue\nlet x=2} while false}", "E0118")
+    must_reject("#import from [standard] *\nfn main(){do {return} while false\nlet x=1}", "E0118")
+    must_reject("#import from [standard] *\nfn f()->i32 {do {break} while false} fn main(){}", "E0107")
+    must_reject("#import from [standard] *\nfn f(b:bool)->i32 {do {if b {continue} else {return 1}} while false} fn main(){}", "E0107")
+    must_reject("#import from [standard] *\nfn f(b:bool)->i32 {do {if b {break} else {return 1}} while true} fn main(){}", "E0107")
+    must_reject("#import from [standard] *\nfn main(){do {} while false\ncontinue}", "E0012")
+    save("tail.plek", "#import from [standard] *\nvar z:i32=0\nfn main(){do {continue}\nwhile 5/z > 1}")
+    detailed_flags()
+    argument("run")
+    argument("tail.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0202")
+    position(report, "4", "8")
+    operands("5", "0")
+}
