@@ -5,7 +5,7 @@ Record a small example and its impact when a language feature makes the compiler
 ## Writing the compiler
 
 - [ ] **Borrowed buffers and sorting.** A sorting function needs to operate on an arbitrary local array or a subrange without copying it. Keep the length with the view, check indexes and prevent a local borrow from escaping. See [#55](https://github.com/XRedMzK/cplek/issues/55).
-- [ ] **Loop control.** The lexer increments indexes by hand, and the parser carries flags to leave loops. Specify `for`, `break` and `continue` for nested loops. See [#56](https://github.com/XRedMzK/cplek/issues/56).
+- [x] **Native loop control.** Counted ranges, `break` and `continue` are available in the standalone compiler. The [review guide](docs/reviewable-code.md) covers iteration and proposed contracts for the next features.
 - [ ] **Input and text construction.** Reporting a token requires writing individual bytes. Provide bounded text construction and input parsing with explicit failures. See [#57](https://github.com/XRedMzK/cplek/issues/57).
 - [x] **Native source ranges.** Duplicate declarations now report both names. A regression caught the difference between a symbol index and its token index. Escaped text retains its source width.
 - [x] **Runaway recursion.** [The infinite recursion example](tests/programs/endless.plek) used to exit with signal 11 on all three paths. E0205 reports the function at the 4,096-call limit. E0206 covers large frames with a separate byte budget. Moving diagnostic formatting off the normal path reduced the space each recursive call uses.
@@ -27,6 +27,6 @@ Record a small example and its impact when a language feature makes the compiler
 - [ ] **Test imports.** The Makefile concatenates the helper source and the suite because the standalone compiler cannot import a library of ordinary functions yet. Support source-relative modules without introducing path-dependent output. See [#58](https://github.com/XRedMzK/cplek/issues/58).
 - [ ] **Failure messages.** `check` can report a group and assertion number. Source-location intrinsics would let the runner identify the offending line even after another check is inserted.
 - [ ] **Embedded programs.** Multiline regression inputs in `tests/contracts.plek` require many newline and quote escapes. A raw string syntax with an explicit indentation rule would make compiler tests easier to review.
-- [ ] **Indexed assignment.** `count[id] += 1` is rejected even though `count[id] = count[id] + 1` works. Specify how to evaluate a side-effecting index exactly once.
+- [x] **Native indexed assignment.** `count[id] += 1` evaluates the index exactly once and checks bounds before the right side.
 - [ ] **Diagnostics for the developer.** A duplicate name in the combined test executable reports a line in the combined file. Preserve the source filename and range when modules become available.
 - [ ] **Test data and large numbers.** The diagnostic reader compares decimal representations of up to 256-bit results. Supporting wider integers and a shared JSON reader would reduce the amount of test-only code.
