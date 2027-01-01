@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Clang 21
+            cc: clang-21
+            flags: -O2 -g -Werror
+          - name: GCC 15
+            cc: gcc-15
+            flags: -O2 -g -Werror
+          - name: ASan and UBSan
+            cc: clang-21
+            flags: -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=all
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build plekc and run the integration suite
+        env:
+          CC: ${{ matrix.cc }}
+          CFLAGS: ${{ matrix.flags }}
+        run: |
+          # The compiler invokes clang by name, including in the GCC build.
+          export PATH="/usr/lib/llvm-21/bin:$PATH"
+          "$CC" --version
+          clang --version
+          make -B test CC="$CC" CFLAGS="$CFLAGS"
