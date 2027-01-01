@@ -255,6 +255,10 @@ static void expression(Native *g, Expr *e) {
         access_var(g, e->var, false);
         break;
     case NAME: access_var(g, e->var, false); break;
+    case LOGICAL_NOT:
+        expression(g, e->left);
+        OP(0x83, 0xf0, 0x01);
+        break;
     case NEGATE:
         expression(g, e->left);
         g->site = at;
@@ -265,6 +269,13 @@ static void expression(Native *g, Expr *e) {
         if (e->mode != P_CHECKED || e->fn)
             unsupported(at, "Поддерживается только проверяемая арифметика i32.");
         expression(g, e->left);
+        if (short_circuit(e)) {
+            OP(0x85, 0xc0, 0x0f, eq(e->op, "||") ? JNE : JE);
+            unsigned skip = word(g, 0);
+            expression(g, e->right);
+            relative(g, skip, g->pc);
+            break;
+        }
         OP(0x50);
         expression(g, e->right);
         g->site = at;

@@ -475,7 +475,17 @@ static void check_expr(Checker *c, Expr *e, Type *hint) {
                               sources(NULL, e->left));
         }
         break;
-    case BINARY: arithmetic(c, e, hint); break;
+    case LOGICAL_NOT:
+    case BINARY:
+        if (e->kind == BINARY && !short_circuit(e)) {
+            arithmetic(c, e, hint);
+            break;
+        }
+        e->type = builtin(c, e->token.at, "bool");
+        require(c, e->left, e->type);
+        if (e->right) require(c, e->right, e->type);
+        record(c, e, e->token.text, NULL);
+        break;
     case CALL: call(c, e, hint); break;
     case BUILTIN: case PRINT: case CAST: abort(); // Introduced during type checking only
     }

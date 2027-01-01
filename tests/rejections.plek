@@ -2,6 +2,7 @@
 // empty output and error code with the appropriate front end.
 fn rejected_programs() {
     begin("compile-time arithmetic errors including dead code")
+    must_reject("#import from [standard] *\nfn main() { let x = true || 1 / 0 == 0 }", "E0202")
     must_reject("#import from [standard] *\nfn main() { if false { let x: i32 = 1 / 0 }\nprint(1) }", "E0202")
     must_reject("#import from [standard] *\nfn main() { while false { let x = 1 % 0 } }", "E0202")
     must_reject("fn f(n:i32) -> i32 { return n / (3 - 3) }\nfn main() {}", "E0202")

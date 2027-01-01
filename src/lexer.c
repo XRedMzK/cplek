@@ -115,11 +115,12 @@ Token lex(Lexer *l) {
         for (size_t i = 0; i < t.length; ++i) t.chars[i] = read_char(&begin);
     } else {
         advance(l);
-        if (!strchr("(){}[],.:+-*/%=<>!", c))
+        bool logical = (c == '&' || c == '|') && *l->cursor == c;
+        if (!logical && !strchr("(){}[],.:+-*/%=<>!", c))
             error(t.at, "E0008", "INVALID_TOKEN", format("Недопустимый символ %s.", slice(start, (size_t)(l->cursor - start))),
                   c == ';' ? "Разделяйте инструкции переводом строки." : NULL);
         t.kind = SYMBOL;
-        if ((c == '-' && *l->cursor == '>') ||
+        if (logical || (c == '-' && *l->cursor == '>') ||
             (strchr("+-*/%=<>!", c) && *l->cursor == '=')) advance(l);
     }
     t.text = slice(start, (size_t)(l->cursor - start));

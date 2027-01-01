@@ -226,6 +226,7 @@ fn depth_trap(path: str) {
 
 fn logic_tests() {
     begin("short-circuit evaluation, precedence and contracts")
+    example("programs/guarded.plek", "10\n2\n10\n13\n134\n134789\n42\n")
     example("programs/logic.plek", "true\ntrue\nfalse\n134789\ntrue\ntrue\nfalse\ntrue\n2\ntrue\ntrue\n")
     program("#import from [standard] *\nvar z:i32 = 0\nfn main() { print(false && 1 / z == 0)\nprint(true || 1 / z == 0) }", "false\ntrue\n")
     trap("#import from [standard] *\nvar z:i32 = 0\nfn main() { print(true && 1 / z == 0) }", "E0202\n")
@@ -233,7 +234,6 @@ fn logic_tests() {
     trap("#import from [standard] *\nfn f(b:i32) requires b != 0 && 1 / b > 0 {}\nfn main() { f(0) }", "E0401\n")
     trap("#import from [standard] *\nfn f() -> i32 ensures result != 0 && 1 / result > 0 { return 0 }\nfn main() { print(f()) }", "E0402\n")
     begin("both operands are checked even on unreachable branches")
-    must_reject("#import from [standard] *\nfn main() { let x = true || 1 / 0 == 0 }", "E0202")
     reject("#import from [standard] *\nfn main() { let x = true || missing }")
     reject("#import from [standard] *\nfn main() { let x = false && 1 }")
     reject("#import from [standard] *\nfn main() { let x = 1 || true }")

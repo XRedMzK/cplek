@@ -170,7 +170,7 @@ The core supports functions and numeric computation without imports. Select indi
 | Import | Provides |
 | --- | --- |
 | `#import from <st-io> *` | `print(value)` with a trailing newline and byte I/O |
-| `#import from <st-bool> *` | `bool`, `true`, `false`, comparisons and conditions |
+| `#import from <st-bool> *` | `bool`, `true`, `false`, comparisons, conditions, `!`, `&&`, `\|\|` |
 | `#import from <st-string> *` | Unicode `char` and immutable strings of characters, `str` |
 | `#import from <st-numeric> *` | `@int` backed by `i32`, `@float` by `fp32`, and `@double` by `fp64` |
 | `#import from [standard] *` | All four modules |

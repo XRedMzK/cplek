@@ -93,9 +93,18 @@ static void expression(Emitter *gen, Expr *e) {
             break;
         case BINARY:
             expression(gen, e->left);
+            if (short_circuit(e)) {
+                // Materialize the right subtree only inside the taken branch.
+                e->id = ++gen->next_id;
+                fprintf(out, "bool t%u = t%u;\nif (%st%u) {\n", e->id, e->left->id,
+                        eq(e->op, "||") ? "!" : "", e->id);
+                expression(gen, e->right);
+                fprintf(out, "t%u = t%u;\n}\n", e->id, e->right->id);
+                return;
+            }
             expression(gen, e->right);
             break;
-        case CAST: case NEGATE: case PRINT: case INDEX:
+        case CAST: case NEGATE: case LOGICAL_NOT: case PRINT: case INDEX:
             expression(gen, e->left);
             break;
         case NAME: case LITERAL: break;
@@ -144,6 +153,7 @@ static void expression(Emitter *gen, Expr *e) {
             break;
         }
         break;
+    case LOGICAL_NOT: fprintf(out, "!t%u", e->left->id); break;
     case NEGATE:
         if (e->type->kind == INTEGER) math_call(out, e, '-');
         else fprintf(out, "-t%u", e->left->id);
