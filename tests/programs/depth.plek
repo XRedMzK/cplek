@@ -1,0 +1,19 @@
+#import from [standard] *
+
+fn count_down(n: i32) -> i32 {
+    if n == 0 { return 0 }
+    return count_down(n - 1) + 1
+}
+
+fn ping(n: i32) {
+    if n == 0 { return }
+}
+
+fn main() {
+    let i = 0
+    while i < 2048 {
+        ping(i % 2)
+        i += count_down(1)
+    }
+    print(count_down(510))
+}

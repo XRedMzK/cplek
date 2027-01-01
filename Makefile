@@ -51,7 +51,12 @@ bootstrap: $(BOOT_SOURCE)
 ifeq ($(strip $(SEED)),)
 	PATH=/nonexistent ./plekc build $(BOOT_SOURCE) --backend=native -o build/stage1
 else
-	PATH=/nonexistent "$(SEED)" < $(BOOT_SOURCE) > build/stage1.tmp
+	# A previous release may emit different machine code. Rebuild once
+	# with the new emitter before comparing all three stages.
+	PATH=/nonexistent "$(SEED)" < $(BOOT_SOURCE) > build/stage0.tmp
+	chmod +x build/stage0.tmp
+	mv build/stage0.tmp build/stage0
+	PATH=/nonexistent ./build/stage0 < $(BOOT_SOURCE) > build/stage1.tmp
 	chmod +x build/stage1.tmp
 	mv build/stage1.tmp build/stage1
 endif
@@ -68,4 +73,4 @@ clean:
 	$(RM) build/test-full build/test-full.plek build/test-full.tmp
 	$(RM) build/update-diagnostics build/update-diagnostics.plek build/update-diagnostics.tmp
 	$(RM) plekc build/test-native build/test-native.plek build/test-native.tmp
-	$(RM) build/stage[123] build/stage[123].tmp build/plekc-native
+	$(RM) build/stage[0123] build/stage[0123].tmp build/plekc-native

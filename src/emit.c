@@ -199,6 +199,7 @@ static void block(Emitter *gen, Stmt *s) {
         case RETURN:
             if (s->expr) {
                 expression(gen, s->expr);
+                fputs("--p_depth;\n", out);
                 if (gen->fn->post) {
                     fprintf(out, "return post%u(", gen->fn->id);
                     site(out, s->token.at);
@@ -207,7 +208,7 @@ static void block(Emitter *gen, Stmt *s) {
                         fprintf(out, ",entry%u", v->id);
                     fputs(");\n", out);
                 } else fprintf(out, "return t%u;\n", s->expr->id);
-            } else fputs("return;\n", out);
+            } else fputs("--p_depth;\nreturn;\n", out);
             break;
         case EVAL: expression(gen, s->expr); break;
         case IF:
@@ -268,7 +269,7 @@ static void postcondition_helper(Emitter *gen, Function *f) {
 void emit(FILE *out, Program *program) {
     Emitter gen = {.out = out};
     fputs(runtime, out);
-    fputs("\n// C Plek program\n", out);
+    fputs("\n// C Plek program\nstatic unsigned p_depth;\n", out);
     for (Variable *v = program->globals; v; v = v->next) {
         fprintf(out, "static %s v%u", ctype(v->type), v->id);
         if (v->length) fprintf(out, "[%u]", v->length);
@@ -283,12 +284,18 @@ void emit(FILE *out, Program *program) {
         if (f->post) postcondition_helper(&gen, f);
         signature(out, f);
         fputs(" {\n", out);
+        fputs("if (++p_depth > 512) p_fail((Diagnostic){.at = ", out);
+        site(out, f->name.at);
+        fputs(", .code = \"E0205\", .error = \"CALL_DEPTH_EXCEEDED\","
+              " .message = \"Call depth exceeds 512 active functions.\","
+              " .suggestion = \"Check the stopping condition or use a loop.\"});\n", out);
         conditions(&gen, f->pre, false);
         if (f->post) {
             for (Variable *v = f->params; v; v = v->next)
                 fprintf(out, "const %s entry%u = v%u;\n", ctype(v->type), v->id, v->id);
         }
         block(&gen, f->body);
+        if (f->result->kind == UNIT) fputs("--p_depth;\n", out);
         fputs("}\n", out);
     }
     fprintf(out, "int main(void) {\np_json = %d;\np_level = %u;\n", p_json, p_level);

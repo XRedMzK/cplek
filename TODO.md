@@ -4,6 +4,9 @@ Record a small example and its impact when a language feature makes the compiler
 
 ## Writing the compiler
 
+- [x] **Runaway recursion.** [The infinite recursion example](tests/programs/endless.plek) used to exit with signal 11 on all three paths. E0205 now reports the function at the call depth limit. Track unusually large stack frames separately from call count.
+- [ ] **Agreement on invalid programs.** A constant zero divisor in a dead branch must fail during checking. Share negative fixtures across both front ends and keep separate execution tests for dynamic failures.
+- [ ] **Language of diagnostics.** The reference compiler mixes Russian messages with English documentation. Keep identifiers stable and use English as the default in all tools.
 - [x] **Native boolean operators.** A range check now fits in `index >= 0 && index < length`. [The regression program](tests/programs/logic.plek) uses the left operand to guard buffer access. The C seed still needs the older syntax.
 - [ ] **Names and scope.** Adding a function called `condition` broke an existing parameter of `guard` in a different function. I renamed the new function to `contract_check`. Consider separate namespaces for calls and local values, or at least show both declarations in E0103.
 - [ ] **Compiler data structures.** A symbol occupies the same index in `names`, `types`, `lengths`, `locations` and `fixed`. A forgotten assignment can leak state to the next lexical scope. Explore records, typed collections and local buffers.
