@@ -239,6 +239,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Floating-point calls and callbacks.** [System V probes](tests/ffi.plek) cover nested `repr(C)` fields crossing a register boundary, spills in either bank and restoration of the rounding environment.
+- [ ] **Inspect the foreign calling convention.** `plekc api` shows field offsets, but checking whether a callback returns a mixed pair in RAX and XMM0 still involves manual classification. Expose parameter and return locations for each target, including hidden destinations and stack offsets.
+
 - [x] **Native decimal output.** The compiler links a private C Plek formatter on demand. [Regression tests](tests/vector_tests.plek) cover both widths, including large integer values whose discarded digits need zero padding.
 - [ ] **Embedded source.** The formatter needs one `runtime_line` call per line in the standalone compiler. Support a readable, statically embedded source module and keep the seed rebuild independent of the working directory. Preserve file names in diagnostics.
 - [ ] **Generic numeric modules.** The two [dense layer implementations](lib/vector.plek) need the same shape checks, dot product and ReLU. Share one implementation with an explicit accumulation width and test that each operation still rounds in that width.

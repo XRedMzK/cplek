@@ -1,0 +1,13 @@
+#import from [standard] *
+
+extern "libm.so.6" fn hypot(x: fp64, y: fp64) -> fp64
+extern "libm.so.6" fn hypotf(x: fp32, y: fp32) -> fp32
+extern "libm.so.6" fn ldexp(x: fp64, exponent: i32) -> fp64
+
+fn main() {
+    unsafe {
+        print(hypot(3.0, 4.0))
+        print(hypotf(5.0, 12.0))
+        print(ldexp(1.5, -2))
+    }
+}
