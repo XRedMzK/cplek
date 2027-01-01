@@ -239,6 +239,10 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Native binary32 and binary64.** [Float tests](tests/floats.plek) cover direct rounding, gradual underflow, exact bit inspection and checked conversions.
+- [ ] **Carry floating-point facts through expressions.** A known `u8(256.0)` already fails in an unreachable branch. The equivalent `u8(128.0 * 2.0)` currently needs execution. Once the pinned seed supports both widths, use the same rounding model to evaluate these expressions at compile time.
+- [ ] **Width selection in complex expressions.** Inference can see a neighboring scalar but cannot always see through a field path or returned function. Report where an unconstrained decimal defaulted to `fp64` and suggest an explicit width.
+
 - [ ] **Recoverable descriptor errors.** `read_i32` can recover from invalid text, overflow and insufficient space. `read_from` still traps with E0304 on OS read failures. Give callers a typed error including the operation and errno while preserving the original byte API.
 - [ ] **Selective imports.** The input tests could not use `bytes` or `size` as local names because `[support] *` already exports them. Provide explicit import lists or qualified names and test collisions across direct imports.
 

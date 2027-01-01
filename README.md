@@ -57,6 +57,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 ## Language reference
 
 - Use [signed and unsigned integers](docs/integers.md) of 8, 16, 32 or 64 bits, `bool`, `char` and `str`. Use [binary and hexadecimal literals](examples/literals.plek) such as `0b1111_0000` and `0xFF`. Arithmetic, casts and indexing are checked. Logical operators short-circuit.
+- [Floating point](docs/floats.md) supports `fp32` and `fp64`, directly rounded decimal literals, `sqrt`, special values, checked conversions and [bit inspection](examples/fp-bits.plek).
 - [Bitwise operators](docs/integers.md#bitwise-operations) keep the declared width. Try `./plekc run examples/bits.plek` for RGB channels and flags. Invalid shifts report E0213 with the count and allowed range at D2.
 - [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, [`do`/`while`](examples/do-while.plek), `break`, `continue` and explicit mutation. An [exhaustive switch](examples/switch.plek) lists missing cases at compile time.
 - [Typed pointers](docs/memory.md) borrow storage and retain its bounds. Try `./plekc run examples/pointers.plek` to swap a scalar and an array element.
@@ -77,6 +78,8 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - The [Linux system module](docs/bootstrap.md#linux-file-and-process-operations) provides file and process operations. [Tests](tests/README.md) run in C Plek.
 
 ## Migration
+
+Starting with v0.15.0, `fp32`, `fp64`, `fp_bits`, `fp32_from_bits`, `fp64_from_bits`, `sqrt`, `is_finite`, `is_infinite` and `is_nan` are reserved.
 
 Starting with v0.13.0, `union` and `is_variant` are reserved. Keep `lib/decimal.plek` beside `lib/text.plek` when copying the library. Existing text signatures are unchanged.
 

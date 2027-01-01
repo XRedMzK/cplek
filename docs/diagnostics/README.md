@@ -86,3 +86,9 @@ The [memory module](../memory.md) reports E0129 for invalid ownership or initial
 ## Maintaining the examples
 
 Run `make update-diagnostics`, review the diff and run `make test`. The [native fixture tool](../../tests/diagnostics.plek) runs the public binary and verifies each requested [schema level](error.schema.json) and the example's facts before writing files. CI checks the examples against fresh output. For D2, the schema rejects E0201 reports that omit the arithmetic data.
+
+## Floating-point diagnostics
+
+E0215 (`FLOAT_LITERAL_RANGE`) reports a decimal literal that rounds to infinity. D2 includes its spelling with sign, target type, rounding rule and a decimal string describing the largest finite magnitude.
+
+E0216 (`FLOAT_TO_INTEGER`) reports an invalid [floating-point conversion](../floats.md#conversions). The literal checker and generated code use the same fields at D2. `source_type` and `raw_bits` preserve the complete input, including a non-finite value. `target_type`, `lower_bound`, `upper_bound`, `rounding` and `store_performed` describe the rejected conversion. Interpret `raw_bits` as an unsigned integer of the source width. A JSON reader that converts all numbers to binary64 can lose low bits. When available, `sources` identifies the operand declaration.

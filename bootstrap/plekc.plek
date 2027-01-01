@@ -79,7 +79,7 @@ var depth: i32 = 0
 
 // Each symbol has a name token, type, optional buffer length and an address.
 // Type IDs are 0 void, 1 i32, 2 bool, 3 str, 4 u32, 5 u8, 6 u16,
-// 7 i8, 8 i16, 9 char, 10 i64, 11 u64. Records have nominal IDs.
+// 7 i8, 8 i16, 9 char, 10 i64, 11 u64, 12 fp32, 13 fp64. Records have nominal IDs.
 var const record_base: i32 = 32
 var field_start: i32[12289] = 0
 var field_count: i32[12289] = 0
@@ -432,6 +432,8 @@ fn type_name(kind: i32) -> str {
     if kind == 9 { return "char" }
     if kind == 10 { return "i64" }
     if kind == 11 { return "u64" }
+    if kind == 12 { return "fp32" }
+    if kind == 13 { return "fp64" }
     if kind > record_base {
         let t = names[kind - record_base]
         return text_from(source[first[t]..last[t]])
@@ -591,21 +593,29 @@ fn arithmetic_header(kind: i32, op: i32) {
     diagnostic_byte(op)
     diagnostic_byte(34)
     next_key("min")
+    lower_bound(kind)
+    next_key("max")
+    upper_bound(kind)
+    next_key("write_blocked")
+    message("true")
+    next_key("operands")
+    message("[")
+}
+
+fn lower_bound(kind: i32) {
     if kind == 1 { message("-2147483648") }
     if kind == 7 { message("-128") }
     if kind == 8 { message("-32768") }
     if kind == 10 { message("-9223372036854775808") }
     if !signed_type(kind) { message("0") }
-    next_key("max")
+}
+
+fn upper_bound(kind: i32) {
     if kind == 1 { message("2147483647") }
     if kind == 4 { message("4294967295") }
     if kind == 10 { message("9223372036854775807") }
     if kind == 11 { message("18446744073709551615") }
     if kind > 4 && !wide(kind) { decimal(maximum(kind)) }
-    next_key("write_blocked")
-    message("true")
-    next_key("operands")
-    message("[")
 }
 
 // A bootstrap value has two 32-bit words. Its high word is sign- or
@@ -1029,6 +1039,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
         }
         if diagnostic_level >= 2 {
             if same_text(code, "E0201") || same_text(code, "E0202") { arithmetic_details() }
+            float_diagnostics(t)
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
             if uncovered_kind < 0 { enum_header(-uncovered_kind) }
             if tagged(uncovered_kind) { union_details(uncovered_kind - record_base) }
@@ -1138,15 +1149,43 @@ fn digit_value(c: i32) -> i32 {
     return 16
 }
 
-fn scan_integer(start: i32) -> i32 {
-    let radix = radix_at(start)
-    let i = start
-    if radix != 10 {
-        i += 2
-        if !name_byte(source[i]) {
-            width[pos] = 2
-            problem(pos, "E0004", "INVALID_NUMBER", "expected digits after the base prefix")
+var float_token: bool[131074] = false
+
+fn scan_decimal_digits(i: i32) -> i32 {
+    if !digit(source[i]) { invalid_scalar(i, "E0004", "INVALID_NUMBER", "expected a decimal digit") }
+    while digit(source[i]) || source[i] == 95 {
+        if source[i] == 95 && !digit(source[i + 1]) {
+            invalid_scalar(i, "E0004", "INVALID_NUMBER", "expected a separator between digits")
         }
+        i += 1
+    }
+    return i
+}
+
+fn scan_decimal(start: i32) -> i32 {
+    let i = scan_decimal_digits(start)
+    // Keep the two dots in a range separate from the preceding integer.
+    if source[i] == 46 && source[i + 1] != 46 {
+        float_token[pos] = true
+        i = scan_decimal_digits(i + 1)
+    }
+    if source[i] == 101 || source[i] == 69 {
+        float_token[pos] = true
+        i += 1
+        if source[i] == 43 || source[i] == 45 { i += 1 }
+        i = scan_decimal_digits(i)
+    }
+    if name_byte(source[i]) { invalid_scalar(i, "E0004", "INVALID_NUMBER", "invalid digit for this base") }
+    return i
+}
+
+fn scan_number(start: i32) -> i32 {
+    let radix = radix_at(start)
+    if radix == 10 { return scan_decimal(start) }
+    let i = start + 2
+    if !name_byte(source[i]) {
+        width[pos] = 2
+        problem(pos, "E0004", "INVALID_NUMBER", "expected digits after the base prefix")
     }
     let begin = i
     while name_byte(source[i]) {
@@ -1347,7 +1386,7 @@ fn scan() {
                     while name_byte(source[i]) { i = i + 1 }
                 } else {
                     if digit(c) {
-                        i = scan_integer(first[pos])
+                        i = scan_number(first[pos])
                     } else {
                         if quote(c) {
                             i = quoted(i, c)
@@ -1369,7 +1408,7 @@ fn scan() {
                 if c == 34 && tokens > start && matches(pos - 1, "extern") { dynamic_image = true }
                 if at("print") { text_output = 1 }
                 if at("text_from") { dynamic_text = 1 }
-                if at("u32") || at("u64") { unsigned_output = 1 }
+                if at("u32") || at("u64") || at("fp_bits") { unsigned_output = 1 }
             }
         }
     }
@@ -2525,8 +2564,12 @@ fn number_type(t: i32) -> i32 {
     if matches(t, "i16") { return 8 }
     if matches(t, "i64") { return 10 }
     if matches(t, "u64") { return 11 }
+    if matches(t, "fp32") { return 12 }
+    if matches(t, "fp64") { return 13 }
     return 0
 }
+
+fn floating(kind: i32) -> bool { return kind == 12 || kind == 13 }
 
 fn wide(kind: i32) -> bool { return kind == 10 || kind == 11 }
 
@@ -2579,7 +2622,196 @@ fn maximum(kind: i32) -> i32 {
     return 32767
 }
 
+// Convert the decimal rational directly to the target width. Base 2^30
+// limbs leave headroom for every multiply and carry in a u64.
+fn scale_limbs(buf: mut view u64, n: i32, factor: u64, carry: u64) -> i32 {
+    for i in 0..n {
+        let v = buf[i] * factor + carry
+        buf[i] = v & 0x3fff_ffff
+        carry = v >> 30
+    }
+    if carry != 0 {
+        buf[n] = carry
+        n += 1
+    }
+    return n
+}
+
+fn scale_power(buf: mut view u64, n: i32, powers: i32, use_two: bool) -> i32 {
+    let factor: u64 = 1000000000
+    let step = 9
+    let base: u64 = 10
+    if use_two {
+        factor = 536870912
+        step = 29
+        base = 2
+    }
+    while powers >= step {
+        n = scale_limbs(mut buf, n, factor, 0)
+        powers -= step
+    }
+    factor = 1
+    for i in 0..powers { factor *= base }
+    return scale_limbs(mut buf, n, factor, 0)
+}
+
+fn limb_bits(buf: view u64, n: i32) -> i32 {
+    let bits = 30 * (n - 1)
+    let top = buf[n - 1]
+    while top != 0 {
+        top >>= 1
+        bits += 1
+    }
+    return bits
+}
+
+fn limb_compare(a: view u64, na: i32, b: view u64, nb: i32) -> i32 {
+    if na != nb { return na - nb }
+    while na > 0 {
+        na -= 1
+        if a[na] < b[na] { return -1 }
+        if a[na] > b[na] { return 1 }
+    }
+    return 0
+}
+
+fn limb_subtract(a: mut view u64, na: i32, b: view u64, nb: i32) -> i32 {
+    let borrow: u64 = 0
+    for i in 0..na {
+        let v = a[i] + 0x4000_0000 - borrow
+        if i < nb { v -= b[i] }
+        borrow = 1 - (v >> 30)
+        a[i] = v & 0x3fff_ffff
+    }
+    while na > 1 && a[na - 1] == 0 { na -= 1 }
+    return na
+}
+
+fn packed_word(x: u64) -> i32 {
+    let low = i32(x & 0x7fff_ffff)
+    if (x & 0x8000_0000) != 0 { return low | -2147483648 }
+    return low
+}
+
+fn unpack_word(v: i32) -> u64 {
+    let x = u64(v & 0x7fff_ffff)
+    if v < 0 { x += 0x8000_0000 }
+    return x
+}
+
+fn float_bits(value: u64) -> Bits {
+    return Bits { lo: packed_word(value), hi: packed_word(value >> 32) }
+}
+
+fn float_precision(kind: i32) -> i32 {
+    if kind == 12 { return 23 }
+    return 52
+}
+
+fn float_bias(kind: i32) -> i32 {
+    if kind == 12 { return 127 }
+    return 1023
+}
+
+var failed_float: i32 = 0
+var failed_negative: bool = false
+
+fn float_range(t: i32, kind: i32, negative: bool) {
+    failed_float = kind
+    failed_negative = negative
+    problem(t, "E0215", "FLOAT_LITERAL_RANGE", "literal rounds outside the finite range")
+}
+
+fn decimal_float(kind: i32, negative: bool) -> Bits {
+    let t = pos
+    if !digit(source[first[t]]) || radix_at(first[t]) != 10 { syntax("a decimal number") }
+    pos += 1
+    let sign: u64 = 0
+    if negative { sign = u64(1) << (element_bytes(kind) * 8 - 1) }
+    // A binary64 rounding boundary is an integer times a power of two,
+    // with at most 768 significant decimal digits. After the first 800
+    // only the presence of a nonzero tail can affect a tie.
+    let a: u64[136] = 0
+    let b: u64[136] = 0
+    let na = 1
+    let digits_kept = 0
+    let sticky = false
+    let scale = 0
+    let fraction = false
+    let i = first[t]
+    while i < last[t] {
+        let c = source[i]
+        i += 1
+        if c == 95 { continue }
+        if c == 46 {
+            fraction = true
+            continue
+        }
+        if c == 101 || c == 69 {
+            let down = source[i] == 45
+            if down || source[i] == 43 { i += 1 }
+            let exp = 0
+            while i < last[t] {
+                if source[i] != 95 && exp < 2000000 { exp = exp * 10 + (source[i] - 48) }
+                i += 1
+            }
+            if down { scale -= exp } else { scale += exp }
+            break
+        }
+        if fraction { scale -= 1 }
+        if digits_kept == 0 && c == 48 { continue }
+        if digits_kept == 800 {
+            if c != 48 { sticky = true }
+            scale += 1
+            continue
+        }
+        na = scale_limbs(mut a, na, 10, u64(c - 48))
+        digits_kept += 1
+    }
+    if digits_kept == 0 || digits_kept + scale < -323 { return float_bits(sign) }
+    if digits_kept + scale > 309 { float_range(t, kind, negative) }
+    b[0] = 1
+    let nb = 1
+    if scale < 0 { nb = scale_power(mut b, nb, -scale, false) }
+    if scale > 0 { na = scale_power(mut a, na, scale, false) }
+
+    let bias = float_bias(kind)
+    let fraction_bits = float_precision(kind)
+    let exponent = limb_bits(a, na) - limb_bits(b, nb)
+    if exponent > bias + 1 { float_range(t, kind, negative) }
+    if exponent < 1 - bias { exponent = 1 - bias }
+    if exponent < 0 { na = scale_power(mut a, na, -exponent, true) }
+    if exponent > 0 { nb = scale_power(mut b, nb, exponent, true) }
+    if exponent > 1 - bias && limb_compare(a, na, b, nb) < 0 {
+        na = scale_limbs(mut a, na, 2, 0)
+        exponent -= 1
+    }
+
+    // Extract the leading bit and fraction. The last doubling compares
+    // twice the exact remainder with the denominator for ties-to-even.
+    let sig: u64 = 0
+    for bit in 0..fraction_bits + 1 {
+        sig <<= 1
+        if limb_compare(a, na, b, nb) >= 0 {
+            na = limb_subtract(mut a, na, b, nb)
+            sig += 1
+        }
+        na = scale_limbs(mut a, na, 2, 0)
+    }
+    let half = limb_compare(a, na, b, nb)
+    if half > 0 || (half == 0 && (sticky || (sig & 1) != 0)) { sig += 1 }
+    if sig == (u64(2) << fraction_bits) {
+        sig >>= 1
+        exponent += 1
+    }
+    if exponent > bias { float_range(t, kind, negative) }
+    let encoded = (u64(exponent + bias - 1) << fraction_bits) + sig
+    return float_bits(sign | encoded)
+}
+
 fn literal(kind: i32, negative: bool) -> Bits {
+    if floating(kind) { return decimal_float(kind, negative) }
+    if float_token[pos] { syntax("an integer") }
     if diagnostic_level == 2 {
         evidence.target = kind
         evidence.literal_at = pos
@@ -2620,7 +2852,7 @@ fn literal(kind: i32, negative: bool) -> Bits {
 }
 
 fn emit_integer(kind: i32, v: Bits) {
-    if wide(kind) {
+    if wide(kind) || kind == 13 {
         ins("48b8")
         word(v.lo)
         word(v.hi)
@@ -2685,6 +2917,13 @@ fn require_at(t: i32, actual: i32, wanted: i32) {
 }
 
 fn builtin(t: i32) -> i32 {
+    if matches(t, "fp_bits") { return 33 }
+    if matches(t, "fp32_from_bits") { return 34 }
+    if matches(t, "fp64_from_bits") { return 35 }
+    if matches(t, "is_nan") { return 36 }
+    if matches(t, "is_finite") { return 37 }
+    if matches(t, "is_infinite") { return 38 }
+    if matches(t, "sqrt") { return 39 }
     if matches(t, "read_byte") { return 1 }
     if matches(t, "write_byte") { return 2 }
     if matches(t, "write_error_byte") { return 3 }
@@ -2749,8 +2988,8 @@ fn zero_initializer(kind: i32) {
 }
 
 fn array_length(kind: i32) -> i32 {
-    if kind >= 0 && !integer(kind) && kind != 2 && kind <= record_base {
-        problem(pos - 1, "E0121", "INVALID_BUFFER", "expected integer, bool, enum, record or union elements")
+    if kind >= 0 && !integer(kind) && !floating(kind) && kind != 2 && kind <= record_base {
+        problem(pos - 1, "E0121", "INVALID_BUFFER", "expected numeric, bool, enum, function, record or union elements")
     }
     let n = literal(1, false).lo
     if n < 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "empty buffer") }
@@ -3347,7 +3586,7 @@ fn record_declaration() {
             field_problem = name
             layout_error(pos, "a record cannot contain itself by value")
         }
-        if c_layout[id] != 0 && number_type(pos) == 0 && !at("bool") && c_layout[nested] == 0 {
+        if c_layout[id] != 0 && !integer(number_type(pos)) && !at("bool") && c_layout[nested] == 0 {
             field_problem = name
             layout_error(pos, "repr(C) requires fixed-width integers, bool or another repr(C) record")
         }
@@ -3401,7 +3640,7 @@ fn global_field(kind: i32) {
         constant(variants[qualified_variant(kind)].value)
         return
     }
-    if integer(kind) {
+    if integer(kind) || floating(kind) {
         emit_integer(kind, literal(kind, eat("-")))
         return
     }
@@ -3661,7 +3900,7 @@ fn global_binding() {
     let id = bind(t, kind)
     if immutable { fixed[id] = 1 }
     let size = 4
-    if wide(kind) || function_kind(kind) { size = 8 }
+    if wide(kind) || kind == 13 || function_kind(kind) { size = 8 }
     global_bytes = align_up(global_bytes, size)
     if eat("[") {
         if immutable { problem(pos - 1, "E0121", "INVALID_BUFFER", "constant buffer") }
@@ -3682,7 +3921,7 @@ fn global_binding() {
     if lengths[id] > 0 {
         if kind < 0 { enum_fill(kind, locations[id], lengths[id]) } else { zero_initializer(kind) }
     } else {
-        if integer(kind) || kind < 0 {
+        if integer(kind) || floating(kind) || kind < 0 {
             let initial = Bits { lo: 0, hi: 0 }
             if kind < 0 {
                 initial = signed_fact(variants[qualified_variant(kind)].value)
@@ -4519,6 +4758,7 @@ fn builtin_call(kind: i32, t: i32) -> i32 {
     expect(")")
     if kind == 7 {
         if value == 0 { problem(pos - 1, "E0116", "VALUE_REQUIRED", "cannot print void") }
+        if floating(value) { problem(t, "E0113", "INVALID_OPERATION", "use fp_bits for floating-point output") }
         if value > record_base || function_kind(value) { problem(t, "E0113", "INVALID_OPERATION", "print expects a printable scalar") }
         if value < 0 {
             enum_guard(t, -value)
@@ -4850,7 +5090,7 @@ fn memory_name(t: i32) -> i32 {
 fn element_bytes(kind: i32) -> i32 {
     if kind == 2 || kind == 5 || kind == 7 { return 1 }
     if kind == 6 || kind == 8 { return 2 }
-    if wide(kind) || function_kind(kind) { return 8 }
+    if wide(kind) || kind == 13 || function_kind(kind) { return 8 }
     if kind > record_base { return record_bytes[kind - record_base] }
     return 4
 }
@@ -5568,6 +5808,10 @@ fn call(t: i32) -> i32 {
     let cast = number_type(t)
     if cast != 0 {
         let value = typed(1, cast)
+        if floating(cast) || floating(value) {
+            expect(")")
+            return float_cast(t, value, cast)
+        }
         if value < 0 && !function_kind(value) && cast == 1 {
             expect(")")
             return 1
@@ -5595,6 +5839,7 @@ fn call(t: i32) -> i32 {
     let kind = builtin(t)
     if layout_query(kind) { return layout_value(kind) }
     if kind == 32 { return variant_test(t) }
+    if kind >= 33 { return float_intrinsic(t, kind) }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
     if kind >= 24 { return memory_call(kind, t) }
     if kind != 0 { return builtin_call(kind, t) }
@@ -5737,21 +5982,24 @@ fn subscript(id: i32, mode: i32, star: bool) -> i32 {
     return kind
 }
 
-// Prefer a declared operand type to the default i32 for bare literals.
+// Decimal forms default to fp64. A declared width takes precedence.
 fn number_hint(hint: i32) -> i32 {
-    if integer(hint) { return hint }
+    let real = float_token[pos]
+    if floating(hint) && radix_at(first[pos]) == 10 { return hint }
+    if integer(hint) && !real { return hint }
     if pos + 2 <= tokens {
-        // Only look across an operator that relates the two numeric types.
-        pos = pos + 1
+        pos += 1
         let order = precedence()
-        pos = pos - 1
-        if order <= 2 || order == 8 { return 1 }
-        let t = pos + 2
-        let cast = number_type(t)
-        if cast != 0 { return cast }
-        let id = find(t)
-        if integer(types[id]) { return types[id] }
+        pos -= 1
+        if order > 2 && order != 8 {
+            let t = pos + 2
+            let candidate = number_type(t)
+            if candidate == 0 { candidate = types[find(t)] }
+            if floating(candidate) && radix_at(first[pos]) == 10 { return candidate }
+            if integer(candidate) && !real { return candidate }
+        }
     }
+    if real { return 13 }
     return 1
 }
 
@@ -5798,6 +6046,17 @@ fn atom(hint: i32) -> i32 {
         enter()
         let kind = primary(hint)
         depth = depth - 1
+        if floating(kind) {
+            if kind == 12 {
+                ins("0fbaf81f")
+                fact.lo ^= -2147483648
+            } else {
+                ins("480fbaf83f")
+                fact.hi ^= -2147483648
+            }
+            operand_id = 0
+            return kind
+        }
         if integer(kind) == false { syntax("an integer") }
         check_constant(op, kind, 1, Bits { lo: 0, hi: 0 }, 0)
         save_operands(kind, true)
@@ -6330,7 +6589,276 @@ fn bit_operation(t: i32, kind: i32, rhs: i32, left_id: i32, left_known: i32, lef
     if known != 0 { fact = fold_bits(kind, op, left, fact) }
 }
 
+// Native values use the usual integer slots. A scalar operation uses
+// XMM0 and XMM1 and rounds once at the selected width.
+fn float_prefix(kind: i32) {
+    if kind == 12 { byte(243) } else { byte(242) }
+}
+
+fn float_result(kind: i32) {
+    if kind == 12 { ins("660f7ec0") } else { ins("66480f7ec0") }
+}
+
+fn float_binary(t: i32, order: i32, kind: i32) -> i32 {
+    known = 0
+    ins("66480f6ec85866480f6ec0") // right to xmm1, left to xmm0
+    if order <= 4 {
+        need_bool()
+        if kind == 13 { byte(102) }
+        ins("0f2ec10f") // ucomiss / ucomisd
+        byte(unsigned_comparison(t))
+        byte(192)
+        // Unordered sets ZF, CF and PF. Only != accepts it.
+        if matches(t, "!=") { ins("0f9ac208d0") } else { ins("0f9bc220d0") }
+        ins("0fb6c0")
+        return 2
+    }
+    let op = source[first[t]]
+    if op == 37 { problem(t, "E0113", "INVALID_OPERATION", "remainder requires integers") }
+    float_prefix(kind)
+    if op == 43 { ins("0f58c1") }
+    if op == 45 { ins("0f5cc1") }
+    if op == 42 { ins("0f59c1") }
+    if op == 47 { ins("0f5ec1") }
+    float_result(kind)
+    return kind
+}
+
+fn float_intrinsic(t: i32, op: i32) -> i32 {
+    if op == 34 || op == 35 {
+        let input = 4
+        if op == 35 { input = 11 }
+        require_type(typed(1, input), input)
+        expect(")")
+        if input == 4 { return 12 }
+        return 13
+    }
+    let kind = expression(1)
+    if !floating(kind) { problem(t, "E0113", "INVALID_OPERATION", "expected fp32 or fp64") }
+    expect(")")
+    if op == 33 {
+        if kind == 12 { return 4 }
+        return 11
+    }
+    known = 0
+    if op == 39 {
+        ins("66480f6ec0")
+        float_prefix(kind)
+        ins("0f51c0")
+        float_result(kind)
+        return kind
+    }
+    need_bool()
+    // Compare the magnitude to infinity. This also handles signaling NaNs
+    // without executing any FP instruction on their payload.
+    if kind == 12 {
+        ins("25ffffff7f3d0000807f")
+    } else {
+        ins("480fbaf03f48b9000000000000f07f4839c8")
+    }
+    if op == 36 { ins("0f97c0") }
+    if op == 37 { ins("0f92c0") }
+    if op == 38 { ins("0f94c0") }
+    ins("0fb6c0")
+    return 2
+}
+
+fn int_to_float(input: i32, target: i32) {
+    if !wide(input) {
+        if signed_type(input) { ins("4898") } else { ins("89c0") }
+    }
+    if input == 11 {
+        // For values above INT64_MAX, halve with a sticky low bit so that
+        // rounding after conversion and exact doubling agrees with one step.
+        ins("4885c00f89")
+        let small = hole()
+        ins("4889c183e10148d1e84809c8")
+        float_prefix(target)
+        ins("480f2ac0")
+        float_prefix(target)
+        ins("0f58c0e9")
+        let done = hole()
+        resolve(small)
+        float_prefix(target)
+        ins("480f2ac0")
+        resolve(done)
+    } else {
+        float_prefix(target)
+        ins("480f2ac0")
+    }
+    float_result(target)
+}
+
+var conversion_input: i32 = 0
+var conversion_target: i32 = 0
+
+fn float_conversion_details(input: i32, target: i32, id: i32) {
+    next_key("source_type")
+    json_string(type_name(input))
+    next_key("target_type")
+    json_string(type_name(target))
+    next_key("rounding")
+    json_string("toward_zero")
+    next_key("store_performed")
+    message("false")
+    next_key("lower_bound")
+    lower_bound(target)
+    next_key("upper_bound")
+    upper_bound(target)
+    operand_sources(id, 0)
+    next_key("raw_bits")
+}
+
+fn float_diagnostics(t: i32) {
+    if failed_float != 0 {
+        next_key("target_type")
+        json_string(type_name(failed_float))
+        next_key("decimal_literal")
+        diagnostic_byte(34)
+        if failed_negative { diagnostic_byte(45) }
+        emit_name(t)
+        diagnostic_byte(34)
+        next_key("rounding")
+        json_string("nearest_even")
+        next_key("max_finite")
+        if failed_float == 12 { json_string("3.4028234663852886e38") } else { json_string("1.7976931348623157e308") }
+    }
+    if conversion_input != 0 {
+        float_conversion_details(conversion_input, conversion_target, operand_id)
+        write_static_integer(fact, 11)
+    }
+}
+
+fn invalid_float_cast(t: i32, input: i32, target: i32) {
+    conversion_input = input
+    conversion_target = target
+    problem(t, "E0216", "FLOAT_TO_INTEGER", "truncated value is outside the target integer range")
+}
+
+// Decode the literal bits directly. Even the previous seed can check
+// integer conversions in dead branches without doing any FP arithmetic.
+fn constant_float_cast(t: i32, input: i32, target: i32) -> Bits {
+    let raw = unpack_word(fact.lo) | (unpack_word(fact.hi) << 32)
+    let negative = (raw >> (element_bytes(input) * 8 - 1)) != 0
+    let frac = float_precision(input)
+    let bias = float_bias(input)
+    let exp = i32((raw >> frac) & u64(bias * 2 + 1)) - bias
+    if exp < 0 { return float_bits(0) }
+    if exp > 63 || (negative && !signed_type(target)) { invalid_float_cast(t, input, target) }
+    let leading = u64(1) << frac
+    let magnitude = leading | (raw & (leading - 1))
+    if exp >= frac { magnitude <<= exp - frac } else { magnitude >>= frac - exp }
+    let bits = element_bytes(target) * 8
+    if signed_type(target) { bits -= 1 }
+    if bits < 64 {
+        let cutoff = u64(1) << bits
+        if magnitude > cutoff || (magnitude == cutoff && !negative) { invalid_float_cast(t, input, target) }
+    }
+    if negative { magnitude = (~magnitude) + 1 }
+    return float_bits(magnitude)
+}
+
+fn float_cast_handler(t: i32, input: i32, target: i32) -> i32 {
+    ins("e9")
+    let skip = hole()
+    let failure = pc
+    let site = fragment()
+    if diagnostic_level < 0 {
+        message("E0216 FLOAT_TO_INTEGER at line ")
+        decimal(line_of[t])
+        message(", column ")
+        decimal(column_of[t])
+    } else {
+        error_prefix(t, "E0216", "FLOAT_TO_INTEGER", "truncated value is outside the target integer range")
+        if diagnostic_level == 2 {
+            float_conversion_details(input, target, operand_id)
+            write_fragment(site)
+            print_saved(11, true)
+            site = fragment()
+        }
+        message("}")
+    }
+    diagnostic_byte(10)
+    write_fragment(site)
+    ins("bf")
+    word(1)
+    terminate()
+    resolve(skip)
+    return failure
+}
+
+fn float_to_int(t: i32, input: i32, target: i32) {
+    if known != 0 { fact = constant_float_cast(t, input, target) }
+    if input == 12 { ins("89c0") }
+    ins("4989c166480f6ec0") // keep original bits in r9
+    let failure = float_cast_handler(t, input, target)
+    let end = 0
+    if target == 11 {
+        // Subtract 2^63 exactly on the high half. Invalid conversions
+        // return the signed minimum, which is negative and rejected.
+        if input == 12 { ins("b90000005f") } else { ins("48b9000000000000e043") }
+        ins("66480f6ec9")
+        if input == 13 { byte(102) }
+        ins("0f2ec10f82")
+        let low = hole()
+        float_prefix(input)
+        ins("0f5cc1")
+        float_prefix(input)
+        ins("480f2cc04885c0")
+        guard(136, failure)
+        ins("480fbae83fe9")
+        end = hole()
+        resolve(low)
+    }
+    float_prefix(input)
+    ins("480f2cc0") // cvttss2si or cvttsd2si, truncate toward zero
+    if target == 10 {
+        // INT64_MIN is both the indefinite value and a valid conversion.
+        // Only the exact -2^63 encoding may yield it at either width.
+        ins("48b900000000000000804839c80f85")
+        let done = hole()
+        if input == 12 { ins("4181f9000000df") } else { ins("48b9000000000000e0c34939c9") }
+        guard(133, failure)
+        resolve(done)
+    } else {
+        if target == 11 {
+            ins("4885c0")
+            guard(136, failure)
+            resolve(end)
+        } else {
+            if target == 1 { ins("4863c8") }
+            if target == 4 { ins("89c1") }
+            if target == 5 { ins("0fb6c8") }
+            if target == 6 { ins("0fb7c8") }
+            if target == 7 { ins("480fbec8") }
+            if target == 8 { ins("480fbfc8") }
+            ins("4839c8")
+            guard(133, failure)
+        }
+    }
+}
+
+fn float_cast(t: i32, input: i32, target: i32) -> i32 {
+    if input == target { return target }
+    if floating(target) {
+        if floating(input) {
+            ins("66480f6ec0")
+            float_prefix(input)
+            ins("0f5ac0")
+            float_result(target)
+        } else {
+            if !integer(input) { problem(t, "E0110", "INVALID_CONVERSION", "invalid conversion") }
+            int_to_float(input, target)
+        }
+        known = 0
+    } else {
+        float_to_int(t, input, target)
+    }
+    return target
+}
+
 fn binary(t: i32, order: i32, kind: i32, left_id: i32) -> i32 {
+    if floating(kind) { return float_binary(t, order, kind) }
     if wide(kind) || function_kind(kind) { byte(72) }
     ins("89c158")          // right in rcx, left in rax
     if order <= 4 {
@@ -6539,9 +7067,7 @@ fn assign_or_call() {
             if shift || op == 38 || op == 124 || op == 94 {
                 bit_operation(t_op, kind, rhs, left_id, has_fact[id], facts[id])
             } else {
-                if wide(kind) { byte(72) }
-                ins("89c158")
-                math(t_op, kind, left_id)
+                let result_type = binary(t_op, 9, kind, left_id)
                 check_constant(t_op, kind, has_fact[id], facts[id], left_id)
             }
         } else {

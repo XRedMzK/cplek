@@ -134,6 +134,12 @@
         "result": false
       }
     },
+    "noFloatDetails": {
+      "properties": {
+        "source_type": false, "target_type": false, "decimal_literal": false, "max_finite": false,
+        "rounding": false, "raw_bits": false, "lower_bound": false, "upper_bound": false, "store_performed": false
+      }
+    },
     "noArithmetic": {
       "properties": {
         "target": false, "operator": false, "operands": false, "min": false,
@@ -145,7 +151,7 @@
       "properties": { "handling_context": false, "handling_site": false, "union": false, "union_declaration": false, "alternatives": false, "enum": false, "enum_declaration": false, "variants": false, "variant": false, "discriminant": false }
     },
     "D0": {
-      "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }],
+      "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
       "properties": {
         "selector_type": false, "missing": false,
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
@@ -154,7 +160,7 @@
       }
     },
     "D1": {
-      "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }],
+      "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
       "properties": { "sources": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false }
     },
     "D2": {
@@ -247,6 +253,33 @@
         {
           "if": { "properties": { "code": { "const": "E0140" } } },
           "then": { "required": ["union", "union_declaration", "alternatives", "handling_context", "handling_site"] }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0215" } } },
+          "then": {
+            "required": ["target_type", "decimal_literal", "max_finite", "rounding"],
+            "properties": {
+              "target_type": { "enum": ["fp32", "fp64"] },
+              "decimal_literal": { "type": "string", "minLength": 1 },
+              "max_finite": { "type": "string", "minLength": 1 },
+              "rounding": { "const": "nearest_even" }
+            }
+          }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0216" } } },
+          "then": {
+            "required": ["source_type", "target_type", "rounding", "store_performed", "lower_bound", "upper_bound", "raw_bits"],
+            "properties": {
+              "source_type": { "enum": ["fp32", "fp64"] },
+              "target_type": { "enum": ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] },
+              "rounding": { "const": "toward_zero" },
+              "store_performed": { "const": false },
+              "raw_bits": { "type": "integer", "minimum": 0 },
+              "lower_bound": { "type": "integer" },
+              "upper_bound": { "type": "integer" }
+            }
+          }
         },
         {
           "if": { "properties": { "code": { "const": "E0214" } } },
