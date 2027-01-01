@@ -2,6 +2,14 @@
 
 Record a small example and its impact when a language feature makes the compiler or its tests harder to write. These notes describe observations. Proposed syntax still needs a design review. See also [the original feedback](https://github.com/XRedMzK/cplek/issues/15).
 
+## Standard library
+
+- [ ] **Native sorting library.** Implement the algorithms in C Plek, starting with ascending in-place sorts over `mut view i32`. Support whole arrays and slices. Use the same calling convention for every algorithm and document stability, worst-case time and extra storage.
+  - [ ] Start with insertion sort, selection sort and bubble sort as small, readable reference implementations.
+  - [ ] Add quicksort, merge sort and heapsort. Bound recursion on adversarial inputs and make scratch space explicit for merge sort.
+  - [ ] Cover counting sort and radix sort for integer keys, including negative values. Document when the key range or scratch capacity is unsuitable.
+  - [ ] Test empty and single-element slices, duplicates, sorted and reverse-sorted input, signed limits and randomized data. Check ordering, preservation of every element and unchanged data outside the slice. Verify stability with tagged equal keys for algorithms that promise it.
+
 ## Writing the compiler
 
 - [ ] **Fallible results.** Global last-error variables can lose a previous failure between calls. Track typed outcomes with exhaustive handling in [#61](https://github.com/XRedMzK/cplek/issues/61).
