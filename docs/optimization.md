@@ -20,7 +20,7 @@ let result: u32 = a / 8
 | --- | --- | --- |
 | Source | `a / 8` | Request the integer quotient. |
 | Semantics | `DIV_U32(a, 8)` | For every `u32` input, return the whole part of the nonnegative quotient. |
-| Possible implementation | `SHR(a, 3)` | Shift right by three bits, filling with zeros. |
+| Native implementation | `SHR(a, 3)` | Shift right by three bits, filling with zeros. |
 
 `DIV_U32` and `SHR` are explanatory notation. Write any `u32` value as `a = 8q + r` with `0 <= r < 8`. The low three bits contain exactly `r`. Discarding them leaves `q`. This explains why the rule works for every input in its domain.
 
@@ -33,12 +33,25 @@ For other constant divisors, the compiler may multiply by a precomputed value, s
 ```sh
 set -e
 make
-./plekc < examples/divide-by-eight.plek > build/divide
-chmod +x build/divide
+./plekc explain examples/divide-by-eight.plek
+./plekc explain examples/divide-by-eight.plek --format=json
+./plekc build examples/divide-by-eight.plek -o build/divide
 ./build/divide
 ```
 
-For inputs `7`, `8` and `9`, the program prints `0`, `1` and `1`. These values test division semantics. Replacing division with a shift remains a proposed optimization.
+For inputs `7`, `8` and `9`, the program prints `0`, `1` and `1`. The optimizer emits `shr eax, 3` (bytes `c1 e8 03`) at the division. The [native tests](../tests/explain.plek) compare these bytes at the reported ELF offset and check every unsigned 16-bit input against ordinary division.
+
+`plekc explain [FILE]` compiles the program and prints the decisions it made. Omit the file or use `-` to read stdin. The command writes no executable and never runs the program. A failed compilation produces diagnostics on stderr and no partial report. Imported functions keep their original file and position. Only user source is included. The report describes code emission, so a recorded expression may be in a branch that never executes.
+
+For tools, `--format=json` returns `target` and an `optimizations` array. Each entry gives the source file, one-based range with exclusive end, normalized `source`, `rule`, `type`, `replacement`, `proof`, zero-based `elf_offset` and hex `bytes`. An empty byte string marks the point of an omitted guard. Compare against a build of the same source with identical format and diagnostic options, since embedded diagnostics change machine offsets. An empty list means no recorded rule applied. A report holds up to 65,536 entries.
+
+| Rule | Condition and effect |
+| --- | --- |
+| `unsigned_division_by_power_of_two` | The dividend is `u8`, `u16`, `u32` or `u64`. The divisor is a single literal `2^k` with `k > 0`. Emit a logical right shift by `shift` bits. Evaluate the left operand once. |
+| `fixed_array_index` | A nonnegative literal `index` is below the fixed `length`. Omit the dynamic guard. A literal outside the array still reports E0204 at compile time. |
+| `bounded_loop_index` | In `for i in 0..len(a)`, the immutable index in `a[i]` is within this same fixed array or view. Emit its address calculation without the redundant guard. Preserve checks for other buffers, computed indices, pointers and resizable owners. |
+
+For a bounds rule, `type` describes the index. This report follows the idea of [serialized optimization remarks](https://llvm.org/docs/Remarks.html) and includes bytes from the finished native image.
 
 ## Proposed user-defined rules
 
@@ -53,5 +66,3 @@ optimization unsigned_division {
 ```
 
 The compiler should apply a rule only after verifying equivalence or checking a sufficient correctness argument for its full domain. Preserve the result and type, evaluation order and count, side effects, arithmetic failures and [function contracts](contracts.md). If the evidence is insufficient, keep the original operation.
-
-A future `plekc explain` report should give the source range, original operation, rule, conditions, replacement and justification.

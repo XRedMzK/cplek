@@ -68,6 +68,7 @@ var fixed: i32[4097] = 0
 var pointed: i32[4097] = 0
 var shared_owner: bool[4097] = false
 var addressed: i32[4097] = 0
+var range_buffer: i32[4097] = 0
 var pointer_extent: i32[4097] = 0
 var address_extent: i32 = 0
 var unsafe_depth: i32 = 0
@@ -247,6 +248,7 @@ var child_start: i32 = 0
 fn help() {
     print("plekc check [FILE]")
     print("plekc api [FILE]")
+    print("plekc explain [FILE]")
     print("plekc build FILE -o OUTPUT")
     print("plekc run FILE [-- ARGS...]")
     print("Options: --format=text|json --diagnostics=D0|D1|D2 --version --help")
@@ -322,6 +324,7 @@ fn options() {
             if same_text(opt, "build") { command_mode = 2 }
             if same_text(opt, "run") { command_mode = 3 }
             if same_text(opt, "api") { command_mode = 4 }
+            if same_text(opt, "explain") { command_mode = 5 }
             if command_mode != 0 { continue }
             command_mode = 1
         }
@@ -389,6 +392,10 @@ fn deliver() {
     }
     if command_mode == 4 {
         api_snapshot()
+        return
+    }
+    if command_mode == 5 {
+        explain()
         return
     }
     if command_mode >= 2 {
@@ -497,7 +504,9 @@ fn next_key(text: str) {
     key(text)
 }
 
-fn json_position(t: i32) {
+fn json_position(t: i32) { json_range(t, t) }
+
+fn json_range(t: i32, stop: i32) {
     key("file")
     json_string(source_name(t))
     next_key("line")
@@ -505,9 +514,9 @@ fn json_position(t: i32) {
     next_key("column")
     decimal(column_of[t])
     next_key("end_line")
-    decimal(line_of[t])
+    decimal(line_of[stop])
     next_key("end_column")
-    decimal(column_of[t] + width[t])
+    decimal(column_of[stop] + width[stop])
 }
 
 fn token_text(t: i32) {
@@ -2816,6 +2825,7 @@ fn bind(t: i32, kind: i32) -> i32 {
     fixed[symbols] = 0
     pointed[symbols] = 0
     addressed[symbols] = 0
+    range_buffer[symbols] = 0
     pointer_extent[symbols] = 0
     released[symbols] = 0
     has_fact[symbols] = 0
@@ -5063,6 +5073,134 @@ fn api_snapshot() {
     api_output = false
 }
 
+// Keep only token indices and machine offsets. Reporting waits for
+// successful validation and relocation, even if a later module fails.
+enum Rule { UnsignedShift, LiteralIndex, RangeIndex }
+record Change {
+    rule: Rule
+    start: i32
+    stop: i32
+    kind: i32
+    value: i32
+    bound: i32
+    offset: i32
+    end: i32
+}
+var changes: Change[65536] = Change { rule:Rule.UnsignedShift, start:0, stop:0, kind:0, value:0, bound:0, offset:0, end:0 }
+var recorded: i32 = 0
+
+fn note_change(rule: Rule, start: i32, kind: i32, value: i32, bound: i32, offset: i32) {
+    if command_mode != 5 || active_unit == 0 { return }
+    if recorded == len(changes) { limit("optimization report exceeds 65536 entries") }
+    changes[recorded] = Change {
+        rule:rule, start:start, stop:pos-1, kind:kind,
+        value:value, bound:bound, offset:offset, end:pc
+    }
+    recorded += 1
+}
+
+fn describe_change(item: Change, json: bool) {
+    let name = "unsigned_division_by_power_of_two"
+    let replacement = "shr"
+    let proof = "Unsigned division by a positive literal power of two discards the low bits."
+    if item.rule == Rule.LiteralIndex {
+        name = "fixed_array_index"
+        replacement = "omit_bounds_check"
+        proof = "The literal index is nonnegative and below the fixed array length."
+    }
+    if item.rule == Rule.RangeIndex {
+        name = "bounded_loop_index"
+        replacement = "omit_bounds_check"
+        proof = "The immutable index runs from zero to the exclusive length of this same fixed array or view."
+    }
+    if json {
+        message("{")
+        json_range(item.start, item.stop)
+        next_key("source")
+        api_range(item.start, item.stop + 1)
+        next_key("rule")
+        json_string(name)
+        next_key("type")
+        json_string(type_name(item.kind))
+        next_key("replacement")
+        json_string(replacement)
+        if item.rule == Rule.UnsignedShift {
+            next_key("shift")
+            decimal(item.value)
+        }
+        if item.rule == Rule.LiteralIndex {
+            next_key("index")
+            decimal(item.value)
+            next_key("length")
+            decimal(item.bound)
+        }
+        if item.rule == Rule.RangeIndex {
+            next_key("range")
+            api_range(item.value, item.bound)
+        }
+        next_key("proof")
+        json_string(proof)
+        next_key("elf_offset")
+        decimal(item.offset)
+        next_key("bytes")
+        diagnostic_byte(34)
+        let hex = "0123456789abcdef"
+        for i in item.offset..item.end {
+            let v = i32(image[i])
+            diagnostic_byte(code_at(hex, v / 16))
+            diagnostic_byte(code_at(hex, v % 16))
+        }
+        message("\"}")
+        return
+    }
+    let path = source_name(item.start)
+    for i in 0..str_len(path) { utf8(code_at(path, i)) }
+    message(":")
+    decimal(line_of[item.start])
+    message(":")
+    decimal(column_of[item.start])
+    message("  ")
+    api_range(item.start, item.stop + 1)
+    message("  ->  ")
+    message(replacement)
+    if item.rule == Rule.UnsignedShift {
+        message(" ")
+        decimal(item.value)
+    }
+    if item.rule == Rule.LiteralIndex {
+        message("  (")
+        decimal(item.value)
+        message(" < ")
+        decimal(item.bound)
+        message(")")
+    }
+    if item.rule == Rule.RangeIndex {
+        message("  (")
+        api_range(item.value, item.bound)
+        message(")")
+    }
+    message("  [")
+    message(type_name(item.kind))
+    message(", ELF offset ")
+    decimal(item.offset)
+    message("]\n  ")
+    message(proof)
+    message("\n")
+}
+
+fn explain() {
+    api_output = true
+    let json = diagnostic_level >= 0
+    if json { message("{\"target\":\"linux-x86_64\",\"optimizations\":[") }
+    if !json && recorded == 0 { message("No recorded optimizations.\n") }
+    for i in 0..recorded {
+        if i != 0 && json { message(",") }
+        describe_change(changes[i], json)
+    }
+    if json { message("]}\n") }
+    api_output = false
+}
+
 fn declarations() {
     if has_system { system_start() }
     if dynamic_text != 0 { global_bytes = 8389120 }
@@ -6587,6 +6725,7 @@ fn checked_index(t: i32, id: i32, star: bool) {
         constant(0)
     } else {
         expect("[")
+        let start = pos
         locked[id] += 1
         require_type(expression(1), 1)
         locked[id] -= 1
@@ -6594,6 +6733,15 @@ fn checked_index(t: i32, id: i32, star: bool) {
         if known != 0 {
             if fact.lo < 0 { bad_subscript(t, id) }
             if static_length(id) > 0 && fact.lo >= static_length(id) { bad_subscript(t, id) }
+            if pos == start + 2 && lengths[id] > 0 && digit(source[first[start]]) {
+                note_change(Rule.LiteralIndex, t, 1, fact.lo, lengths[id], pc)
+                return
+            }
+        }
+        if pos == start + 2 && operand_id != 0 && range_buffer[operand_id] == id {
+            let loop_name = names[operand_id]
+            note_change(Rule.RangeIndex, t, 1, loop_name, loop_name + 8, pc)
+            return
         }
     }
     if lengths[id] > 0 {
@@ -7544,8 +7692,36 @@ fn binary(t: i32, order: i32, kind: i32, left_id: i32) -> i32 {
     return kind
 }
 
+// The only bytes since start must be push rax and the immediate
+// divisor. A call or even a parenthesized expression takes the ordinary
+// path. The usual constant checker still sees the original division.
+fn lower_division(t: i32, kind: i32, lhs: i32, start: i32) -> bool {
+    if !integer(kind) || signed_type(kind) || !matches(t, "/") { return false }
+    if pos != t + 2 || known == 0 || !digit(source[first[t + 1]]) { return false }
+    let bits: i32[64] = 0
+    expand_bits(fact, mut bits)
+    let shift = -1
+    for i in 0..64 {
+        if bits[i] != 0 {
+            if shift != -1 { return false }
+            shift = i
+        }
+    }
+    if shift < 1 { return false }
+    let end = pc
+    pc = start
+    if wide(kind) { byte(72) }
+    ins("c1e8")                // shr eax/rax, imm8
+    byte(shift)
+    // Future reservations may rely on initially zero padding.
+    for i in pc..end { image[i] = 0 }
+    note_change(Rule.UnsignedShift, lhs, kind, shift, 0, start)
+    return true
+}
+
 fn typed(min_order: i32, hint: i32) -> i32 {
     enter()
+    let lhs = pos
     let kind = primary(hint)
     let order = precedence()
     while order >= min_order {
@@ -7565,6 +7741,7 @@ fn typed(min_order: i32, hint: i32) -> i32 {
             let left_id = operand_id
             let left_known = known
             let a = fact
+            let start = pc
             ins("50")
             let context = kind
             if order == 8 { context = 0 }
@@ -7577,7 +7754,9 @@ fn typed(min_order: i32, hint: i32) -> i32 {
             if order >= 5 && order <= 8 {
                 bit_operation(t, kind, rhs, left_id, left_known, a)
             } else {
-                kind = binary(t, order, kind, left_id)
+                if order != 10 || !lower_division(t, kind, lhs, start) {
+                    kind = binary(t, order, kind, left_id)
+                }
                 if order > 8 {
                     check_constant(t, kind, left_known, a, left_id)
                 } else {
@@ -8052,6 +8231,12 @@ fn counted_loop() {
     let outer = symbols
     let index = bind(t, 1)
     fixed[index] = 1
+    // A view descriptor has a stable length. An owning pointer can be
+    // resized or released by the loop body and needs its dynamic guards.
+    if pos == t + 8 && matches(t + 2, "0") && matches(t + 3, "..") && matches(t + 4, "len") && matches(t + 5, "(") {
+        let buffer = find(t + 6)
+        if lengths[buffer] > 0 || lengths[buffer] == -1 { range_buffer[index] = buffer }
+    }
     locations[index] = reserve_cells(4)
     let upper = locations[index] + 8
     ins("8985")

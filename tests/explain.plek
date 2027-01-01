@@ -1,0 +1,171 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+#import from [diagnostics] *
+#import from [instructions] *
+
+private fn division_cases() {
+    begin("unsigned power-of-two quotients against variable divisors")
+    for n in 0..65536 {
+        let v = u16(n)
+        let d: u16 = 8
+        check(v / 8 == v / d, "u16 / 8")
+        check(v / 0x8000 == v / (d * 4096), "u16 top bit")
+        if n < 256 {
+            let b = u8(n)
+            check(b / 0b1000 == b / u8(d), "byte / 8")
+            check(b / 128 == b / u8(d * 16), "byte top bit")
+        }
+    }
+    let top: u64 = 0x8000_0000_0000_0000
+    let largest: u64 = 18446744073709551615
+    check((top - 1) / 9223372036854775808 == 0, "below top bit")
+    check(top / 9223372036854775808 == 1, "at top bit")
+    check(largest / 0x8000_0000_0000_0000 == largest / top, "u64 top bit")
+    check(largest / 8 / 2 == 1152921504606846975, "two successive shifts")
+    let word: u32 = 4294967295
+    check(word / 2147483648 == 1 && word / 8 == 536870911, "u32")
+    let negative = -9
+    check(negative / 8 == -1 && negative >> 3 == -2, "signed rounding")
+}
+
+private fn explain_file(path: str, amount: i32) -> i32 {
+    detailed_flags()
+    argument("explain")
+    argument(path)
+    run("empty", 0)
+    expect_file("err", "")
+    read_report("out")
+    expect("target", "linux-x86_64")
+    let list = field(report, "optimizations")
+    check(tag[list] == 4 && count[list] == amount, "recorded changes")
+    return head[list]
+}
+
+private fn machine_evidence() {
+    begin("source ranges and bytes match the built executable at the reported offset")
+    let path = "examples/divide-by-eight.plek"
+    argument("./plekc")
+    argument("explain")
+    argument(path)
+    run("empty", 0)
+    expect_file("err", "")
+    load("out")
+    contains("examples/divide-by-eight.plek:6:27")
+    contains("a / 8  ->  shr 3")
+    contains("Unsigned division")
+    let item = explain_file(path, 1)
+    expect_field(item, "file", path)
+    position(item, "6", "27")
+    expect_field(item, "end_line", "6")
+    expect_field(item, "end_column", "32")
+    expect_field(item, "source", "a / 8")
+    expect_field(item, "rule", "unsigned_division_by_power_of_two")
+    expect_field(item, "type", "u32")
+    expect_field(item, "replacement", "shr")
+    expect_field(item, "shift", "3")
+    expect_field(item, "bytes", "c1e803")
+    let offset = numeric(field(item, "elf_offset"))
+    detailed_flags()
+    argument("build")
+    argument(path)
+    argument("-o")
+    argument("optimized")
+    run("empty", 0)
+    load("optimized")
+    check(offset > 176 && offset + 3 <= size, "shift inside ELF")
+    check(bytes[offset] == 193 && bytes[offset+1] == 232 && bytes[offset+2] == 3, "shr eax,3")
+    argument("./optimized")
+    run("empty", 0)
+    expect_file("out", "0\n1\n1\n")
+
+    save("ops.plek", "fn wide(x:u64)->u64{return x / 0x8000000000000000}")
+    save("ex.plek", "#import from [ops] *\nfn main(){let x=wide(1)}")
+    let imported = explain_file("ex.plek", 1)
+    expect_field(imported, "file", "ops.plek")
+    expect_field(imported, "type", "u64")
+    expect_field(imported, "bytes", "48c1e83f")
+    expect_field(imported, "shift", "63")
+}
+
+private fn bounds_evidence() {
+    begin("omit only literal fixed indices and the proven immutable range")
+    save("ex.plek", "fn f(a:view i32,b:view i32){for i in 0..len(a){let x=a[i]+b[i]+a[i+1]}}\nfn main(){let v:i32[7]=0\nv[4]=42}")
+    let loop_item = explain_file("ex.plek", 2)
+    expect_field(loop_item, "source", "a[i]")
+    expect_field(loop_item, "range", "i in 0..len(a)")
+    expect_field(loop_item, "rule", "bounded_loop_index")
+    expect_field(loop_item, "replacement", "omit_bounds_check")
+    expect_field(loop_item, "bytes", "")
+    let fixed = link[loop_item]
+    expect_field(fixed, "rule", "fixed_array_index")
+    expect_field(fixed, "source", "v[4]")
+    expect_field(fixed, "index", "4")
+    expect_field(fixed, "length", "7")
+    inspect_image("var a:i32[7]=0\nfn main(){let x=a[4]}")
+    instruction_count("3d070000000f83", 0)
+    inspect_image("var a:i32[7]=0\nfn get(i:i32)->i32{return a[i]}\nfn main(){let x=get(4)}")
+    instruction_count("3d070000000f83", 1)
+
+    save("ex.plek", "#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(8)\nfor i in 0..len(p){unsafe{let ok=realloc(mut p,4)\nlet x=p[i]}}}")
+    let pointer = explain_file("ex.plek", 0)
+    detailed_flags()
+    argument("run")
+    argument("ex.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0204")
+    expect("index", "1")
+    expect("length", "1")
+}
+
+private fn unproven_index(src: str) {
+    save("ex.plek", src)
+    let none = explain_file("ex.plek", 0)
+    detailed_flags()
+    argument("run")
+    argument("ex.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0204")
+    expect("index", "1")
+    expect("length", "1")
+}
+
+private fn retained_operations() {
+    begin("signed division, effects, failures and no partial reports")
+    save("ex.plek", "#import from [standard] *\nvar calls:i32=0\nfn eight()->u32{calls+=1\nreturn 8}\nfn main(){let x:u32=17\nprint(x/eight())\nprint(x/3)\nprint(x%8)\nprint(-9/8)\nprint(calls)}")
+    let none = explain_file("ex.plek", 0)
+    argument("./plekc")
+    argument("run")
+    argument("ex.plek")
+    run("empty", 0)
+    expect_file("out", "2\n5\n1\n-1\n1\n")
+    expect_file("err", "")
+    save("ex.plek", "fn main(){let x:u32=16/8\nlet y=x/0}")
+    detailed_flags()
+    argument("explain")
+    run("ex.plek", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0202")
+    save("ex.plek", "fn main(){let a:i32[2]=0\nlet b=a[2]}")
+    detailed_flags()
+    argument("explain")
+    run("ex.plek", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0204")
+}
+
+fn explain_tests() {
+    division_cases()
+    machine_evidence()
+    bounds_evidence()
+    unproven_index("fn main(){let a:i32[2]=0\nlet b:i32[1]=0\nfor i in 0..len(a){b[i]=1}}")
+    unproven_index("fn main(){let a:i32[1]=0\nfor i in 0..len(a){a[i+1]=1}}")
+    unproven_index("fn one()->i32{return 1}\nfn main(){let a:i32[1]=0\nfor i in 0..len(a){}\nlet k=one()\na[k]=1}")
+    retained_operations()
+}

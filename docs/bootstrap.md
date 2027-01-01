@@ -28,6 +28,7 @@ Run `./plekc check FILE` for [diagnostics](diagnostics/README.md) without writin
 ```sh
 ./plekc check examples/main.plek --format=json --diagnostics=D2
 ./plekc api lib/text.plek --format=json
+./plekc explain examples/divide-by-eight.plek --format=json
 ./plekc build examples/main.plek -o build/answer
 ./build/answer
 ./plekc run examples/main.plek
