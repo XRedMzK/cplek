@@ -8,6 +8,7 @@
 #import from [modules] *
 #import from [text_tests] *
 #import from [api_tests] *
+#import from [memory] *
 #import from [rejections] *
 
 // Standalone compiler tests. Each program is compiled in a new process.
@@ -646,6 +647,8 @@ fn main() {
     module_tests()
     text_tests()
     api_tests()
+    example("examples/pointers.plek", "7\n100\n")
+    pointer_tests()
     runtime_arithmetic()
     bounds_reports()
     errors()

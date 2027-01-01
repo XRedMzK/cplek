@@ -58,6 +58,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 
 - Use fixed-width signed and unsigned 8-, 16- and 32-bit integers, `bool`, `char` and `str`. Arithmetic, casts and indexing are checked. Logical operators short-circuit.
 - [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, `break`, `continue` and explicit mutation.
+- [Typed pointers](docs/memory.md) borrow storage and retain its bounds. Try `./plekc run examples/pointers.plek` to swap a scalar and an array element.
 - [Source modules](docs/modules.md) import functions, records and global bindings with `#import from "math/summary.plek" *`. Try `./plekc run examples/modules/main.plek`.
 - [Records](docs/reviewable-code.md#records-by-value) group typed fields in one binding or table. Functions accept and return records by value.
 - [Text and decimal input](docs/text.md) use caller-owned buffers and return a status with each result. Try `printf '42\n' | ./plekc run examples/input.plek`.

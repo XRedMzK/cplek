@@ -58,6 +58,11 @@ var unsigned_printer: i32 = 0
 var predicate: i32 = 0
 var post: i32 = 0
 var fixed: i32[4097] = 0
+var pointed: i32[4097] = 0
+var addressed: i32[4097] = 0
+var pointer_extent: i32[4097] = 0
+var address_extent: i32 = 0
+var unsafe_depth: i32 = 0
 // Integer facts for the current expression and each live binding.
 var known: i32 = 0
 var fact: i32 = 0
@@ -88,7 +93,7 @@ var arg_start: i32[4097] = 0
 var arity: i32[4097] = 0
 var arg_names: i32[8192] = 0
 var arg_types: i32[8192] = 0
-// Parameter modes: 0 value, 1 read-only view, 2 mutable view.
+// Parameter modes: 0 value, 1/2 read/write view, 3/4 read/write pointer.
 var arg_mode: i32[8192] = 0
 var arg_slot: i32[8192] = 0
 var arg_slots: i32[4097] = 0
@@ -834,9 +839,9 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                     decimal(bad_index)
                 }
                 next_key("length")
-                decimal(lengths[bad_buffer])
+                decimal(static_length(bad_buffer))
                 next_key("declaration")
-                declaration_json(bad_buffer)
+                declaration_json(pointer_origin(bad_buffer))
             }
         }
         message("}")
@@ -995,7 +1000,7 @@ fn quoted(i: i32, delimiter: i32) -> i32 {
 }
 
 fn punctuation(c: i32) -> bool {
-    let allowed = "#(){}[],.:+-*/%=<>!"
+    let allowed = "#(){}[],.:+-*/%=<>!&"
     let i = 0
     while i < str_len(allowed) {
         if code_at(allowed, i) == c { return true }
@@ -1081,7 +1086,7 @@ fn scan() {
                         if quote(c) {
                             i = quoted(i, c)
                         } else {
-                            if pair(c, source[i]) {
+                            if pair(c, source[i]) && !(c == 62 && pointer_close()) {
                                 i = i + 1
                             } else {
                                 if punctuation(c) == false {
@@ -1996,6 +2001,9 @@ fn bind(t: i32, kind: i32) -> i32 {
     symbols = symbols + 1
     hidden[symbols] = 0
     fixed[symbols] = 0
+    pointed[symbols] = 0
+    addressed[symbols] = 0
+    pointer_extent[symbols] = 0
     has_fact[symbols] = 0
     lengths[symbols] = 0
     names[symbols] = t
@@ -2032,6 +2040,7 @@ fn integer(kind: i32) -> bool {
 }
 
 fn read_type() -> i32 {
+    if pointer_type() { pointer_error(pos, "scoped pointers can only be locals or parameters") }
     let kind = number_type(pos)
     if kind != 0 {
         pos = pos + 1
@@ -2477,15 +2486,22 @@ fn signature() {
             if arguments >= 8192 { limit("parameter limit") }
             arg_names[arguments] = identifier()
             expect(":")
-            if eat("mut") {
-                expect("view")
-                arg_mode[arguments] = 2
+            if pointer_type() {
+                pos += 2
+                if eat("const") { arg_mode[arguments] = 3 } else { arg_mode[arguments] = 4 }
+                arg_types[arguments] = layout_type()
+                expect(">")
             } else {
-                if eat("view") { arg_mode[arguments] = 1 }
+                if eat("mut") {
+                    expect("view")
+                    arg_mode[arguments] = 2
+                } else {
+                    if eat("view") { arg_mode[arguments] = 1 }
+                }
+                arg_types[arguments] = layout_type()
             }
-            arg_types[arguments] = layout_type()
             if arg_mode[arguments] != 0 {
-                if arg_types[arguments] != 1 { invalid_view(pos - 1, "expected i32 elements") }
+                if arg_mode[arguments] <= 2 && arg_types[arguments] != 1 { invalid_view(pos - 1, "expected i32 elements") }
                 arg_slots[id] = arg_slots[id] + 1
                 if diagnostic_level >= 2 { arg_slots[id] = arg_slots[id] + 1 }
             }
@@ -2770,6 +2786,10 @@ fn api_token(t: i32) {
 fn api_space(t: i32) -> bool {
     let c = source[first[t]]
     let prev = source[first[t - 1]]
+    if c == 60 && matches(t - 1, "ptr") { return false }
+    if prev == 60 && t >= 3 && matches(t - 2, "ptr") { return false }
+    if c == 62 && t >= 4 && matches(t - 3, "ptr") && matches(t - 2, "<") { return false }
+    if c == 62 && t >= 5 && matches(t - 4, "ptr") && matches(t - 3, "<") && matches(t - 2, "const") { return false }
     if c == 41 || c == 93 || c == 44 || c == 58 || c == 46 || c == 91 { return false }
     if c == 40 && letter(prev) { return false }
     if prev == 40 || prev == 91 || prev == 46 || matches(t - 1, "!") { return false }
@@ -3077,8 +3097,13 @@ fn arithmetic_handler(t: i32, kind: i32, op: i32, a: i32, b: i32, zero: bool) ->
     return handler
 }
 
+fn static_length(id: i32) -> i32 {
+    if lengths[id] > 0 { return lengths[id] }
+    return pointer_extent[id]
+}
+
 fn bad_subscript(t: i32, id: i32) {
-    if lengths[id] > 0 {
+    if static_length(id) > 0 {
         bad_buffer = id
         bad_index = fact
     }
@@ -3143,7 +3168,7 @@ fn buffer_base(id: i32) {
         ins("488b85")
         word(locations[id])
     } else {
-        if locations[id] < 0 {
+        if locations[id] < 268435456 {
             ins("488d85")
             word(locations[id])
         } else {
@@ -3152,12 +3177,158 @@ fn buffer_base(id: i32) {
     }
 }
 
+// A pointer is a scoped descriptor. Its slots match a view's address,
+// length and optional D2 origin. A local address lives no longer than
+// the block where it was taken. Calls can borrow but never retain it.
+fn pointer_error(t: i32, reason: str) {
+    problem(t, "E0127", "INVALID_POINTER", reason)
+}
+
+fn need_unsafe(t: i32) {
+    if unsafe_depth == 0 || predicate != 0 {
+        problem(t, "E0128", "UNSAFE_REQUIRED", "pointer access requires an unsafe block")
+    }
+}
+
+fn pointer_type() -> bool {
+    return at("ptr") && pos < tokens && matches(pos + 1, "<")
+}
+
+// Keep the closing bracket distinct from the '=' in ptr<T>=&x.
+fn pointer_close() -> bool {
+    if pos >= 4 && matches(pos - 3, "ptr") && matches(pos - 2, "<") { return true }
+    return pos >= 5 && matches(pos - 4, "ptr") && matches(pos - 3, "<") && matches(pos - 2, "const")
+}
+
+fn pointer_origin(id: i32) -> i32 {
+    if pointed[id] != 0 { return pointed[id] }
+    return id
+}
+
+fn pointer_permission(t: i32, id: i32, mode: i32) {
+    if field_count[id] != 0 || bodies[id] != 0 {
+        pointer_error(t, "expected the address of a stored value")
+    }
+    if mode == 2 && fixed[id] != 0 { pointer_error(t, "cannot take a writable pointer to read-only storage") }
+}
+
+fn borrow_argument(t: i32, id: i32, mode: i32, target: i32) {
+    let root = pointer_origin(id)
+    record_loan(t, root, mode)
+    if root <= globals {
+        global_use(t, root, mode)
+        loan_target[t] = target
+    }
+}
+
+// Evaluate the index exactly once. An address into a table carries its
+// remaining length. Selecting a field narrows the address to one element.
+fn take_address(t: i32, id: i32, mode: i32) -> i32 {
+    pointer_permission(t, id, mode)
+    if lengths[id] == 0 && mode == 2 {
+        addressed[id] = 1
+        has_fact[id] = 0
+    }
+    if diagnostic_level >= 2 { push_origin(id) }
+    let kind = types[id]
+    let extent = static_length(id)
+    if lengths[id] == 0 {
+        extent = 1
+        if at("[") { pointer_error(t, "cannot index a scalar address") }
+        ins("6a01")
+        buffer_base(id)
+    } else {
+        if at("[") {
+            checked_index(t, id, false)
+            if known != 0 && extent > 0 { extent -= fact } else { extent = 0 }
+            ins("50")
+            buffer_length(id)
+            ins("5929c850")    // rcx = offset, push length - offset
+            buffer_base(id)
+            if kind > 10 {
+                ins("69c9")
+                word(field_count[kind - 10])
+            }
+            ins("488d0488")    // rax = base + 4 * offset in cells
+        } else {
+            if lengths[id] <= -2 { pointer_error(t, "an address of a pointer cannot escape") }
+            if at(".") { pointer_error(t, "select an element before taking a field address") }
+            buffer_length(id)
+            ins("50")
+            buffer_base(id)
+        }
+    }
+    if eat(".") {
+        if kind <= 10 { pointer_error(t, "expected a record field") }
+        let layout = kind - 10
+        let f = require_field(layout, identifier())
+        ins("4805")
+        word(4 * (f - field_start[layout]))
+        ins("48c7042401000000") // overwrite visible length with 1
+        extent = 1
+        kind = field_type[f]
+    }
+    ins("50")
+    address_extent = extent
+    return kind
+}
+
+fn store_pointer(id: i32) {
+    let slots = 2
+    if diagnostic_level >= 2 { slots = 3 }
+    let offset = reserve_cells(slots * 2)
+    locations[id] = offset
+    lengths[id] = -2
+    for i in 0..slots {
+        ins("8f85")           // pop qword [rbp + displacement]
+        word(offset + i * 8)
+    }
+}
+
+fn pointer_binding(t: i32, wanted: i32, readonly: bool) {
+    if !eat("&") { pointer_error(pos, "initialize a borrowed pointer with &") }
+    let site = identifier()
+    let source_id = lookup(site)
+    let mode = 2
+    if readonly || (wanted == 0 && fixed[source_id] != 0) { mode = 1 }
+    let kind = take_address(site, source_id, mode)
+    if wanted != 0 { require_at(site, kind, wanted) }
+    let root = pointer_origin(source_id)
+    global_use(site, root, mode)
+    let id = bind(t, kind)
+    if mode == 1 { fixed[id] = 1 }
+    pointed[id] = root
+    pointer_extent[id] = address_extent
+    store_pointer(id)
+}
+
+fn pointer_argument(target: i32, mode: i32, wanted: i32) {
+    let taking = eat("&")
+    let writing = eat("mut")
+    if writing != (mode == 2) { pointer_error(pos, "use mut exactly for writable pointer arguments") }
+    let site = identifier()
+    let id = lookup(site)
+    if taking {
+        require_at(site, take_address(site, id, mode), wanted)
+    } else {
+        if lengths[id] > -2 { pointer_error(site, "pass a pointer or take an address with &") }
+        pointer_permission(site, id, mode)
+        require_at(site, types[id], wanted)
+        if diagnostic_level >= 2 { push_origin(id) }
+        buffer_length(id)
+        ins("50")
+        buffer_base(id)
+        ins("50")
+    }
+    borrow_argument(site, id, mode, target)
+}
+
 fn invalid_view(t: i32, reason: str) {
     problem(t, "E0122", "INVALID_VIEW", reason)
 }
 
 fn conflict(t: i32) {
-    problem(t, "E0123", "CONFLICTING_BORROW", "a mutable view requires exclusive access to its array")
+    problem(t, "E0123", "CONFLICTING_BORROW", "a mutable borrow requires exclusive access to its storage")
 }
 
 // Distinct parameters cannot alias a writable one. Enforce that invariant
@@ -3225,9 +3396,7 @@ fn check_loans() {
 fn slice_limit(t: i32, id: i32) {
     if known != 0 {
         if fact < 0 { bad_subscript(t, id) }
-        if lengths[id] > 0 {
-            if fact > lengths[id] { bad_subscript(t, id) }
-        }
+        if static_length(id) > 0 && fact > static_length(id) { bad_subscript(t, id) }
     }
 }
 
@@ -3282,11 +3451,7 @@ fn view_argument(target: i32, mode: i32) {
         buffer_base(id)
     }
     ins("50")
-    record_loan(t, id, mode)
-    if id <= globals {
-        global_use(t, id, mode)
-        loan_target[t] = target
-    }
+    borrow_argument(t, id, mode, target)
 }
 
 fn call(t: i32) -> i32 {
@@ -3295,7 +3460,7 @@ fn call(t: i32) -> i32 {
         let buffer = lookup(name)
         if lengths[buffer] == 0 { problem(name, "E0121", "INVALID_BUFFER", "len expects an array") }
         if predicate != 0 {
-            if lengths[buffer] > 0 { problem(name, "E0120", "INVALID_CONTRACT", "expected a parameter") }
+            if buffer <= globals || buffer > globals + arity[current] { problem(name, "E0120", "INVALID_CONTRACT", "expected a parameter") }
         }
         expect(")")
         buffer_length(buffer)
@@ -3362,7 +3527,11 @@ fn call(t: i32) -> i32 {
             }
             ins("50")
         } else {
-            view_argument(id, arg_mode[a])
+            if arg_mode[a] > 2 {
+                pointer_argument(id, arg_mode[a] - 2, arg_types[a])
+            } else {
+                view_argument(id, arg_mode[a])
+            }
         }
         i = i + 1
     }
@@ -3372,44 +3541,61 @@ fn call(t: i32) -> i32 {
     return types[id]
 }
 
-fn subscript(id: i32, mode: i32) -> i32 {
-    let t = pos - 1
-    if field_count[id] != 0 { problem(t, "E0124", "INVALID_RECORD", "expected a record value") }
-    if bodies[id] != 0 { problem(pos - 1, "E0104", "UNKNOWN_VARIABLE", "function requires a call") }
-    if lengths[id] == 0 {
-        if at("[") { problem(pos - 1, "E0121", "INVALID_BUFFER", "expected a buffer") }
+fn checked_index(t: i32, id: i32, star: bool) {
+    if star {
+        constant(0)
     } else {
-        if at("[") == false { invalid_view(t, "an array or view can only be indexed or borrowed") }
-        global_use(t, id, mode)
         expect("[")
         require_type(expression(1), 1)
         expect("]")
         if known != 0 {
             if fact < 0 { bad_subscript(t, id) }
-            if lengths[id] > 0 {
-                if fact >= lengths[id] { bad_subscript(t, id) }
-            }
+            if static_length(id) > 0 && fact >= static_length(id) { bad_subscript(t, id) }
         }
-        if lengths[id] > 0 {
-            ins("3d")
-            word(lengths[id])
-        } else {
-            ins("3b85")
-            word(locations[id] + 8)
-        }
-        bounds_guard(t, id, 131, false)
+    }
+    if lengths[id] > 0 {
+        ins("3d")
+        word(lengths[id])
+    } else {
+        ins("3b85")
+        word(locations[id] + 8)
+    }
+    bounds_guard(t, id, 131, false)
+}
+
+fn subscript(id: i32, mode: i32, star: bool) -> i32 {
+    let t = pos - 1
+    if field_count[id] != 0 { problem(t, "E0124", "INVALID_RECORD", "expected a record value") }
+    if bodies[id] != 0 { problem(t, "E0104", "UNKNOWN_VARIABLE", "function requires a call") }
+    if star && lengths[id] > -2 { pointer_error(t, "dereference expects a pointer") }
+    if lengths[id] <= -2 {
+        if !star && !at("[") { pointer_error(t, "a scoped pointer cannot be copied, returned or rebound") }
+        need_unsafe(t)
+    }
+    global_use(t, id, mode)
+    if lengths[id] == 0 {
+        if at("[") { problem(t, "E0121", "INVALID_BUFFER", "expected a buffer") }
+    } else {
+        if !star && !at("[") { invalid_view(t, "an array or view can only be indexed or borrowed") }
+        checked_index(t, id, star)
     }
     if types[id] <= 10 { return types[id] }
     let layout = types[id] - 10
     if lengths[id] == 0 { constant(0) }
     ins("69c0")               // element index to cell offset
     word(field_count[layout])
-    if !at(".") {
+    if star || !at(".") {
         if lengths[id] == 0 {
             buffer_base(id)
         } else {
-            if locations[id] < 0 { ins("488d8485") } else { ins("488d0485") }
-            word(locations[id])
+            if indirect(id) {
+                ins("488b8d")
+                word(locations[id])
+                ins("488d0481")
+            } else {
+                if locations[id] < 0 { ins("488d8485") } else { ins("488d0485") }
+                word(locations[id])
+            }
         }
         return types[id]
     }
@@ -3485,6 +3671,9 @@ fn primary(hint: i32) -> i32 {
         if kind > 4 { check_width(kind, 1, range_error) }
         return kind
     }
+    if at("&") { pointer_error(pos, "an address requires a pointer binding or parameter") }
+    let star = eat("*")
+    if star && !letter(source[first[pos]]) { pointer_error(pos, "expected a pointer name after *") }
     let t = pos
     let c = source[first[pos]]
     if digit(c) {
@@ -3501,32 +3690,32 @@ fn primary(hint: i32) -> i32 {
         if c == 39 { return 9 }
         return 3
     }
-    if eat("true") {
+    if !star && eat("true") {
         need_bool()
         constant(1)
         return 2
     }
-    if eat("false") {
+    if !star && eat("false") {
         need_bool()
         constant(0)
         return 2
     }
     if letter(c) == false { syntax("an expression") }
     pos = pos + 1
-    if eat("(") {
+    if !star && eat("(") {
         let kind = call(t)
         operand_id = 0
         if number_type(t) == 0 { known = 0 }
         return project(kind)
     }
-    if predicate == 2 {
+    if predicate == 2 && !star {
         if matches(t, "result") {
             ins("488b45f8")
             return project(types[current])
         }
     }
     let id = lookup(t)
-    if field_count[id] != 0 && at("{") && predicate == 0 {
+    if !star && field_count[id] != 0 && at("{") && predicate == 0 {
         pos = t
         construct(id, reserve_cells(field_count[id]))
         return project(10 + id)
@@ -3535,12 +3724,12 @@ fn primary(hint: i32) -> i32 {
         if id <= globals { problem(t, "E0120", "INVALID_CONTRACT", "global in contract") }
         if id > globals + arity[current] { problem(t, "E0120", "INVALID_CONTRACT", "local in contract") }
     }
-    if predicate == 2 && types[id] > 10 {
+    if predicate == 2 && types[id] > 10 && lengths[id] == 0 && !star {
         ins("488b85")
         word(16 + 8 * (arg_slots[current] - arg_slot[arg_start[current] + id - globals - 1]))
         return project(types[id])
     }
-    let value_kind = subscript(id, 1)
+    let value_kind = subscript(id, 1, star)
     operand_id = 0
     if value_kind > 10 {
         known = 0
@@ -3555,7 +3744,7 @@ fn primary(hint: i32) -> i32 {
             if fixed[id] == 0 { problem(t, "E0120", "INVALID_CONTRACT", "mutable view contents have no entry snapshot") }
         }
         access(id, false)
-        return types[id]
+        return value_kind
     }
     if predicate == 2 {
         ins("8b85")
@@ -3567,6 +3756,11 @@ fn primary(hint: i32) -> i32 {
 }
 
 fn precedence() -> i32 {
+    // At a statement boundary, *p = ... starts a store, not a product.
+    if at("*") && pos + 2 <= tokens && line_of[pos - 1] < line_of[pos] {
+        let t = pos + 2
+        if matches(t, "=") || matches(t, "+=") || matches(t, "-=") || matches(t, "*=") || matches(t, "/=") || matches(t, "%=") { return 0 }
+    }
     if at("||") { return 1 }
     if at("&&") { return 2 }
     if at("==") { return 3 }
@@ -3767,7 +3961,7 @@ fn zero_error(t: i32) {
 }
 
 fn remember(id: i32) {
-    if lengths[id] != 0 { return }
+    if lengths[id] != 0 || addressed[id] != 0 { return }
     if id <= globals { return }
     facts[id] = fact
     has_fact[id] = known
@@ -3882,7 +4076,23 @@ fn local_binding() {
     let immutable = eat("const")
     let t = identifier()
     let annotation = 0
-    if eat(":") { annotation = layout_type() }
+    if eat(":") {
+        if pointer_type() {
+            pos += 2
+            let readonly = eat("const")
+            annotation = layout_type()
+            expect(">")
+            expect("=")
+            pointer_binding(t, annotation, readonly || immutable)
+            return
+        }
+        annotation = layout_type()
+    }
+    if annotation == 0 && at("=") && pos < tokens && matches(pos + 1, "&") {
+        pos += 1
+        pointer_binding(t, 0, immutable)
+        return
+    }
     if annotation > 10 {
         record_binding(t, annotation, immutable, false)
         return
@@ -3932,14 +4142,15 @@ fn compound() -> bool {
 }
 
 fn assign_or_call() {
+    let star = eat("*")
     if letter(source[first[pos]]) == false { syntax("a statement") }
     let t = pos
     pos = pos + 1
-    if eat("(") {
+    if !star && eat("(") {
         require_type(call(t), 0)
     } else {
         let id = lookup(t)
-        let kind = subscript(id, 2)
+        let kind = subscript(id, 2, star)
         if fixed[id] != 0 { problem(t, "E0106", "CONST_ASSIGNMENT", "assignment to const") }
         if kind > 10 {
             expect("=")
@@ -4071,6 +4282,13 @@ fn postconditions() {
 }
 
 fn statement() -> bool {
+    if at("unsafe") && pos < tokens && matches(pos + 1, "{") {
+        pos += 1
+        unsafe_depth += 1
+        let transfers = block()
+        unsafe_depth -= 1
+        return transfers
+    }
     if eat("let") {
         local_binding()
         end_line()
@@ -4147,7 +4365,8 @@ fn compile_function(id: i32) {
         locations[param] = 16 + 8 * (arg_slots[id] - arg_slot[a])
         if arg_mode[a] != 0 {
             lengths[param] = -1
-            if arg_mode[a] == 1 { fixed[param] = 1 }
+            if arg_mode[a] > 2 { lengths[param] = -2 }
+            if arg_mode[a] == 1 || arg_mode[a] == 3 { fixed[param] = 1 }
         }
         i = i + 1
     }
@@ -4168,7 +4387,7 @@ fn compile_function(id: i32) {
         while i <= arity[id] {
             let param = globals + i
             if matches(names[param], "result") { problem(names[param], "E0120", "INVALID_CONTRACT", "result is reserved in ensures") }
-            if types[param] > 10 {
+            if types[param] > 10 && lengths[param] == 0 {
                 buffer_base(param)
                 locations[param] = local_copy(types[param])
             } else {

@@ -1,0 +1,82 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+#import from [diagnostics] *
+#import from [rejections] *
+
+private fn pointer_failure(src: str, code: str) {
+    save("pointer.plek", src)
+    detailed_flags()
+    argument("run")
+    argument("pointer.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", code)
+}
+
+fn pointer_tests() {
+    begin("native addresses, provenance, unsafe scopes and field access")
+    let answer = "5\n2\n5\n5\n11\n12\n2\n12\n9\n1\n255\n41\nsecond\nfirst\n1\n42\nfalse\n3\n"
+    for level in 0..2 {
+        if level == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("programs/pointers.plek")
+        run("empty", 0)
+        expect_file("out", answer)
+        expect_file("err", "")
+    }
+    argument("./plekc")
+    argument("api")
+    argument("programs/pointers.plek")
+    run("empty", 0)
+    load("out")
+    contains("fn read(p: ptr<const i32>) -> i32")
+    contains("fn update(p: ptr<i32>, amount: i32)")
+    must_reject("fn main(){ let v=1\nlet p=&v\n*p=2 }", "E0128")
+    must_reject("fn main(){ let v=1\nlet p=&v\nunsafe { *p=2 }\nlet x=p[0] }", "E0128")
+    must_reject("fn main(){ let v=1\nunsafe { *v=2 } }", "E0127")
+    must_reject("fn main(){ let const x=0\nlet p:ptr<i32> = &x }", "E0127")
+    must_reject("fn main(){ let x=0\nlet p:ptr<const i32>=&x\nunsafe { *p=2 } }", "E0106")
+    must_reject("fn main(){ let const x=0\nlet p=&x\nunsafe { p[0]+=1 } }", "E0106")
+    must_reject("fn main(){ let x=0\nlet p:ptr<u8>=&x }", "E0102")
+    must_reject("fn f(x:ptr<i32>){}\nfn main(){let a=1\nf(&a)}", "E0127")
+    must_reject("fn f(x:ptr<i32>){}\nfn main(){let a:u8=1\nf(&mut a)}", "E0102")
+    must_reject("fn f(x:ptr<i32>){}\nfn g(p:ptr<const i32>){ f(mut p) }\nfn main(){}", "E0127")
+    must_reject("fn main(){ let x=0\nlet p=&x\nlet q=p }", "E0127")
+    must_reject("fn main(){ let x=0\nlet p=&x\np=&x }", "E0127")
+    must_reject("fn f() -> ptr<i32> { let x=1\nreturn &x }\nfn main(){}", "E0127")
+    must_reject("fn f()->i32 { let x=1\nlet p=&x\nreturn p }\nfn main(){}", "E0127")
+    must_reject("var saved:ptr<i32> = 0\nfn main(){}", "E0127")
+    must_reject("record Escaped { p:ptr<i32> }\nfn main(){}", "E0127")
+    must_reject("fn main(){ unsafe { let x=0\nlet p=&x }\nunsafe { *p=1 } }", "E0104")
+    must_reject("fn f(a:ptr<i32>, b:ptr<const i32>){}\nfn main(){ let x=1\nlet p=&x\nf(mut p,&x) }", "E0123")
+    must_reject("fn f(a:ptr<i32>, b:view i32){}\nfn main(){ let x:i32[4]=0\nlet p=&x[1]\nf(mut p,x) }", "E0123")
+    must_reject("var g:i32=1\nfn touch(){g=2}\nfn f(p:ptr<const i32>){touch()}\nfn main(){let p=&g\nf(p)}", "E0123")
+    must_reject("var g:i32=1\nfn f(p:ptr<i32>){let x=g}\nfn main(){f(&mut g)}", "E0123")
+    must_reject("fn main(){ let a:i32[2]=0\nlet p=&a[2] }", "E0204")
+    must_reject("fn main(){ let a:i32[2]=0\nlet p=&a[1]\nunsafe { p[1]=7 } }", "E0204")
+    must_reject("record Pair{x:i32,y:i32}\nfn main(){ let a=Pair{x:0,y:1}\nlet p=&a.x\nunsafe { p[1]=7 } }", "E0204")
+
+    begin("pointer diagnostics retain index, extent and backing declaration")
+    pointer_failure("fn main(){ let a:i32[5]=0\nlet p=&a[3]\nunsafe {p[2]=8} }", "E0204")
+    position(report, "3", "9")
+    expect("index", "2")
+    expect("length", "2")
+    position(field(report, "declaration"), "1", "16")
+    save("callee.plek", "#import from [standard] *\nfn effect() -> i32 { print(99)\nreturn 1 }\nfn write(p:ptr<i32>, n:i32){ unsafe { p[n]=effect() } }")
+    pointer_failure("#import from [callee] *\nfn through(v:mut view i32){ let p=&v[1]\nwrite(mut p,2) }\nfn main(){ let data:i32[6]=0\nthrough(mut data[2..5]) }", "E0204")
+    expect("file", "callee.plek")
+    expect("index", "2")
+    expect("length", "2")
+    expect_field(field(report, "declaration"), "file", "pointer.plek")
+    position(field(report, "declaration"), "4", "16")
+    pointer_failure("fn read(v:view i32){let p=&v\nunsafe {let x=*p}}\nfn main(){let a:i32[2]=0\nread(a[2..2])}", "E0204")
+    expect("length", "0")
+    expect("index", "0")
+    pointer_failure("fn main(){let n:u8=250\nlet p=&n\nunsafe { *p+=10 } }", "E0201")
+    expect("result", "260")
+    expect("max", "255")
+}

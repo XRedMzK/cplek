@@ -1,0 +1,105 @@
+#import from [standard] *
+
+record Row { id: i32, name: str, selected: bool }
+var table: Row[2] = Row { id: 0, name: "first", selected: false }
+var calls: i32 = 0
+var count: i32 = 0
+
+fn index() -> i32 {
+    calls += 1
+    return 1
+}
+
+fn read(p: ptr<const i32>) -> i32
+    requires len(p) > 0
+{
+    unsafe { return *p }
+}
+
+fn update(p: ptr<i32>, amount: i32) {
+    unsafe { p[0] += amount }
+}
+
+fn sum(a: view i32) -> i32 {
+    let n = 0
+    for i in 0..len(a) { n += a[i] }
+    return n
+}
+
+fn from_view(a: mut view i32) {
+    let p = &a[index()]
+    print(len(p))
+    unsafe {
+        p[1] = 8
+        let q = &p[1]
+        update(mut q, 1)
+    }
+    print(sum(p))
+}
+
+fn parameter(x: i32) -> i32
+    ensures result == x + 1
+{
+    let p:ptr<i32>=&x
+    update(mut p, 1)
+    return x
+}
+
+fn plain(x: i32) -> i32 {
+    let p = &x
+    unsafe { *p += 2 }
+    return x
+}
+
+fn replace(p: ptr<Row>, entry: Row) -> Row
+    requires len(p) >= 2
+    ensures result.id == entry.id + 1
+{
+    unsafe {
+        let saved = *p
+        p[1] = saved
+        *p = entry
+        p[0].id += 1
+        return *p
+    }
+}
+
+fn main() {
+    let x = 0
+    let p = &x
+    unsafe { *p = 2 }
+    print(10 / x)
+    x = 0
+    update(mut p, 5)
+    print(10 / x)
+    print(read(&x))
+    let fixed:ptr<const i32> = &x
+    print(read(fixed))
+    print(parameter(10))
+    print(plain(10))
+    let a:i32[4] = 0
+    a[1] = 3
+    from_view(mut a[0..3])
+    print(a[2])
+    print(calls)
+    let n: u8 = 250
+    let small:ptr<u8> = &n
+    unsafe { *small += 5 }
+    print(n)
+    let rows = &table
+    let old = replace(mut rows, Row { id: 40, name: "second", selected: true })
+    print(old.id)
+    unsafe {
+        print((*rows).name)
+        print(rows[1].name)
+        let field = &table[0].id
+        print(len(field))
+        *field += 1
+        let flag = &table[0].selected
+        *flag = !*flag
+    }
+    print(table[0].id)
+    print(table[0].selected)
+    update(&mut count, 3)
+    print(count)
+}
