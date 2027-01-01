@@ -62,7 +62,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - [Heap storage](docs/memory.md#owning-a-heap-buffer) uses typed owners with automatic cleanup on scope exit and explicit early release. Try `./plekc run examples/heap.plek` or [grow a buffer as input arrives](examples/grow.plek).
 - [Source modules](docs/modules.md) import functions, records and global bindings with `#import from "math/summary.plek" *`. Try `./plekc run examples/modules/main.plek`.
 - [Records](docs/reviewable-code.md#records-by-value) group typed fields in one binding or table. Functions accept and return records by value. Choose [`repr(C)`](docs/layout.md) for a System V scalar layout and inspect field offsets with `./plekc api examples/layout.plek --format=json`.
-- [Foreign calls](docs/ffi.md) use explicit `extern` signatures and `unsafe` blocks. Run `./plekc run examples/ffi.plek` on a glibc system. The compiler itself stays static.
+- [Foreign calls](docs/ffi.md) use explicit `extern` signatures and `unsafe` blocks. On glibc, try [returning a record](examples/ffi-records.plek) or `./plekc run examples/ffi-sort.plek` for a C Plek callback passed to `qsort`. The compiler itself stays static.
 - [Text and decimal input](docs/text.md) use caller-owned buffers and return a status with each result. Try `printf '42\n' | ./plekc run examples/input.plek`.
 - [Contracts](docs/contracts.md) check `requires` at entry and `ensures` on return. [Diagnostics](docs/diagnostics/README.md) have stable codes and source ranges.
 - [Arena-backed text](packages/text/) and [bounded collections](packages/collections/) are native source modules. Run their demos and contract tests with `make test-packages`.

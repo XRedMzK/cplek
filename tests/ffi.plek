@@ -2,6 +2,7 @@
 #import from <st-system> *
 #import from [support] *
 #import from [diagnostics] *
+#import from [schema] *
 #import from [json] *
 #import from [rejections] *
 
@@ -74,7 +75,7 @@ private fn verify(cmp: str) {
     machine("740331c0c3") // return zero on mismatch
 }
 
-private fn run_probe(src: str, expected: str) {
+private fn probe_status(src: str, status: i32) {
     check(probe_pc < 4096, "probe fits its code page")
     put32(328, probe_pc - 512)
     let fd = writer("libplekprobe.so")
@@ -92,7 +93,11 @@ private fn run_probe(src: str, expected: str) {
     argument("--library-path")
     argument(".")
     argument("./probing")
-    run("empty", 0)
+    run("empty", status)
+}
+
+private fn run_probe(src: str, expected: str) {
+    probe_status(src, 0)
     expect_file("out", expected)
     expect_file("err", "")
 }
@@ -159,7 +164,104 @@ private fn record_abi() {
     must_reject("record A repr(C){x:i32}\nrecord B repr(C){x:i32}\nextern \"a.so\" fn f(r:A)\nfn main(){let b=B{x:1}\nunsafe{f(b)}}", "E0102")
 }
 
+private fn callback_abi() {
+    begin("system qsort calls C Plek with read-only pointers")
+    for level in 0..2 {
+        if level == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/ffi-sort.plek")
+        run("empty", 0)
+        expect_file("out", "-2147483648\n-1\n7\n7\n42\n2147483647\n")
+        expect_file("err", "")
+    }
+
+    begin("an independent caller can reuse preserved registers during callback")
+    start_probe()
+    machine("534154415541564157")     // save rbx, r12..r15 and align
+    machine("31db4531e44531ed4531f64531ff") // foreign state, including r15 = 0
+    machine("4989fb6a086a07")         // r11 = callback, stack arguments 8 and 7
+    machine("bf01000000be02000000ba03000000b904000000")
+    machine("41b80500000041b90600000041ffd34883c410")
+    machine("09d84409e04409e84409f04409f8") // OR preserved state into result
+    machine("415f415e415d415c5bc3")
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn(i32,i32,i32,i32,i32,i32,i32,i32)->i32)->i32\nextern \"libc.so.6\" fn abs(n:i32)->i32\nfn check_args(a:i32,b:i32,c:i32,d:i32,e:i32,f:i32,g:i32,h:i32)->i32 { if a!=1||b!=2||c!=3||d!=4||e!=5||f!=6||g!=7||h!=8{return 99}\nunsafe{return abs(-42)-42} }\nfn main(){unsafe{print(probe(&check_args))}}", "0\n")
+
+    begin("independent caller passes and receives records")
+    start_probe()
+    machine("4989fbbf2a000000be0900000041ffe3") // tail-call callback(42,9)
+    run_probe("#import from [standard] *\nrecord Pair repr(C){a:i64,b:i64}\nextern \"libplekprobe.so\" fn probe(cb:fn(Pair)->Pair)->Pair\nfn reverse(p:Pair)->Pair{return Pair{a:p.b,b:p.a}}\nfn main(){unsafe{let r=probe(&reverse)\nprint(r.a)\nprint(r.b)}}", "9\n42\n")
+    start_probe()
+    machine("4989f3be040000006a036a026a0141ffd34883c418c3") // rdi = destination
+    run_probe("#import from [standard] *\nrecord Big repr(C){a:i64,b:i64,c:i64}\nextern \"libplekprobe.so\" fn probe(cb:fn(i64,Big)->Big)->Big\nfn add(n:i64,p:Big)->Big{p.c+=n\nreturn p}\nfn main(){unsafe{let r=probe(&add)\nprint(r.a)\nprint(r.b)\nprint(r.c)}}", "1\n2\n7\n")
+
+    begin("nested callbacks restore the outer activation and depth budget")
+    start_probe()
+    machine("4883ec08ffd74883c408c3") // call the callback once
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn()->i32)->i32\nvar depth:i32=0\nfn descend()->i32{if depth==1000{return 0}\ndepth+=1\nunsafe{return probe(&descend)+1}}\nfn main(){unsafe{print(probe(&descend))\nprint(probe(&descend))}}", "1000\n0\n")
+    start_probe()
+    machine("4883ec08ffd74883c408c3")
+    probe_status("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn()->i32)->i32\nfn forever()->i32{unsafe{return probe(&forever)}}\nfn main(){unsafe{print(probe(&forever))}}", 1)
+    expect_file("out", "")
+    load("err")
+    contains("E0205 CALL_DEPTH_EXCEEDED")
+
+    start_probe()
+    machine("53") // save the callback pointer across a nested call
+    machine("4889fbffd3ffd35bc3")
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn()->i32)->i32\nextern \"libc.so.6\" fn abs(n:i32)->i32\nvar state:i32=0\nfn twice()->i32{state+=1\nunsafe{return abs(-state)}}\nfn main(){unsafe{print(probe(&twice))}}", "2\n")
+    start_probe()
+    machine("4889f0ffe0") // tail-call the second parameter with the first
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(p:ptr<i32>,cb:fn(ptr<i32>))\nvar x:i32=3\nvar y:i32=4\nfn via(p:ptr<i32>){unsafe{*p=x}}\nfn inc(p:ptr<i32>){unsafe{*p+=1}}\nfn main(){unsafe{probe(&mut x,&inc)\nprobe(&mut y,&via)}\nprint(x)\nprint(y)}", "4\n4\n")
+
+    begin("single-element callback pointers and source evidence")
+    start_probe()
+    machine("4989fb6a074889e741ffd359c3") // call with the address of 7
+    probe_status("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn(ptr<const i32>)->i32)->i32\nfn bad(p:ptr<const i32>)->i32{unsafe{return p[1]}}\nfn main(){unsafe{print(probe(&bad))}}", 1)
+    check_report("D2")
+    expect("code", "E0204")
+    expect("index", "1")
+    expect("length", "1")
+    position(field(report, "declaration"), "3", "8")
+    start_probe()
+    machine("4989fb31ff41ffe3") // NULL
+    probe_status("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn(ptr<i32>))\nfn set(p:ptr<i32>){unsafe{*p=7}}\nfn main(){unsafe{probe(&set)}}", 1)
+    check_report("D2")
+    expect("code", "E0207")
+    expect_field(field(report, "allocation"), "name", "p")
+
+    begin("callback restrictions, transitive loans and diagnostics")
+    must_reject("fn f(cb:fn()){}\nfn main(){}", "E0131")
+    must_reject("extern \"a.so\" fn f(cb:fn(fn()))\nfn main(){}", "E0131")
+    must_reject("extern \"a.so\" fn f(cb:fn(view i32))\nfn main(){}", "E0131")
+    must_reject("extern \"a.so\" fn f(cb:fn())\nfn g(){}\nfn main(){unsafe{f(g)}}", "E0131")
+    must_reject("extern \"a.so\" fn f(cb:fn())\nfn main(){unsafe{f(&main)}}", "E0131")
+    must_reject("extern \"a.so\" fn f(cb:fn())\nextern \"a.so\" fn g()\nfn main(){unsafe{f(&g)}}", "E0131")
+    must_reject("extern \"a.so\" fn f(cb:fn()->i32)\nfn g(){}\nfn main(){unsafe{f(&g)}}", "E0131")
+    must_reject("extern \"a.so\" fn f(cb:fn())\nfn g(x:i32){}\nfn main(){unsafe{f(&g)}}", "E0131")
+    must_reject("extern \"a.so\" fn f(p:ptr<i32>,cb:fn())\nvar x:i32=0\nfn change(){x=2}\nfn via(){change()}\nfn main(){unsafe{f(&mut x,&via)}}", "E0123")
+    must_reject("extern \"a.so\" fn f(p:ptr<const i32>,cb:fn())\nextern \"a.so\" fn g(cb:fn())\nvar x:i32=0\nfn change(){x=2}\nfn main(){unsafe{g(&change)\nf(&x,&change)}}", "E0123")
+    must_reject("extern \"a.so\" fn f(cb:fn())\nvar x:i32=0\nfn change(){x=2}\nfn nested(y:ptr<i32>){unsafe{f(&change)}}\nfn main(){nested(&mut x)}", "E0123")
+    save("cb.plek", "extern \"a.so\" fn call(cb:fn(i32,ptr<const i32>)->i32)")
+    save("bad.plek", "#import from [cb] *\nfn bad(x:i32, y:ptr<i32>)->i32{return x}\nfn main(){unsafe{call(&bad)}}")
+    detailed_flags()
+    argument("check")
+    argument("bad.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0131")
+    expect("error", "INVALID_FFI")
+    expect("expected", "fn(i32, ptr<const i32>) -> i32")
+    expect("received", "fn bad(x: i32, y: ptr<i32>) -> i32")
+    expect("callback_parameter", "1")
+    expect_field(field(report, "expected_declaration"), "file", "cb.plek")
+    position(field(report, "expected_declaration"), "1", "23")
+    expect_field(field(report, "received_declaration"), "file", "bad.plek")
+    position(field(report, "received_declaration"), "2", "4")
+}
+
 fn ffi_tests() {
+    callback_abi()
     record_abi()
     begin("native ELF imports with a separate read-only relocation area")
     argument("./plekc")
