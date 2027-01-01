@@ -47,7 +47,7 @@ build/api-check: bootstrap tools/api-check.plek lib/text.plek lib/decimal.plek l
 	PATH=/nonexistent ./plekc build tools/api-check.plek -o $@
 
 check-api: build/api-check
-	@set -eu; for module in text decimal input sort; do \
+	@set -eu; for module in text decimal input sort vector; do \
 	    PATH=/nonexistent ./plekc api "lib/$$module.plek" > "build/$$module.api"; \
 	    PATH=/nonexistent ./build/api-check "api/$$module.api" "build/$$module.api"; \
 	    cmp "api/$$module.api" "build/$$module.api"; \
@@ -99,4 +99,4 @@ clean:
 	$(RM) build/test-heap
 	$(RM) build/fixtures
 	$(RM) build/test-sort build/test-sort-d2
-	$(RM) build/api-check build/text.api build/decimal.api build/input.api build/sort.api
+	$(RM) build/api-check build/text.api build/decimal.api build/input.api build/sort.api build/vector.api

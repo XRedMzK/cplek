@@ -39,3 +39,22 @@ Conversion rounds directly to the target width, nearest with ties to even. For e
 Integer-to-float conversions and narrowing to `fp32` use nearest-even rounding. Widening finite `fp32` values to `fp64` is exact. A floating-point value converted to an integer truncates toward zero before a range check. `u8(255.9)` is 255 and `u8(-0.9)` is zero. NaNs, infinities and out-of-range truncated values fail with [E0216](diagnostics/README.md#floating-point-diagnostics). The compiler checks known literal values even in dead code. Arithmetic expressions retain the check at execution time.
 
 See [Goldberg on representation and rounding](https://docs.oracle.com/cd/E19957-01/806-3568/ncg_goldberg.html), [the Intel instruction manuals](https://www.intel.com/content/www/us/en/developer/articles/technical/intel-sdm.html) and the [native checks](../tests/floats.plek). The checks cover every exponent field, both signed zeros, midpoint rounding, subnormals, integer boundaries and stored values.
+
+## Decimal output
+
+`print` chooses the fewest significant decimal digits that round back to the same finite value at its original width. It chooses the nearer candidate when both round back, with an even last digit on a tie. Use `fp32(...)` when reading a printed binary32 value in a context that defaults to binary64.
+
+The notation is fixed for decimal exponents from −4 to 15 and scientific otherwise. Fixed integral values include `.0`. Examples include `-0.0`, `0.1`, `1e-5` and `5e-324`. The special labels `inf`, `-inf` and `nan` are for display. They are not literals. Use `fp_bits` to preserve NaN payloads.
+
+The native formatter uses the [rounding intervals described by Burger and Dybvig](https://legacy.cs.indiana.edu/~dyb/pubs/FP-Printing-PLDI96.pdf). It scales the value and the midpoints to its neighbors to exact integers with a shared decimal point. It then finds the coarsest decimal step that admits a value in this interval. At exact powers of two the lower gap can be smaller. The parity of the significand determines whether the endpoints belong to the interval.
+
+The compiler builds the formatter once per executable that prints floats. Its C Plek source lives in a private unit within [the compiler](../bootstrap/plekc.plek). The formatter uses bounded stack arrays and normal C Plek checks. No external files, locale or foreign library are needed.
+
+## Vector operations
+
+Run `./plekc run examples/neuron.plek` for a single weighted sum and `./plekc run examples/dense.plek` for two rows. Both examples print `1.25` and `0.0`. The [vector module](../lib/vector.plek) exports functions for both widths. See the [API snapshot](../api/vector.api).
+
+- `dot_fp32(a, b)` requires equal lengths. Multiplication and accumulation use binary32 from left to right, starting with positive zero. The empty dot product is zero. `dot_fp64` uses binary64 throughout.
+- `relu_fp32(x)` returns positive zero for nonpositive inputs. Positive inputs and NaNs pass through. The same rules apply to `relu_fp64`.
+- `dense_relu_fp32(input, weights, bias, mut out)` takes row-major weights. Each row has `len(input)` elements. Each bias and output corresponds to one row. The layer adds the bias after the dot product, applies ReLU and returns `Ok(rows)`. For zero input columns each score depends only on the bias. `dense_relu_fp64` follows the same contract.
+- The dense operations check the weight count in `i64` and then the output length. On failure, `Err(ShapeError)` identifies the buffer and the required and available element counts. Every output cell retains its previous value. The module borrows the buffers for the call and retains no references. There is no shared mutable state or heap allocation.

@@ -13,6 +13,7 @@
 #import from [memory] *
 #import from [wide] *
 #import from [floats] *
+#import from [vector_tests] *
 #import from [literals] *
 #import from [bits] *
 #import from [enums] *
@@ -665,6 +666,7 @@ fn main() {
     example("examples/wide.plek", "12884901889\n")
     wide_tests()
     floating_tests()
+    vector_tests()
     literal_tests()
     bit_tests()
     enum_tests()

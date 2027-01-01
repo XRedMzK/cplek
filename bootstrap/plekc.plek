@@ -27,7 +27,7 @@ var units: SourceUnit[129] = SourceUnit {
 }
 var unit_count: i32 = 0
 var active_unit: i32 = 0
-var unit_of: i32[131074] = 0
+var unit_of: i32[133122] = 0
 var dependency: i32[16641] = 0
 var unit_order: i32[128] = 0
 var loaded_units: i32 = 0
@@ -44,12 +44,13 @@ var requested_path: str = ""
 // the zero sentinel and a final EOF after the last real token.
 var const scalar_limit: i32 = 524288
 var const token_limit: i32 = 131072
-var source: i32[524546] = 0
-var first: i32[131074] = 0
-var last: i32[131074] = 0
-var line_of: i32[131074] = 0
-var column_of: i32[131074] = 0
-var width: i32[131074] = 0
+// Reserve an additional 8192 scalars and 2048 tokens for unit zero.
+var source: i32[532738] = 0
+var first: i32[133122] = 0
+var last: i32[133122] = 0
+var line_of: i32[133122] = 0
+var column_of: i32[133122] = 0
+var width: i32[133122] = 0
 var tokens: i32 = 0
 var pos: i32 = 0
 var system_module: i32 = 0
@@ -92,8 +93,8 @@ var c_layout: i32[4097] = 0
 // Each active initializer stores its field tokens. Restore the outer
 // markers when a field expression constructs another value of this type.
 var initialized: i32[4096] = 0
-var init_parent: i32[131074] = 0
-var init_owner: i32[131074] = 0
+var init_parent: i32[133122] = 0
+var init_owner: i32[133122] = 0
 var fields: i32 = 0
 var field_problem: i32 = 0
 var names: i32[4097] = 0
@@ -112,14 +113,14 @@ var arg_slots: i32[8193] = 0
 var loans: i32 = 0
 var loan_id: i32[131072] = 0
 var loan_mode: i32[131072] = 0
-var loan_target: i32[131074] = 0
+var loan_target: i32[133122] = 0
 var first_use: i32[8193] = 0
-var use_id: i32[131074] = 0
-var use_mode: i32[131074] = 0
-var next_use: i32[131074] = 0
+var use_id: i32[133122] = 0
+var use_mode: i32[133122] = 0
+var next_use: i32[133122] = 0
 var first_edge: i32[8193] = 0
 // An external borrow can reach exactly the callbacks at that call site.
-var callback_head: i32[131074] = 0
+var callback_head: i32[133122] = 0
 var callback_next: i32[65536] = 0
 var next_edge: i32[65536] = 0
 var visited: i32[8193] = 0
@@ -1149,7 +1150,7 @@ fn digit_value(c: i32) -> i32 {
     return 16
 }
 
-var float_token: bool[131074] = false
+var float_token: bool[133122] = false
 
 fn scan_decimal_digits(i: i32) -> i32 {
     if !digit(source[i]) { invalid_scalar(i, "E0004", "INVALID_NUMBER", "expected a decimal digit") }
@@ -1324,11 +1325,7 @@ fn punctuation(c: i32) -> bool {
 }
 
 fn scan() {
-    tokens = stored_tokens
-    let start = tokens + 1
     let n = source_used
-    let row = 1
-    let row_start = source_used
     let c = input_byte()
     line_of[0] = 1
     column_of[0] = 1
@@ -1355,6 +1352,17 @@ fn scan() {
         c = input_byte()
     }
 
+    tokenize(n)
+}
+
+fn tokenize(n: i32) {
+    tokens = stored_tokens
+    let start = tokens + 1
+    let row = 1
+    let row_start = source_used
+    let c = 0
+    let capacity = token_limit
+    if active_unit == 0 { capacity += 2048 }
     // Two zero slots after the input make single-byte lookahead safe.
     let i = source_used
     while i < n {
@@ -1370,7 +1378,7 @@ fn scan() {
                 while comment_byte(source[i]) { i = i + 1 }
             } else {
                 unit_of[tokens + 1] = active_unit
-                if tokens >= token_limit {
+                if tokens >= capacity {
                     pos = tokens + 1
                     line_of[pos] = row
                     column_of[pos] = i - row_start + 1
@@ -1456,7 +1464,10 @@ fn end_line() {
 // ELF writer. Keep the image private until parsing and relocation both succeed.
 fn reserve(count: i32) {
     // Code loads at 0x400000. The first possible linkage page is 0x800000.
-    if count > len(image) - pc { limit("executable exceeds 4 MiB") }
+    if count > len(image) - pc {
+        if active_unit == 0 { diagnostic_level = output_level }
+        limit("executable exceeds 4 MiB")
+    }
     pc = pc + count
 }
 
@@ -1507,7 +1518,7 @@ var libraries: i32 = 0
 var library_name: i32[4096] = 0
 var library_string: i32[4096] = 0
 var imports: i32 = 0
-var imported: i32[4096] = 0
+var import_token: i32[4096] = 0
 var import_string: i32[4096] = 0
 var got_slot: i32[4097] = 0
 
@@ -1542,7 +1553,7 @@ fn dynamic_headers() {
     let strings = pc
     byte(0)
     for i in 0..libraries { library_string[i] = elf_string(library_name[i], 1, strings) }
-    for i in 0..imports { import_string[i] = elf_string(names[imported[i]], 0, strings) }
+    for i in 0..imports { import_string[i] = elf_string(import_token[i], 0, strings) }
     let string_bytes = pc - strings
     reserve(align_up(pc, 8) - pc)
     let table = pc
@@ -1559,7 +1570,7 @@ fn dynamic_headers() {
     reserve(align_up(pc, 8) - pc)
     let rela = pc
     for i in 0..imports {
-        quad(got_slot[imported[i]])
+        quad(got_base + i * 8)
         word(6) // R_X86_64_GLOB_DAT, resolve before entering the program
         word(i + 1)
         quad(0)
@@ -1593,7 +1604,23 @@ fn dynamic_headers() {
     program_header(7, 1685382482, 4, data, got_base, pc - data, 1) // GNU_RELRO
 }
 
+fn link_calls() {
+    for ref in 0..references {
+        patch(reference_sites[ref], image_base + locations[reference_targets[ref]])
+    }
+    for i in 0..calls {
+        let site = call_sites[i]
+        if site != 0 { patch(site, locations[callees[i]] - site - 4) }
+    }
+    references = 0
+    calls = 0
+}
+
 fn finish() {
+    locations[0] = pc
+    link_calls()
+    if needs_decimal { decimal_runtime() }
+
     // ELF64, little endian, ET_EXEC, EM_X86_64.
     patch(0, 1179403647)
     patch(4, 65794)
@@ -1608,16 +1635,6 @@ fn finish() {
         patch(56, 2)
         segment(64, 5, image_base, pc, pc)
         segment(120, 6, 268435456, 0, global_bytes + 4096)
-    }
-
-    let i = 0
-    for ref in 0..references {
-        patch(reference_sites[ref], image_base + locations[reference_targets[ref]])
-    }
-    while i < calls {
-        let site = call_sites[i]
-        if site != 0 { patch(site, locations[callees[i]] - site - 4) }
-        i = i + 1
     }
 }
 
@@ -1804,6 +1821,221 @@ fn begin_image() {
     }
     resolve(start)
     stack_budget()
+}
+
+// The last compilation unit is a private C Plek module. Its source travels
+// inside the compiler so the resulting executable needs no runtime files.
+var needs_decimal: bool = false
+var output_level: i32 = -1
+var runtime_end: i32 = 0
+
+fn runtime_line(s: str) {
+    for i in 0..str_len(s) {
+        source[runtime_end] = code_at(s, i)
+        runtime_end += 1
+    }
+    source[runtime_end] = 10
+    runtime_end += 1
+}
+
+fn print_decimal(kind: i32) {
+    needs_decimal = true
+    if kind == 12 { ins("89c0") }
+    ins("50")                     // raw u64
+    if kind == 12 { ins("6a01") } else { ins("6a00") }
+    ins("e8")
+    call_edge(0, hole(), 0)       // the private entry has no user symbol
+    ins("4883c410")
+}
+
+fn decimal_runtime() {
+    // All user references and calls have been resolved. Reuse the symbol
+    // and parameter tables, keeping user tokens intact for dynamic linkage.
+    entry = 0
+    arguments = 0
+    symbols = 0
+    globals = 0
+    variant_count = 0
+    for i in 1..symbol_limit + 1 {
+        bodies[i] = 0
+        arg_slots[i] = 0
+        field_count[i] = 0
+        enums[i].count = 0
+        first_edge[i] = 0
+    }
+    units[0].path = "<float-output>"
+    units[0].io = 1
+    units[0].booleans = 1
+    units[0].strings = 1
+    select_unit(0)
+    // Signatures and calls must use the same private view ABI, even at D2.
+    output_level = diagnostic_level
+    diagnostic_level = -1
+    runtime_end = source_used
+    decimal_source()
+    tokenize(runtime_end)
+    units[0].end_token = tokens
+    while pos <= tokens {
+        expect("fn")
+        signature(0)
+    }
+    globals = symbols
+    for id in 1..globals + 1 { compile_function(id) }
+    diagnostic_level = output_level
+    link_calls()
+}
+
+fn decimal_source() {
+    runtime_line("fn print_real(raw: u64, small: bool) {")
+    runtime_line("    let fraction = 52")
+    runtime_line("    let mask = 2047")
+    runtime_line("    if small {")
+    runtime_line("        fraction = 23")
+    runtime_line("        mask = 255")
+    runtime_line("    }")
+    runtime_line("    let hidden: u64 = 1 << fraction")
+    runtime_line("    let m = raw & (hidden - 1)")
+    runtime_line("    let field = i32((raw >> fraction) & u64(mask))")
+    runtime_line("    if field == mask && m != 0 {")
+    runtime_line("        print(\"nan\")")
+    runtime_line("        return")
+    runtime_line("    }")
+    runtime_line("    if (raw & (hidden * u64(mask + 1))) != 0 { write_byte(45) }")
+    runtime_line("    if field == mask {")
+    runtime_line("        print(\"inf\")")
+    runtime_line("        return")
+    runtime_line("    }")
+    // Adjacent binary gaps are unequal just above a power of two.
+    runtime_line("    let gap: u64 = 2")
+    runtime_line("    if field == 0 {")
+    runtime_line("        if m == 0 {")
+    runtime_line("            print(\"0.0\")")
+    runtime_line("            return")
+    runtime_line("        }")
+    runtime_line("        field = 1")
+    runtime_line("    } else {")
+    runtime_line("        if field > 1 && m == 0 { gap = 1 }")
+    runtime_line("        m += hidden")
+    runtime_line("    }")
+    // Scale the exact value and both halfway points by the same power of ten.
+    runtime_line("    let exponent = field - mask / 2 - fraction - 2")
+    runtime_line("    let value: u8[800] = 0")
+    runtime_line("    let lower: u8[800] = 0")
+    runtime_line("    let upper: u8[800] = 0")
+    runtime_line("    let top = expand(mut value, m * 4, exponent)")
+    runtime_line("    let low_top = expand(mut lower, m * 4 - gap, exponent)")
+    runtime_line("    let high_top = expand(mut upper, m * 4 + 2, exponent)")
+    // Ties round to even. Move excluded endpoints inward by one scaled unit.
+    runtime_line("    if (m & 1) != 0 {")
+    runtime_line("        increment(mut lower, 0)")
+    runtime_line("        let j = 0")
+    runtime_line("        while upper[j] == 0 {")
+    runtime_line("            upper[j] = 9")
+    runtime_line("            j += 1")
+    runtime_line("        }")
+    runtime_line("        upper[j] -= 1")
+    runtime_line("    }")
+    // The first differing digit from the left gives the coarsest grid that
+    // separates the prefixes. A zero suffix also permits the lower endpoint.
+    runtime_line("    let down = zeros(lower)")
+    runtime_line("    let up = 0")
+    runtime_line("    for i in 0..top + 2 {")
+    runtime_line("        if value[i] != lower[i] && i > down { down = i }")
+    runtime_line("        if value[i] != upper[i] { up = i }")
+    runtime_line("    }")
+    // Pick the coarsest valid grid. If both neighbors fit, round to nearest-even.
+    runtime_line("    let k = down")
+    runtime_line("    if up > k { k = up }")
+    runtime_line("    if k > top { k = top }")
+    runtime_line("    if k > 0 && k <= up {")
+    runtime_line("        let half = value[k - 1]")
+    runtime_line("        if k > down || half > 5 || (half == 5 && (zeros(value) < k - 1 || (value[k] & 1) != 0)) {")
+    runtime_line("            increment(mut value, k)")
+    runtime_line("            if value[top + 1] != 0 { top += 1 }")
+    runtime_line("        }")
+    runtime_line("    }")
+    runtime_line("    while value[k] == 0 { k += 1 }")
+    runtime_line("    let scale = 0")
+    runtime_line("    if exponent < 0 { scale = -exponent }")
+    runtime_line("    let power = top - scale")
+    runtime_line("    let scientific = power < -4 || power >= 16")
+    runtime_line("    if scientific { scale = top }")
+    runtime_line("    let i = top")
+    runtime_line("    if i < scale { i = scale }")
+    runtime_line("    while i >= k || i >= scale {")
+    runtime_line("        if i < k { write_byte(48) } else { write_byte(48 + i32(value[i])) }")
+    runtime_line("        if i == scale && k < scale { write_byte(46) }")
+    runtime_line("        i -= 1")
+    runtime_line("    }")
+    runtime_line("    if scientific {")
+    runtime_line("        write_byte(101)")
+    runtime_line("        print(power)")
+    runtime_line("    } else {")
+    runtime_line("        if k >= scale {")
+    runtime_line("            write_byte(46)")
+    runtime_line("            write_byte(48)")
+    runtime_line("        }")
+    runtime_line("        write_byte(10)")
+    runtime_line("    }")
+    runtime_line("}")
+
+    runtime_line("fn zeros(a: view u8) -> i32 {")
+    runtime_line("    let i = 0")
+    runtime_line("    while a[i] == 0 { i += 1 }")
+    runtime_line("    return i")
+    runtime_line("}")
+
+    runtime_line("fn increment(a: mut view u8, k: i32) {")
+    runtime_line("    while a[k] == 9 {")
+    runtime_line("        a[k] = 0")
+    runtime_line("        k += 1")
+    runtime_line("    }")
+    runtime_line("    a[k] += 1")
+    runtime_line("}")
+
+    // Store up to 768 decimal digits, least significant first. For negative
+    // powers multiply by 5^n and account for the decimal point in print_real.
+    runtime_line("fn expand(out: mut view u8, x: u64, power: i32) -> i32 {")
+    runtime_line("    let const radix: u64 = 1000000000")
+    runtime_line("    let limbs: u64[88] = 0")
+    runtime_line("    limbs[0] = x % radix")
+    runtime_line("    limbs[1] = x / radix")
+    runtime_line("    let n = 1")
+    runtime_line("    if limbs[1] != 0 { n = 2 }")
+    runtime_line("    let base: u64 = 2")
+    runtime_line("    if power < 0 {")
+    runtime_line("        base = 5")
+    runtime_line("        power = -power")
+    runtime_line("    }")
+    runtime_line("    while power > 0 {")
+    runtime_line("        let factor: u64 = 1")
+    runtime_line("        while power > 0 && factor <= radix / base {")
+    runtime_line("            factor *= base")
+    runtime_line("            power -= 1")
+    runtime_line("        }")
+    runtime_line("        let carry: u64 = 0")
+    runtime_line("        for i in 0..n {")
+    runtime_line("            let w = limbs[i] * factor + carry")
+    runtime_line("            limbs[i] = w % radix")
+    runtime_line("            carry = w / radix")
+    runtime_line("        }")
+    runtime_line("        if carry != 0 {")
+    runtime_line("            limbs[n] = carry")
+    runtime_line("            n += 1")
+    runtime_line("        }")
+    runtime_line("    }")
+    runtime_line("    let size = 0")
+    runtime_line("    for i in 0..n {")
+    runtime_line("        let limb = limbs[i]")
+    runtime_line("        for j in 0..9 {")
+    runtime_line("            out[size] = u8(limb % 10)")
+    runtime_line("            limb /= 10")
+    runtime_line("            size += 1")
+    runtime_line("        }")
+    runtime_line("    }")
+    runtime_line("    while out[size - 1] == 0 { size -= 1 }")
+    runtime_line("    return size - 1")
+    runtime_line("}")
 }
 
 fn emit_input(from_fd: bool) {
@@ -3985,8 +4217,8 @@ fn import_function(id: i32, library: i32) {
     let t = names[id]
     if matches(t, "main") { foreign_error(t, "main must be defined in C Plek") }
     for i in 0..imports {
-        if same(t, names[imported[i]]) {
-            previous_name = names[imported[i]]
+        if same(t, import_token[i]) {
+            previous_name = import_token[i]
             problem(t, "E0103", "DUPLICATE_NAME", "duplicate foreign symbol")
         }
     }
@@ -4002,7 +4234,7 @@ fn import_function(id: i32, library: i32) {
     foreign_type(t, types[id], 0)
     bodies[id] = -1
     got_slot[id] = got_base + imports * 8
-    imported[imports] = id
+    import_token[imports] = t
     imports += 1
     for i in 0..libraries {
         if same(library_name[i], library) { return }
@@ -4472,7 +4704,7 @@ fn check_imports() {
 // as code generation. Only the named entry file exports declarations here.
 var api_start: i32[4097] = 0
 var api_end: i32[4097] = 0
-var clause_end: i32[131074] = 0
+var clause_end: i32[133122] = 0
 var api_order: i32[4096] = 0
 
 fn api_before(a: i32, b: i32) -> bool {
@@ -4758,7 +4990,10 @@ fn builtin_call(kind: i32, t: i32) -> i32 {
     expect(")")
     if kind == 7 {
         if value == 0 { problem(pos - 1, "E0116", "VALUE_REQUIRED", "cannot print void") }
-        if floating(value) { problem(t, "E0113", "INVALID_OPERATION", "use fp_bits for floating-point output") }
+        if floating(value) {
+            print_decimal(value)
+            return 0
+        }
         if value > record_base || function_kind(value) { problem(t, "E0113", "INVALID_OPERATION", "print expects a printable scalar") }
         if value < 0 {
             enum_guard(t, -value)
@@ -5510,7 +5745,7 @@ fn pointer_type() -> bool {
 }
 
 // Keep pointer brackets attached in API signatures, including ptr<fn(...)>.
-var pointer_end: bool[131074] = false
+var pointer_end: bool[133122] = false
 
 fn pointer_origin(id: i32) -> i32 {
     if pointed[id] != 0 { return pointed[id] }

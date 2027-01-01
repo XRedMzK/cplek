@@ -11,9 +11,11 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 | `make test-limits` | Test recursion under a 1 MiB stack limit and [allocation failures and cleanup](small-heap.plek) under a 32 MiB address-space limit. |
 | `make test SEED=/path/to/plekc` | Repeat with another trusted native seed. |
 | `make update-diagnostics` | Regenerate six native JSON reports and validate them. |
-| `make check-api` | Compare the text, decimal, input and sorting snapshots with their reviewed baselines using [the native checker](../tools/api-check.plek). |
+| `make check-api` | Compare the text, decimal, input, sorting and vector snapshots with their reviewed baselines using [the native checker](../tools/api-check.plek). |
 
 The runners [native.plek](native.plek), [small-stack.plek](small-stack.plek), [small-heap.plek](small-heap.plek) and [update.plek](update.plek) import their own dependencies. Make builds each entry file directly. [Module tests](modules.plek) cover nested imports, aliasing, independent file scopes, cycles, deterministic builds and cross-file diagnostic positions.
+
+The [floating-point tests](floats.plek) exercise direct rounding at both widths, special values, storage, casts and diagnostics. The [vector tests](vector_tests.plek) compile the values printed by a separate program, check the exact bits for all 2,302 finite exponent fields across both formats, and verify dense layers with unchanged output on shape errors.
 
 The [sorting tests](sort_tests.plek) use a rank calculation independent of every implementation. They cover all 3,280 arrays of up to seven ternary values, tagged equal keys, signed limits, pseudorandom data, short scratch, slice sentinels and two 65,536-item stress cases. The [tool tests](sort_cli.plek) check invalid input, exact error offsets, stream termination, growth and reversed output.
 

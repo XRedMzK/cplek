@@ -57,7 +57,8 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 ## Language reference
 
 - Use [signed and unsigned integers](docs/integers.md) of 8, 16, 32 or 64 bits, `bool`, `char` and `str`. Use [binary and hexadecimal literals](examples/literals.plek) such as `0b1111_0000` and `0xFF`. Arithmetic, casts and indexing are checked. Logical operators short-circuit.
-- [Floating point](docs/floats.md) supports `fp32` and `fp64`, directly rounded decimal literals, `sqrt`, special values, checked conversions and [bit inspection](examples/fp-bits.plek).
+- [Floating point](docs/floats.md) supports `fp32` and `fp64`, directly rounded decimal literals, `sqrt`, special values, checked conversions and [bit inspection](examples/fp-bits.plek). `print` preserves finite values across decimal round trips.
+- Try `./plekc run examples/neuron.plek` and [a dense layer](examples/dense.plek). The [vector module](docs/floats.md#vector-operations) checks shapes before writing to caller storage.
 - [Bitwise operators](docs/integers.md#bitwise-operations) keep the declared width. Try `./plekc run examples/bits.plek` for RGB channels and flags. Invalid shifts report E0213 with the count and allowed range at D2.
 - [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, [`do`/`while`](examples/do-while.plek), `break`, `continue` and explicit mutation. An [exhaustive switch](examples/switch.plek) lists missing cases at compile time.
 - [Typed pointers](docs/memory.md) borrow storage and retain its bounds. Try `./plekc run examples/pointers.plek` to swap a scalar and an array element.

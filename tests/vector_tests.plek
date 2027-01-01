@@ -1,0 +1,152 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from "../lib/vector.plek" *
+
+private fn run_number(path: str, detailed: bool) {
+    if detailed { detailed_flags() } else { argument("./plekc") }
+    argument("run")
+    argument(path)
+    run("empty", 0)
+    expect_file("err", "")
+}
+
+private fn copy_number(fd: i32, offset: i32) -> i32 {
+    let i = offset
+    while i < size && bytes[i] != 10 {
+        write_to(fd, bytes[i])
+        i += 1
+    }
+    check(i > offset && i < size && i - offset <= 25, "one short decimal per line")
+    return i + 1
+}
+
+private fn round_trip(fd: i32, start: i32, small: bool) -> i32 {
+    if small { write_text(fd, "if fp_bits(fp32(") } else { write_text(fd, "if fp_bits(fp64(") }
+    let i = copy_number(fd, start)
+    write_text(fd, "))!=")
+    i = copy_number(fd, i)
+    write_text(fd, " { print(")
+    write_u32(fd, u32(start))
+    write_text(fd, ") }\n")
+    return i
+}
+
+private fn decimal_output() {
+    begin("native decimal output, special values, private names and dynamic imports")
+    save("cases.plek", "#import from [standard] *\nenum State { Empty, Full }\nrecord Cell { n: i32 }\nextern \"libc.so.6\" fn labs(x:i64)->i64\nfn expand(x:fp64)->fp64 {return x}\nfn main() {\n    let print_real = &expand\n    print(print_real(-0.0))\n    print(fp32(0.0))\n    print(fp32(0.1))\n    print(0.1)\n    print(fp32_from_bits(1))\n    print(fp64_from_bits(1))\n    print(fp32_from_bits(0x7f7fffff))\n    print(fp64_from_bits(0x7fefffffffffffff))\n    print(1e-4)\n    print(1e-5)\n    print(1e16)\n    print(fp32_from_bits(3476872092))\n    print(fp32_from_bits(3431524110))\n    print(fp32_from_bits(3462149619))\n    print(1.0/0.0)\n    print(-1.0/0.0)\n    print(fp32_from_bits(0xff800001))\n    unsafe {print(fp64(labs(-42)))}\n}")
+    for mode in 0..2 {
+        run_number("cases.plek", mode == 1)
+        expect_file("out", "-0.0\n0.0\n0.1\n0.1\n1e-45\n5e-324\n3.4028235e38\n1.7976931348623157e308\n0.0001\n1e-5\n1e16\n-3168509000.0\n-71776370.0\n-923630800.0\ninf\n-inf\nnan\n42.0\n")
+        run_number("examples/neuron.plek", mode == 1)
+        expect_file("out", "1.25\n0.0\n")
+        run_number("examples/dense.plek", mode == 1)
+        expect_file("out", "1.25\n0.0\n")
+    }
+
+    begin("print and recompile across every finite exponent field")
+    save("emit.plek", "#import from [standard] *\nfn main() {\n    let n: u64 = 0xfe_dc_b5_67_84_98_23_10\n    for i in 0..2047 {\n        n ^= n << 13\n        n ^= n >> 7\n        n ^= n << 17\n        let bits = (n & 0x800f_ffff_ffff_ffff) | (u64(i) << 52)\n        print(fp64_from_bits(bits))\n        print(bits)\n        if i < 255 {\n            let single = u32(n & 0x807f_ffff) | (u32(i) << 23)\n            print(fp32_from_bits(single))\n            print(single)\n        }\n    }\n}")
+    run_number("emit.plek", true)
+    load("out")
+    let fd = writer("parse.plek")
+    write_text(fd, "#import from [standard] *\nfn main() {\n")
+    let index = 0
+    for i in 0..2047 {
+        index = round_trip(fd, index, false)
+        if i < 255 { index = round_trip(fd, index, true) }
+    }
+    check(index == size, "no trailing output")
+    write_text(fd, "}\n")
+    close_file(fd)
+    run_number("parse.plek", false)
+    expect_file("out", "")
+}
+
+private fn vectors_32() {
+    begin("fp32 dot products, shape checks and nonfinite scores")
+    let input: fp32[3] = 0
+    input[0] = 2.0
+    input[1] = -1.0
+    input[2] = 0.5
+    let weights: fp32[6] = 0
+    weights[1] = 2.0
+    weights[3] = 1.0
+    weights[4] = -1.0
+    weights[5] = 0.5
+    let bias: fp32[2] = 0
+    bias[0] = 1.0
+    bias[1] = 0.25
+    let out: fp32[4] = 0
+    for i in 0..4 { out[i] = -7.0 }
+    check(dot_fp32(input, input) == 5.25, "squared norm")
+    check(dot_fp32(bias[0..0], input[2..2]) == 0.0, "empty dot")
+    switch dense_relu_fp32(input, weights[1..6], bias, mut out[1..3]) {
+        case Ok(_) { fail("missing weight") }
+        case Err(e) { check(e.part == VectorPart.Weights && e.required == 6 && e.available == 5, "shape facts") }
+    }
+    switch dense_relu_fp32(input, weights, bias, mut out) {
+        case Ok(_) { fail("unexpected output width") }
+        case Err(e) { check(e.part == VectorPart.Output && e.required == 2 && e.available == 4, "output facts") }
+    }
+    for i in 0..4 { check(out[i] == -7.0, "failed shape check changed output") }
+    switch dense_relu_fp32(input, weights, bias, mut out[1..3]) {
+        case Ok(n) { check(n == 2, "written rows") }
+        case Err(_) { fail("valid layer") }
+    }
+    check(out[0] == -7.0 && out[3] == -7.0 && out[1] == 0.0 && out[2] == 3.5, "checked slice")
+    switch dense_relu_fp32(input[0..0], weights[0..0], bias, mut out[1..3]) {
+        case Ok(_) { check(out[1] == 1.0 && out[2] == 0.25, "zero inputs use only bias") }
+        case Err(_) { fail("empty layer") }
+    }
+    check(is_nan(relu_fp32(0.0 / 0.0)), "do not mask a NaN as zero")
+    check(fp_bits(relu_fp32(-0.0)) == 0 && relu_fp32(-1.0 / 0.0) == 0.0, "positive zero")
+    check(is_infinite(relu_fp32(1.0 / 0.0)), "positive infinity")
+}
+
+private fn vectors_64() {
+    begin("fp64 dot products, shape checks and nonfinite scores")
+    let input: fp64[3] = 0
+    input[0] = 2.0
+    input[1] = -1.0
+    input[2] = 0.5
+    let weights: fp64[6] = 0
+    weights[1] = 2.0
+    weights[3] = 1.0
+    weights[4] = -1.0
+    weights[5] = 0.5
+    let bias: fp64[2] = 0
+    bias[0] = 1.0
+    bias[1] = 0.25
+    let out: fp64[4] = 0
+    for i in 0..4 { out[i] = -7.0 }
+    check(dot_fp64(input, input) == 5.25, "squared norm")
+    check(dot_fp64(bias[0..0], input[2..2]) == 0.0, "empty dot")
+    switch dense_relu_fp64(input, weights[1..6], bias, mut out[1..3]) {
+        case Ok(_) { fail("missing weight") }
+        case Err(e) { check(e.part == VectorPart.Weights && e.required == 6 && e.available == 5, "shape facts") }
+    }
+    switch dense_relu_fp64(input, weights, bias, mut out) {
+        case Ok(_) { fail("unexpected output width") }
+        case Err(e) { check(e.part == VectorPart.Output && e.required == 2 && e.available == 4, "output facts") }
+    }
+    for i in 0..4 { check(out[i] == -7.0, "failed shape check changed output") }
+    switch dense_relu_fp64(input, weights, bias, mut out[1..3]) {
+        case Ok(n) { check(n == 2, "written rows") }
+        case Err(_) { fail("valid layer") }
+    }
+    check(out[0] == -7.0 && out[3] == -7.0 && out[1] == 0.0 && out[2] == 3.5, "checked slice")
+    switch dense_relu_fp64(input[0..0], weights[0..0], bias, mut out[1..3]) {
+        case Ok(_) { check(out[1] == 1.0 && out[2] == 0.25, "zero inputs use only bias") }
+        case Err(_) { fail("empty layer") }
+    }
+    check(is_nan(relu_fp64(0.0 / 0.0)), "do not mask a NaN as zero")
+    check(fp_bits(relu_fp64(-0.0)) == 0 && relu_fp64(-1.0 / 0.0) == 0.0, "positive zero")
+    check(is_infinite(relu_fp64(1.0 / 0.0)), "positive infinity")
+}
+
+fn vector_tests() {
+    decimal_output()
+    vectors_32()
+    vectors_64()
+}
