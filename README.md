@@ -20,7 +20,15 @@ chmod +x build/answer
 make test
 ```
 
-The example prints `42`. The stream interface reads one UTF-8 program on stdin and writes ELF bytes to stdout. Always redirect to a fresh file. A rejected program returns 1 and reports the error on stderr. [Bootstrapping](docs/bootstrap.md) explains how to rebuild from an independent seed.
+The example prints `42`. To inspect the overflow in the [diagnostic example](examples/overflow.plek), run a check. This intentionally returns 1 and prints a JSON object to stderr.
+
+```sh
+./plekc check examples/overflow.plek --format=json --diagnostics=D2
+```
+
+D2 identifies the two `u8` bindings, their values `[250, 10]`, the exact sum `260` and the upper bound `255`. The [diagnostics guide](docs/diagnostics/README.md) covers all three levels.
+
+The stream interface reads one UTF-8 program on stdin and writes ELF bytes to stdout. Always redirect to a fresh file. A rejected program returns 1 and reports the error on stderr. [Bootstrapping](docs/bootstrap.md) explains how to rebuild from an independent seed.
 
 ## A checked buffer
 

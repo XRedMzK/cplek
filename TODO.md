@@ -15,17 +15,21 @@ Record a small example and its impact when a language feature makes the compiler
 - [x] **Native source ranges.** Duplicate declarations now report both names. A regression caught the difference between a symbol index and its token index. Escaped text retains its source width.
 - [x] **Runaway recursion.** [The infinite recursion example](tests/programs/endless.plek) used to exit with signal 11 on all three paths. E0205 reports the function at the 4,096-call limit. E0206 covers large frames with a separate byte budget. Moving diagnostic formatting off the normal path reduced the space each recursive call uses.
 - [x] **Agreement on constant arithmetic.** A zero divisor in a dead branch used to pass the standalone compiler. [Shared rejections](tests/rejections.plek) run in the native regression suite. Dynamic failures are tested with genuinely unknown operands.
-- [ ] **Checking arithmetic in the compiler.** The seed only understands i32. Checking a u32 expression like `4294967295 / 2` requires hand-written unsigned arithmetic. A checked result API that returns either a value or an error would let the compiler reuse the language's integer operations without terminating itself.
+- [ ] **Checking arithmetic in the compiler.** The evaluator stores u32 values as signed bit patterns. Even a failed multiplication needs the full 64-bit product to explain the overflow. A checked result API that returns either a value or an error would let the compiler reuse the language's integer operations without terminating itself.
 - [x] **Language of diagnostics.** Native diagnostics use English and stable identifiers.
 - [x] **Boolean operators.** A range check now fits in `index >= 0 && index < length`. [The first regression](tests/programs/logic.plek) guards buffer access. [The second](tests/programs/guarded.plek) checks guarded division and exact evaluation order on all three code paths.
 - [ ] **Names and scope.** Adding a function called `condition` broke an existing parameter of `guard` in a different function. I renamed the new function to `contract_check`. Consider separate namespaces for calls and local values, or at least show both declarations in E0103.
-- [ ] **Compiler data structures.** [The symbol table example](examples/records.plek) groups named fields and rejects incomplete construction. Move the compiler's parallel arrays to records when the pinned seed can compile them. Extend record support to parameters and return values.
+- [ ] **Compiler data structures.** [The symbol table example](examples/records.plek) groups named fields and rejects incomplete construction. The compiler now uses a record for arithmetic evidence. Move the parallel symbol arrays to records too. Extend record support to parameters and return values.
 - [ ] **Literal readability.** The lexer spells a quote as 34 and a backslash as 92. A checked conversion between a Unicode scalar and `char` would let code compare named characters directly. The ELF emitter also needs hexadecimal integer literals and byte buffers.
 - [x] **Bootstrapping new features.** Pin the native seed and [document the upgrade process](bootstrap/seed/README.md).
 - [ ] **Numeric context.** The standalone parser emits code as it parses. An untyped literal on the left of a comparison can require a later operand's type. A typed intermediate representation would avoid relying on lookahead and enable compile-time checks.
 - [x] **Unrelated statements changing a literal's type.** A local `let x = 256` could overflow just because the next statement was `return n` for a parameter of type `u8`. The native parser now looks ahead only across arithmetic and comparison operators.
 
+- [ ] **Argument parsing.** Comparing an option with `"--format=json"` currently takes a hand-written loop over `code_at`. Define value equality and splitting for `str` so CLI tools can share this logic.
+
 ## Writing native tests
+
+- [x] **Independent checks for diagnostic examples.** Changing a fixture used to hide missing arithmetic facts. The native test and refresh tool now check the public CLI, exact numbers and declaration sites independently of the files they compare.
 
 - [ ] **Byte strings and UTF-8.** Both the emitter and the test harness implement a scalar-to-UTF-8 loop. A shared text writer and a byte-slice type would make file output and binary comparisons shorter.
 - [ ] **Process arguments.** Calls to `argument` accumulate process-wide state until `execute`. Passing a list directly would make the ownership and lifetime of the arguments clear.

@@ -83,6 +83,9 @@ fn malformed(rule: i32, level: str) {
         mutate(rule, field(report, "message"), synthetic(1, "Translated message"), true)
         check(validates(level_rule("D0"), report) == false, "D0 rejects D1 and D2")
         if scalar_is(field(report, "code"), "E0102") { missing("received") }
+        if code_at(level, 1) == 49 && scalar_is(field(report, "code"), "E0201") {
+            check(!validates(level_rule("D2"), report), "D2 rejects overflow without arithmetic")
+        }
     }
     if field(report, "end_line") != 0 {
         missing("end_column")
@@ -136,35 +139,97 @@ fn refresh(path: str) {
     close_file(fd)
 }
 
+fn json_flags(level: str) {
+    argument("./plekc")
+    argument("--format=json")
+    argument("--diagnostics")
+    argument(level)
+}
+
+fn detailed_flags() {
+    argument("./plekc")
+    argument("--format=json")
+    argument("--diagnostics=D2")
+}
+
+fn operands(a: str, b: str) {
+    let list = field(report, "operands")
+    check(tag[list] == 4 && count[list] == 2, "binary operands")
+    check(tag[head[list]] == 2 && scalar_is(head[list], a), "left integer")
+    let rhs = link[head[list]]
+    check(tag[rhs] == 2 && scalar_is(rhs, b), "right integer")
+}
+
+fn sum_facts() {
+    expect("code", "E0201")
+    expect("error", "INTEGER_OVERFLOW")
+    expect("target", "u8")
+    expect("operator", "+")
+    operands("250", "10")
+    expect("min", "0")
+    expect("max", "255")
+    expect("result", "260")
+    expect("required_bits", "9")
+    expect("write_blocked", "true")
+}
+
+fn source_facts(path: str, right_type: str) {
+    let sources = field(report, "sources")
+    check(count[sources] == 2, "both operand declarations")
+    let a = head[sources]
+    let b = link[a]
+    expect_field(a, "operand", "0")
+    expect_field(a, "name", "a")
+    expect_field(a, "type", "u8")
+    expect_field(a, "file", path)
+    position(a, "2", "9")
+    expect_field(b, "operand", "1")
+    expect_field(b, "name", "b")
+    expect_field(b, "type", right_type)
+    expect_field(b, "file", path)
+    position(b, "3", "9")
+}
+
+// These checks precede refresh. A new snapshot cannot bless missing facts.
+fn example_facts(path: str, level: str, code: str) {
+    expect("file", path)
+    expect("code", code)
+    if code_at(level, 1) != 50 {
+        check(field(report, "operands") == 0 && field(report, "sources") == 0, "compact levels")
+        return
+    }
+    if scalar_is(field(report, "code"), "E0201") {
+        sum_facts()
+        position(report, "4", "19")
+        source_facts(path, "u8")
+    } else {
+        expect("expected", "u8")
+        expect("received", "u16")
+        source_facts(path, "u16")
+    }
+}
+
 fn documented(path: str, level: str, code: str, expected: str, update: bool) {
     begin(expected)
-    argument("./fixture-compiler")
-    run(path, 1)
+    json_flags(level)
+    argument("check")
+    argument(path)
+    run("empty", 1)
     expect_file("out", "")
     check_report(level)
-    expect("code", code)
+    example_facts(path, level, code)
     if update { refresh(expected) }
     check(equal_json(report, parse_file(expected)), expected)
     malformed(level_rule(level), level)
 }
 
-fn fixture_compiler(setting: str) {
-    replace("bootstrap/plekc.plek", "diagnostic_level: i32 = -1", setting)
-    argument("./stage3")
-    child("changed.plek", "fixture-compiler", true, 0)
-    expect_file("err", "")
-}
-
 fn examples(update: bool) {
     let mismatch = "examples/type-mismatch.plek"
     let sum = "examples/overflow.plek"
-    fixture_compiler("diagnostic_level: i32 = 0")
     documented(mismatch, "D0", "E0102", "docs/diagnostics/examples/type-mismatch-D0.json", update)
     documented(sum, "D0", "E0201", "docs/diagnostics/examples/overflow-D0.json", update)
-    fixture_compiler("diagnostic_level: i32 = 1")
     documented(mismatch, "D1", "E0102", "docs/diagnostics/examples/type-mismatch-D1.json", update)
     documented(sum, "D1", "E0201", "docs/diagnostics/examples/overflow-D1.json", update)
-    fixture_compiler("diagnostic_level: i32 = 2")
     documented(mismatch, "D2", "E0102", "docs/diagnostics/examples/type-mismatch-D2.json", update)
     documented(sum, "D2", "E0201", "docs/diagnostics/examples/overflow-D2.json", update)
 }

@@ -50,7 +50,7 @@ test: test-native test-limits
 test-native: build/test-native
 	@set -eu; work=$$(mktemp -d build/native.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
-	cp -R build/stage[123] bootstrap tests/programs examples docs "$$work/"; \
+	cp -R plekc build/stage[123] bootstrap tests/programs examples docs "$$work/"; \
 	(cd "$$work" && timeout 120 env PATH=/nonexistent ../test-native)
 
 test-limits: build/test-stack
@@ -66,7 +66,7 @@ update-diagnostics: bootstrap
 	mv build/fixtures.tmp build/fixtures
 	@set -eu; work=$$(mktemp -d build/reports.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
-	cp -R build/stage3 bootstrap examples docs "$$work/"; \
+	cp -R plekc examples docs "$$work/"; \
 	(cd "$$work" && timeout 30 env PATH=/nonexistent ../fixtures); \
 	cp "$$work"/docs/diagnostics/examples/*.json docs/diagnostics/examples/
 

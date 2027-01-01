@@ -70,7 +70,7 @@
     },
     "integer": {
       "type": "integer",
-      "description": "Exact decimal JSON integer. Preserve all digits, including products of two 128-bit operands."
+      "description": "Exact decimal JSON integer. Preserve all digits, including products wider than the target."
     },
     "arithmetic": {
       "required": ["target", "operator", "operands", "min", "max", "write_blocked"],
@@ -92,15 +92,26 @@
         },
         {
           "if": { "properties": { "code": { "const": "E0202" } } },
-          "then": { "properties": { "operator": { "enum": ["/", "%"] }, "result": false, "required_bits": false } },
-          "else": { "required": ["result", "required_bits"] }
+          "then": { "properties": { "operator": { "enum": ["/", "%"] }, "result": false, "required_bits": false, "required_bits_omitted": false } },
+          "else": {
+            "required": ["result"],
+            "if": { "required": ["required_bits_omitted"] },
+            "then": {
+              "properties": {
+                "operator": { "const": "=" },
+                "required_bits": false,
+                "required_bits_omitted": { "const": "literal exceeds 1024 digits" }
+              }
+            },
+            "else": { "required": ["required_bits"] }
+          }
         }
       ]
     },
     "noArithmetic": {
       "properties": {
         "target": false, "operator": false, "operands": false, "min": false,
-        "max": false, "write_blocked": false, "result": false, "required_bits": false
+        "max": false, "write_blocked": false, "result": false, "required_bits": false, "required_bits_omitted": false
       }
     },
     "D0": {
@@ -139,7 +150,9 @@
           "then": { "required": ["return_site"], "properties": { "call": false } }
         }
       ],
-      "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }]
+      "if": { "properties": { "code": { "const": "E0201" } } },
+      "then": { "$ref": "#/$defs/arithmetic" },
+      "else": { "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }] }
     }
   }
 }

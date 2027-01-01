@@ -10,7 +10,7 @@ cmp plekc build/rebuilt
 make test
 ```
 
-For an independent starting point, run `make test SEED=/absolute/path/to/plekc-native`. A v0.5.0 seed or a recent native build works. Make verifies the bundled seed before executing it. You are responsible for checking a custom seed.
+For an independent starting point, run `make test SEED=/absolute/path/to/plekc-native`. The seed must support the [argument and string operations](#linux-file-and-process-operations) used by the command line. The [seed history](../bootstrap/seed/README.md) shows how to rebuild it from v0.5.0. Make verifies the bundled seed before executing it. You are responsible for checking a custom seed.
 
 | Stage | Compiler used | Source | Output |
 | --- | --- | --- | --- |
@@ -21,7 +21,7 @@ For an independent starting point, run `make test SEED=/absolute/path/to/plekc-n
 
 Stage 0 contains the new emitter even when the previous release used different instructions. Make compares stages 1 through 3 byte for byte before installing the result as `./plekc` and `build/plekc-native`. The two names refer to identical binaries. [Native tests](../tests/native.plek) compile a changed compiler, restore its source and verify the resulting executable.
 
-The compiler reads UTF-8 from stdin and buffers a complete static ELF image before writing it to stdout. Compile errors return status 1 and go to stderr. Keep binary output separate from diagnostics. One read/execute segment holds code and literals. Another read/write segment provides zero-initialized globals. The image is limited to 1 MiB and global storage to 256 MiB.
+Run `./plekc check FILE` for [diagnostics](diagnostics/README.md) without writing an executable. With no file or command, the compiler reads UTF-8 from stdin and buffers a complete static ELF image before writing it to stdout. Compile errors return status 1 and go to stderr. Keep binary output separate from diagnostics. One read/execute segment holds code and literals. Another read/write segment provides zero-initialized globals. The image is limited to 1 MiB and global storage to 256 MiB.
 
 ## Language support
 
@@ -31,7 +31,7 @@ The compiler reads UTF-8 from stdin and buffers a complete static ELF image befo
 - The standalone compiler supports [local arrays and iteration](reviewable-code.md). Use `let data: i32[8] = 0`, `for i in 0..len(data)`, `continue` and `break`. Indexed assignments check the index before evaluating the right operand, including compound assignments.
 - Pass a buffer to a `view i32` parameter for reading or a `mut view i32` parameter for writing. The [view example](../examples/views.plek) passes `mut data[2..6]` to a sort function. See [the borrowing rules](reviewable-code.md#checked-views-in-the-standalone-compiler).
 - [Records](reviewable-code.md#records) group named scalar fields. Use explicit initializers for every field. The compiler currently accepts up to 4,096 field declarations per program.
-- [Logical expressions](../tests/programs/logic.plek) require `bool` operands. Unary `!` binds tighter than arithmetic. Comparisons bind tighter than `&&`, followed by `||`. The left operand executes once. A false left operand skips the right side of `&&`, and a true one skips the right side of `||`. Both sides must type-check and obey contract restrictions. The compiler supports [guarded division](../tests/programs/guarded.plek). The bootstrap source itself keeps the syntax understood by the v0.5.0 seed.
+- [Logical expressions](../tests/programs/logic.plek) require `bool` operands. Unary `!` binds tighter than arithmetic. Comparisons bind tighter than `&&`, followed by `||`. The left operand executes once. A false left operand skips the right side of `&&`, and a true one skips the right side of `||`. Both sides must type-check and obey contract restrictions. The compiler supports [guarded division](../tests/programs/guarded.plek). The compiler uses these operations in its own source.
 - Functions support recursion, typed parameters and returns, `if`, `else`, `while`, `requires` and `ensures`. Contracts read entry parameters and postconditions can read `result`. Checks execute at runtime and report E0401 or E0402. Try [counter](../examples/counter.plek), [unsigned division](../examples/divide-by-eight.plek) and [contracts](../examples/contracts.plek).
 - The compiler checks types and scopes while emitting code. Known integer overflow and division or remainder by zero are compile errors even inside dead code. This includes skipped logical operands. The compiler tracks integer literals, constant globals and local values, dropping mutable facts across control-flow joins. Dynamic integer operations, conversions and indexing retain runtime checks. Contextual literal inference is limited. Use explicit conversions in ambiguous expressions. See [planned extensions](proposals/) for the remaining features.
 - Limits are 262,144 source scalars, 65,536 tokens, 4,096 simultaneously visible symbols, 8,192 parameter declarations, 128 nested parser levels, 65,536 call sites and 1,048,576 elements per buffer. The image and global storage limits below apply to the native emitter.

@@ -1,25 +1,32 @@
 # Native diagnostics
 
-The stream compiler returns status 1 on a source error and writes a line, column, stable code, error name and English explanation to stderr. It writes no executable bytes on failure. The compiler currently reports the first error per invocation.
+Use `check` to validate a source file. Each command below intentionally fails with status 1, one JSON object on stderr and empty stdout.
 
 ```sh
-./plekc < examples/type-mismatch.plek > /dev/null
+./plekc check examples/overflow.plek --format=json --diagnostics=D2
+./plekc --format=json --diagnostics=D2 < examples/overflow.plek
 ```
 
-The [source range rules](source-ranges.md) use one-based Unicode scalar positions. The end is exclusive and uses the original spelling, including escapes. Tab counts as one scalar. An initial UTF-8 BOM is skipped.
+The first command reports the source path. The second uses `<stdin>`. On success, `check` writes `ok` or `{"ok":true}` to stdout. Without a command or file, a successful compilation writes binary ELF to stdout, even with JSON diagnostics. Redirect it to a new file. Use `check` with no file to validate stdin.
+
+The default format is English text. `--format=json` selects JSON and defaults to D1. Options accept either `=` or a space before the value, in either order. Invalid options return 2. Run `./plekc --help` for usage. The compiler currently reports the first error per invocation.
+
+The [source range rules](source-ranges.md) use one-based Unicode scalar positions. The end is exclusive and uses the original spelling, including escapes. A tab counts as one scalar. An initial UTF-8 BOM is skipped.
 
 ## JSON contract
-
-The native reporter can emit structured diagnostics. The [fixture tool](../../tests/diagnostics.plek) selects a level when rebuilding the compiler. These are the current outputs for [type mismatch](../../examples/type-mismatch.plek) and [overflow](../../examples/overflow.plek).
 
 | Level | Fields | Examples |
 | --- | --- | --- |
 | D0 | Stable `code`, `error` and location | [Mismatch](examples/type-mismatch-D0.json), [overflow](examples/overflow-D0.json) |
-| D1 | Adds a message and applicable expected and received fields | [Mismatch](examples/type-mismatch-D1.json), [overflow](examples/overflow-D1.json) |
-| D2 | Can include more context where available | [Mismatch](examples/type-mismatch-D2.json), [overflow](examples/overflow-D2.json) |
+| D1 | Adds an English message and applicable expected and received fields | [Mismatch](examples/type-mismatch-D1.json), [overflow](examples/overflow-D1.json) |
+| D2 | Adds arithmetic facts, operand declarations or bounds where applicable | [Mismatch](examples/type-mismatch-D2.json), [overflow](examples/overflow-D2.json) |
 
-For a duplicate name, `previous_declaration` identifies the original binding. For a D2 array or view index failure, `index`, `length` and `declaration` give the attempted index, visible length and original backing declaration. Empty slices have zero length. Runtime errors outside this path can still be code-only. The [schema](error.schema.json) accepts optional fields from previous versions. Consumers should check field presence and use the stable codes for decisions.
+For [the overflowing addition](../../examples/overflow.plek), the operator is on line 4 at column 19. The `sources` entries point to the declarations of `a` and `b` on lines 2 and 3. Their `operand` indices refer to `[250, 10]`. The exact `result` is 260. Representing it needs 9 unsigned bits. The destination `u8` allows 0 through 255, so `write_blocked` is true.
+
+Use a JSON reader that preserves integer digits. A product can exceed the target width. A conversion or out-of-range literal uses operator `=` and one operand. For a literal with more than 1,024 significant digits, the compiler preserves the exact result and emits `required_bits_omitted` in place of the expensive bit count. Zero divisors have no result or bit count. Folded subexpressions do not claim a single source declaration.
+
+For a duplicate name, `previous_declaration` identifies the original binding. For a D2 array or view index failure, `index`, `length` and `declaration` give the attempted index, visible length and original backing declaration. Empty slices have zero length. Runtime errors outside this path can still be code-only.
 
 ## Maintaining the examples
 
-Run `make update-diagnostics`, review the diff and run `make test`. CI checks that the committed examples match the compiler and validates both JSON levels and individual fields.
+Run `make update-diagnostics`, review the diff and run `make test`. The [native fixture tool](../../tests/diagnostics.plek) runs the public binary and verifies each requested [schema level](error.schema.json) and the example's facts before writing files. CI checks the examples against fresh output. For D2, the schema rejects E0201 reports that omit the arithmetic data.
