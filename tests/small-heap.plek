@@ -1,0 +1,49 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from [support] *
+
+// The runner has a 32 MiB address space. A missed 4 MiB cleanup exhausts
+// it in a handful of iterations. Each path is exercised independently.
+record Result { value: i32, ok: bool }
+
+fn early_return(n: i32) -> Result {
+    let a: ptr<i32> = malloc(4194304)
+    check(!is_null(a), "mapping on return")
+    unsafe {
+        a[len(a) - 1] = n
+        return Result { value: a[len(a) - 1], ok: true }
+    }
+}
+
+fn main() {
+    begin("kernel allocation failure and null recovery")
+    let huge: ptr<u8> = malloc(67108864)
+    check(is_null(huge) && len(huge) == 0, "64 MiB request must fail under RLIMIT_AS")
+    check(!is_aligned(huge, 8), "null pointer")
+    unsafe { free(huge) }
+    let keep: ptr<i32> = malloc(4096, 42)
+    check(!is_null(keep) && is_aligned(keep, 4096), "fresh mapping is page aligned")
+    check(!is_aligned(keep, 0) && !is_aligned(keep, 3) && !is_aligned(keep, -1), "invalid alignments")
+    let next = &keep[1]
+    check(is_aligned(next, 4) && !is_aligned(next, 8), "interior alignment")
+    begin("return, break, continue, nested scope and explicit release")
+    for i in 0..32 {
+        let r = early_return(i)
+        check(r.ok && r.value == i, "record result survived cleanup")
+        while true {
+            let a: ptr<i32> = malloc(4194304)
+            check(!is_null(a), "mapping on break")
+            break
+        }
+        let b: ptr<i32> = malloc(4194304)
+        check(!is_null(b), "mapping on continue")
+        if i % 2 == 0 { continue }
+        unsafe {
+            let c: ptr<i32> = malloc(4194304)
+            check(!is_null(c), "nested scope")
+            free(b)
+        }
+    }
+    unsafe { check(keep[1] == 42, "outer mapping survived inner cleanup") }
+    done()
+}

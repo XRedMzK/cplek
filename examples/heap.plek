@@ -1,0 +1,22 @@
+#import from [standard] *
+#import from <st-memory> *
+
+fn sum(input: view i32) -> i32 {
+    let result = 0
+    for i in 0..len(input) { result += input[i] }
+    return result
+}
+
+fn main() {
+    let n = 6
+    let data: ptr<i32> = malloc(n * sizeof(i32))
+    if is_null(data) {
+        print("allocation failed")
+        exit_process(1)
+    }
+    unsafe {
+        for i in 0..len(data) { data[i] = i + 1 }
+        print(sum(data))
+        free(data)
+    }
+}

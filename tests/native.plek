@@ -649,6 +649,8 @@ fn main() {
     api_tests()
     example("examples/pointers.plek", "7\n100\n")
     pointer_tests()
+    example("examples/heap.plek", "21\n")
+    heap_tests()
     runtime_arithmetic()
     bounds_reports()
     errors()
