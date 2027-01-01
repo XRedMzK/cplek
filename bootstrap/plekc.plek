@@ -48,6 +48,9 @@ var global_bytes: i32 = 0
 var entry: i32 = 0
 var current: i32 = 0
 var frame: i32 = 0
+var break_sites: i32[65536] = 0
+var break_count: i32 = 0
+var loop_next: i32 = 0
 
 var image: i32[1048576] = 0
 var pc: i32 = 0
@@ -279,6 +282,7 @@ fn space(c: i32) -> bool {
 }
 
 fn pair(c: i32, d: i32) -> bool {
+    if c == 46 { return d == 46 }
     if c == 38 { return d == 38 }
     if c == 124 { return d == 124 }
     if d == 62 { return c == 45 }
@@ -981,7 +985,11 @@ fn emit_call(id: i32) {
 fn access(id: i32, store: bool) {
     if store { ins("89") } else { ins("8b") }
     if lengths[id] > 0 {
-        if store { ins("048d") } else { ins("0485") }
+        if locations[id] < 0 {
+            if store { ins("848d") } else { ins("8485") }
+        } else {
+            if store { ins("048d") } else { ins("0485") }
+        }
     } else {
         if locations[id] >= 268435456 { ins("0425") } else { ins("85") }
     }
@@ -1277,6 +1285,11 @@ fn reserved() -> bool {
     if at("fn") { return true }
     if at("return") { return true }
     if at("while") { return true }
+    if at("for") { return true }
+    if at("in") { return true }
+    if at("break") { return true }
+    if at("continue") { return true }
+    if at("len") { return true }
     if at("if") { return true }
     if at("else") { return true }
     if number_type(pos) != 0 { return true }
@@ -1298,6 +1311,15 @@ fn identifier() -> i32 {
     return pos - 1
 }
 
+fn array_length(kind: i32) -> i32 {
+    if kind != 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "expected i32 elements") }
+    let n = number(false)
+    if n < 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "empty buffer") }
+    if n > 1048576 { problem(pos - 1, "E0121", "INVALID_BUFFER", "buffer length limit") }
+    expect("]")
+    return n
+}
+
 // First pass. Record signatures for mutual recursion, skip balanced bodies,
 // allocate global storage and emit initializers in declaration order.
 fn global_binding() {
@@ -1310,13 +1332,8 @@ fn global_binding() {
     let size = 4
     if eat("[") {
         if immutable { problem(pos - 1, "E0121", "INVALID_BUFFER", "constant buffer") }
-        require_type(kind, 1)
-        let n = number(false)
-        if n < 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "empty buffer") }
-        if n > 1048576 { problem(pos - 1, "E0121", "INVALID_BUFFER", "buffer length limit") }
-        lengths[id] = n
-        size = n * 4
-        expect("]")
+        lengths[id] = array_length(kind)
+        size = lengths[id] * 4
     }
     if size > 268435456 - global_bytes { limit("global storage limit") }
     locations[id] = 268435456 + global_bytes
@@ -1499,6 +1516,15 @@ fn builtin_call(kind: i32) -> i32 {
 }
 
 fn call(t: i32) -> i32 {
+    if matches(t, "len") {
+        let name = identifier()
+        let buffer = lookup(name)
+        if lengths[buffer] == 0 { problem(name, "E0121", "INVALID_BUFFER", "len expects an array") }
+        if predicate != 0 { problem(name, "E0120", "INVALID_CONTRACT", "expected a parameter") }
+        expect(")")
+        constant(lengths[buffer])
+        return 1
+    }
     let cast = number_type(t)
     if cast != 0 {
         let value = typed(1, cast)
@@ -1959,6 +1985,25 @@ fn local_binding() {
     let t = identifier()
     let annotation = 0
     if eat(":") { annotation = read_type() }
+    if eat("[") {
+        let n = array_length(annotation)
+        expect("=")
+        expect("0")
+        let buffer = bind(t, annotation)
+        if immutable { fixed[buffer] = 1 }
+        lengths[buffer] = n
+        // Keep the frame aligned. Initialize on every execution, including
+        // when this declaration is in the body of a loop.
+        frame = frame + (n + 1) / 2 * 8
+        if frame > 268435456 { limit("local storage limit") }
+        locations[buffer] = -frame
+        ins("488dbd")
+        word(-frame)
+        ins("b9")
+        word(n)
+        ins("31c0f3ab")            // xor eax,eax, rep stosd
+        return
+    }
     expect("=")
     let start = pos
     let kind = typed(1, annotation)
@@ -1992,7 +2037,6 @@ fn assign_or_call() {
         if fixed[id] != 0 { problem(t, "E0106", "CONST_ASSIGNMENT", "assignment to const") }
         if lengths[id] != 0 { ins("50") }
         if compound() {
-            if lengths[id] != 0 { problem(pos, "E0121", "INVALID_BUFFER", "compound buffer assignment") }
             let t_op = pos
             pos = pos + 1
             access(id, false)
@@ -2011,29 +2055,77 @@ fn assign_or_call() {
     }
 }
 
-// A block returns true only if all paths execute a return. Names leave
-// scope at the closing brace. Frame slots remain reserved for the function.
+// Each loop resolves just its own forward breaks. Every break consumes
+// a token, so the token limit also bounds the pending jump sites.
+fn loop_body(repeat: i32) {
+    let outer = break_count
+    let saved_next = loop_next
+    loop_next = repeat
+    let end = hole()
+    let transfers = block()
+    jump(233, repeat)
+    resolve(end)
+    while break_count > outer {
+        break_count = break_count - 1
+        resolve(break_sites[break_count])
+    }
+    loop_next = saved_next
+    forget_mutable()
+}
+
+fn counted_loop() {
+    let t = identifier()
+    expect("in")
+    // Evaluate both bounds once, in source order, before binding the index.
+    require_type(expression(1), 1)
+    ins("50")
+    expect("..")
+    require_type(expression(1), 1)
+    forget_mutable()
+    let outer = symbols
+    let index = bind(t, 1)
+    fixed[index] = 1
+    frame = frame + 16
+    locations[index] = -frame
+    let upper = 8 - frame
+    ins("8985")
+    word(upper)
+    ins("58")
+    access(index, true)
+    ins("eb06")                // first iteration skips the increment
+    let repeat = pc
+    ins("ff85")                // inc only after index < exclusive upper
+    word(locations[index])
+    access(index, false)
+    ins("3b85")
+    word(upper)
+    ins("0f8d")                // signed jge past the body
+    loop_body(repeat)
+    symbols = outer
+}
+
 fn control(loop: bool) -> bool {
     if loop { forget_mutable() }
     let start = pc
     require_type(expression(1), 2)
+    if loop {
+        ins("85c00f84")
+        loop_body(start)
+        return false
+    }
     ins("85c00f84")
     let no = hole()
     let yes_returns = block()
     forget_mutable()
-    if loop {
-        jump(233, start)
-    } else {
-        if eat("else") {
-            ins("e9")
-            let end = hole()
-            resolve(no)
-            let no_returns = block()
-            forget_mutable()
-            resolve(end)
-            if yes_returns { return no_returns }
-            return false
-        }
+    if eat("else") {
+        ins("e9")
+        let end = hole()
+        resolve(no)
+        let no_returns = block()
+        forget_mutable()
+        resolve(end)
+        if yes_returns { return no_returns }
+        return false
     }
     resolve(no)
     return false
@@ -2080,6 +2172,24 @@ fn statement() -> bool {
         leave_function()
         return true
     }
+    if eat("for") {
+        counted_loop()
+        return false
+    }
+    if eat("break") {
+        if loop_next == 0 { problem(pos - 1, "E0012", "INVALID_SCOPE", "break outside a loop") }
+        ins("e9")
+        break_sites[break_count] = hole()
+        break_count = break_count + 1
+        end_line()
+        return true
+    }
+    if eat("continue") {
+        if loop_next == 0 { problem(pos - 1, "E0012", "INVALID_SCOPE", "continue outside a loop") }
+        jump(233, loop_next)
+        end_line()
+        return true
+    }
     if eat("if") { return control(false) }
     if eat("while") { return control(true) }
     assign_or_call()
@@ -2087,6 +2197,8 @@ fn statement() -> bool {
     return false
 }
 
+// A terminating transfer can be a return or a jump to the enclosing loop.
+// A loop consumes its transfers, so only returns reach the function check.
 fn block() -> bool {
     enter()
     expect("{")

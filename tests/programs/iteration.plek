@@ -1,0 +1,52 @@
+#import from [standard] *
+var trace: i32 = 0
+
+fn bound(n: i32) -> i32 {
+    trace = trace * 10 + n
+    return n
+}
+
+fn descend(n: i32) -> i32 {
+    let own: i32[3] = 0
+    own[1] = n
+    if n == 0 { return own[1] }
+    let rest = descend(n - 1)
+    return own[1] + rest
+}
+
+fn main() {
+    let data: i32[5] = 0
+    for i in bound(1)..bound(5) {
+        if i == 2 { continue }
+        data[i] = i
+        for j in 0..5 {
+            if j == 1 { continue }
+            if j == 3 { break }
+            data[i] += j
+        }
+        if i == 3 { break }
+    }
+    print(trace)
+    for k in 0..len(data) { print(data[k]) }
+    trace = 0
+    data[bound(1)] += bound(2)
+    print(trace)
+    print(data[1])
+    for k in 0..2 {
+        let fresh: i32[1] = 0
+        print(fresh[0])
+        fresh[0] = 1
+    }
+    for k in 3..3 { print(999) }
+    for k in 5..0 { print(999) }
+    for k in -2..0 { print(k) }
+    for k in 2147483646..2147483647 { print(k) }
+    let j = 0
+    while j < 5 {
+        j += 1
+        if j < 3 { continue }
+        if j == 4 { break }
+        print(j)
+    }
+    print(descend(10))
+}
