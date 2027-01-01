@@ -1,0 +1,4 @@
+record CStrError { kind: CStrIssue, offset: i32, required: i64, available: i32 }
+enum CStrIssue { InteriorNul = 0, Capacity = 1 }
+fn cstr_into(out: mut view u8, text: str) -> i32 or CStrError
+fn cstr_size(text: str) -> i64 or CStrError
