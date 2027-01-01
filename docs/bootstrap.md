@@ -39,11 +39,12 @@ Make compares stages 2 and 3 byte for byte before copying the final compiler to 
 
 ## Standalone language subset
 
-- One ASCII source file with newline-separated statements and `//` comments. Use `#import from [standard] *` once at the top for booleans, comparisons, strings and I/O. The standalone compiler recognizes this import directly.
-- Globals use `var n: i32 = 0` with a signed decimal literal, or a zero-filled buffer such as `var data: i32[1024] = 0`. Use `let` for mutable locals with an optional type. Parameters and return types are explicit. Types are `i32`, `bool` and `str`. String literals contain unescaped ASCII text. Byte streams still carry all 256 byte values.
-- Use `fn main() {}`, functions, recursion, `return`, `if`, `else`, `while`, regular assignment, indexing, decimal integers without separators, arithmetic and comparisons. Available calls are listed below. The standalone parser does not implement packages, casts, contracts, type objects, compound assignments or the full compiler's diagnostic protocol.
-- The compiler checks types and scopes while generating code. Arithmetic and bounds checks execute at runtime, even for constant operands. A failed runtime check writes a short error code to stderr and exits with status 1.
-- Limits are 256 KiB of input, 65,536 tokens, 4,096 simultaneously visible symbols, 8,192 parameter declarations, 128 nested parser levels, 65,536 call sites and 1,048,576 elements per buffer. The image and global storage limits below apply to both emitters.
+- Use one UTF-8 file with ASCII identifiers, newline-separated statements and `//` comments. Import `[standard]` or individual `<st-io>`, `<st-bool>` and `<st-string>` modules. The standalone compiler recognizes these directly.
+- Values include `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `bool`, `char` and `str`. Decimal integers accept underscore separators. Strings and characters support the full compiler's escapes. Indexing counts Unicode scalars. Byte streams carry all 256 byte values.
+- Global scalars use literal initializers. A global `var data: i32[1024] = 0` declares a checked buffer. Use `let` for locals, `const` after `var` or `let` for immutable scalars and compound assignments for mutable integer scalars.
+- Functions support recursion, typed parameters and returns, `if`, `else`, `while`, `requires` and `ensures`. Contracts read entry parameters and postconditions can read `result`. Checks execute at runtime and report E0401 or E0402. Try [counter](../examples/counter.plek), [unsigned division](../examples/divide-by-eight.plek) and [contracts](../examples/contracts.plek).
+- The compiler checks types and scopes while emitting code. Integer operations, conversions and indexing are checked. Contextual literal inference is limited. Use explicit conversions in ambiguous expressions. The full compiler still handles packages, type objects, floats, 64- and 128-bit integers, detailed JSON diagnostics and static evaluation of contracts.
+- Limits are 262,144 source scalars, 65,536 tokens, 4,096 simultaneously visible symbols, 8,192 parameter declarations, 128 nested parser levels, 65,536 call sites and 1,048,576 elements per buffer. The image and global storage limits below apply to both emitters.
 
 ## Direct code generation
 
