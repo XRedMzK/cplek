@@ -27,7 +27,7 @@ Track the capabilities available to C Plek programs. The baseline is the [v0.6.0
 | Alignment control | Missing | High | Specify alignment for storage and fields. Test layout, padding and invalid requests. |
 | C ABI / FFI | Missing | Critical | Start with Linux x86-64 System V. Verify arguments, returns, layouts, callbacks and ownership across the boundary. Keep foreign libraries out of the compiler build. |
 
-Checked `view i32` parameters already borrow buffers. Programs still lack general pointers. The string arena retains its allocations for the entire process lifetime. The native emitter's internal instructions and stack alignment are implementation details.
+Since this baseline, [scoped pointers](docs/memory.md) support checked addresses of scalars, records, fields and array elements. General pointer arithmetic and raw foreign addresses remain open. The string arena retains its allocations for the entire process lifetime. The native emitter's internal instructions and stack alignment are implementation details.
 
 ## Rust feature backlog
 
@@ -153,6 +153,10 @@ def process(data, limit=100, *, strict=True):
   - [ ] Test empty and single-element slices, duplicates, sorted and reverse-sorted input, signed limits and randomized data. Check ordering, preservation of every element and unchanged data outside the slice. Verify stability with tagged equal keys for algorithms that promise it.
 
 ## Writing the compiler
+
+- [x] **Stale integer facts through aliases.** After `let p = &x` a write through `*p` can change the divisor `x`. The compiler now drops the old fact and retains runtime checks. [Regression](tests/programs/pointers.plek)
+- [ ] **Recover precision after a borrow.** The compiler stops recording constant values for a local once a writable address is taken. Recover facts after its last alias leaves scope and the variable receives a new value.
+- [ ] **Expression and statement boundaries.** In `let saved = *left` followed by `*left = *right`, the next line's star can look like multiplication. The parser recognizes direct stores at a newline. A general rule for continuing expressions would simplify new assignment forms.
 
 - [ ] **Fallible results.** Global last-error variables can lose a previous failure between calls. Track typed outcomes with exhaustive handling in [#61](https://github.com/XRedMzK/cplek/issues/61).
 - [ ] **Reusable collection algorithms.** Generic functions should allow one search implementation across numeric types and records. Specify equality, iteration and memory ownership before promising a generic API.

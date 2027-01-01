@@ -1,0 +1,22 @@
+#import from [standard] *
+
+fn swap(left: ptr<i32>, right: ptr<i32>)
+    requires len(left) > 0 && len(right) > 0
+{
+    unsafe {
+        let saved = *left
+        *left = *right
+        *right = saved
+    }
+}
+
+fn main() {
+    let value = 42
+    let pointer: ptr<i32> = &value
+    unsafe { *pointer = 100 }
+    let data: i32[4] = 0
+    data[2] = 7
+    swap(mut pointer, &mut data[2])
+    print(value)
+    print(data[2])
+}
