@@ -166,6 +166,16 @@ static bool intrinsic(const char *s) {
     return eq(s, "checked_add") || eq(s, "wrapping_add") || eq(s, "saturating_add");
 }
 
+static int builtin_id(const char *s) {
+    static const char *names[] = {
+        [READ_BYTE] = "read_byte", [WRITE_BYTE] = "write_byte",
+        [WRITE_ERROR_BYTE] = "write_error_byte", [EXIT_PROCESS] = "exit_process",
+        [STR_LEN] = "str_len", [CODE_AT] = "code_at"
+    };
+    for (int i = 0; i <= CODE_AT; ++i) if (eq(s, names[i])) return i;
+    return -1;
+}
+
 [[noreturn]] static void impure(Site at) {
     error(at, "E0120", "INVALID_CONTRACT", "Условие контракта должно быть чистым.",
           "Используйте параметры, литералы и встроенные операции без побочных эффектов.");
@@ -175,7 +185,7 @@ static void signatures(Checker *c, const char *file) {
     for (Function *f = c->program->functions; f; f = f->next) {
         const char *name = f->name.text;
         if (!f->owner && (find_function(c, name) != f || lookup(c, name) ||
-                          intrinsic(name) || eq(name, "print"))) duplicate(f->name);
+                          intrinsic(name) || builtin_id(name) >= 0 || eq(name, "print"))) duplicate(f->name);
         f->id = ++c->next_id;
         f->result = f->returns.text ? resolve(c, f->returns) : c->unit;
         for (Variable *v = f->params; v; v = v->next) v->type = resolve(c, v->annotation);
@@ -201,7 +211,8 @@ static void bind(Checker *c, Variable *v) {
     for (Variable *i = c->scope; i; i = i->outer)
         if (eq(v->name.text, i->name.text)) duplicate(v->name);
     if (lookup(c, v->name.text) || find_function(c, v->name.text) ||
-        eq(v->name.text, "print") || intrinsic(v->name.text)) duplicate(v->name);
+        eq(v->name.text, "print") || intrinsic(v->name.text) ||
+        builtin_id(v->name.text) >= 0) duplicate(v->name);
     v->id = ++c->next_id;
     v->outer = c->scope;
     c->scope = v;
@@ -347,6 +358,32 @@ static void arithmetic(Checker *c, Expr *e, Type *hint) {
           "Сверьте вызов с сигнатурой функции.");
 }
 
+static void builtin_call(Checker *c, Expr *e, int id) {
+    Token name = e->token;
+    bool string = id == STR_LEN || id == CODE_AT;
+    if (!(string ? c->program->string : c->program->io))
+        error(name.at, "E0032", "MISSING_IMPORT", "Для функции нужен стандартный модуль.",
+              string ? "Добавьте #import from <st-string> *" : "Добавьте #import from <st-io> *");
+    if (!c->fn)
+        error(name.at, "E0117", "GLOBAL_CALL", "Вызов функции в глобальном инициализаторе.",
+              "Перенесите вызов в main.");
+    Expr *arg = e->left;
+    if (id != READ_BYTE) {
+        if (!arg) arity(name);
+        require(c, arg, string ? builtin(c, name.at, "str") : c->i32);
+        arg = arg->next;
+        if (id == CODE_AT) {
+            if (!arg) arity(name);
+            require(c, arg, c->i32);
+            arg = arg->next;
+        }
+    }
+    if (arg) arity(name);
+    e->kind = BUILTIN;
+    e->mode = id;
+    e->type = string || id == READ_BYTE ? c->i32 : c->unit;
+}
+
 static void call(Checker *c, Expr *e, Type *hint) {
     Token name = e->token;
     Expr *arg = e->left;
@@ -366,6 +403,8 @@ static void call(Checker *c, Expr *e, Type *hint) {
         e->right = arg->next;
         arg->next = NULL;
         arithmetic(c, e, hint);
+    } else if (builtin_id(name.text) >= 0) {
+        builtin_call(c, e, builtin_id(name.text));
     } else if (eq(name.text, "print")) {
         if (!c->program->io)
             error(name.at, "E0032", "MISSING_IMPORT", "Для print нужен модуль st-io.",
@@ -394,15 +433,26 @@ static void call(Checker *c, Expr *e, Type *hint) {
     }
 }
 
+static void check_index(Checker *c, Variable *v, Token name, Expr *index) {
+    if (index && !v->length)
+        error(name.at, "E0121", "INVALID_BUFFER", "Индекс допустим только для буфера.", NULL);
+    if (!index && v->length)
+        error(name.at, "E0121", "INVALID_BUFFER", "Укажите индекс элемента буфера.", NULL);
+    if (!index) return;
+    require(c, index, c->i32);
+    if (index->known) p_index(name.at, (int32_t)index->value, v->length);
+}
+
 static void check_expr(Checker *c, Expr *e, Type *hint) {
     if (++c->depth > 256)
         error(e->token.at, "E0011", "TOO_DEEP", "Слишком длинное выражение.",
               "Выделите часть выражения в отдельную переменную.");
     switch (e->kind) {
     case LITERAL: literal(c, e, hint, false); break;
-    case NAME:
+    case NAME: case INDEX:
         e->var = variable(c, e->token);
         if (c->predicate && e->var->global) impure(e->token.at);
+        check_index(c, e->var, e->token, e->left);
         e->type = e->var->type;
         e->known = e->var->known;
         e->value = e->var->value;
@@ -427,7 +477,7 @@ static void check_expr(Checker *c, Expr *e, Type *hint) {
         break;
     case BINARY: arithmetic(c, e, hint); break;
     case CALL: call(c, e, hint); break;
-    case PRINT: case CAST: abort(); // Introduced during type checking only
+    case BUILTIN: case PRINT: case CAST: abort(); // Introduced during type checking only
     }
     --c->depth;
 }
@@ -439,6 +489,10 @@ static void set_value(Variable *v, Expr *e) {
 
 static void declaration(Checker *c, Variable *v) {
     Type *hint = v->annotation.text ? resolve(c, v->annotation) : NULL;
+    if (v->length && (hint != c->i32 || v->init->kind != LITERAL ||
+                      v->init->token.kind != NUMBER || !eq(v->init->token.text, "0")))
+        error(v->name.at, "E0121", "INVALID_BUFFER", "Буфер требует тип i32 и нулевой инициализатор.",
+              "Пример объявления буфера — var data: i32[1024] = 0");
     require(c, v->init, hint);
     if (v->init->type == c->unit)
         error(v->name.at, "E0116", "VALUE_REQUIRED", "Инициализатор не возвращает значение.",
@@ -471,8 +525,9 @@ static bool check_block(Checker *c, Stmt *s) {
             if (s->var->constant)
                 error(s->token.at, "E0106", "CONST_ASSIGNMENT", "Запись в const запрещена.",
                       "Используйте новую переменную или снимите const в объявлении.");
+            check_index(c, s->var, s->token, s->index);
             require(c, s->expr, s->var->type);
-            set_value(s->var, s->expr);
+            if (!s->index) set_value(s->var, s->expr);
             break;
         case RETURN:
             if ((c->fn->result == c->unit) == (s->expr != NULL))
