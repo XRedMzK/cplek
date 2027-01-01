@@ -1,0 +1,29 @@
+#import from [standard] *
+#import from "../lib/vector.plek" *
+
+fn main() {
+    // Two inputs, two neurons, one contiguous row of weights per neuron.
+    let input: fp32[2] = 0
+    input[0] = 2.0
+    input[1] = 1.0
+    let weights: fp32[4] = 0
+    weights[0] = 0.75
+    weights[1] = 0.25
+    weights[2] = -0.75
+    weights[3] = 0.25
+    let bias: fp32[2] = 0
+    bias[0] = -0.5
+    bias[1] = -0.5
+    let scores: fp32[2] = 0
+    switch dense_relu_fp32(input, weights, bias, mut scores) {
+        case Ok(rows) {
+            for i in 0..rows { print(scores[i]) }
+        }
+        case Err(reason) {
+            print(reason.part)
+            print(reason.required)
+            print(reason.available)
+            exit_process(1)
+        }
+    }
+}

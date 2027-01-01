@@ -1,0 +1,74 @@
+[package vector]
+#import from [standard] *
+
+enum VectorPart { Weights, Output }
+record ShapeError { part: VectorPart, required: i64, available: i32 }
+
+// The output has one cell per bias. Check both lengths before the first
+// write and compute the product in i64 even on a failed shape check.
+private fn check_shape(columns: i32, rows: i32, weights: i32, output: i32) -> i32 or ShapeError {
+    let count = i64(rows) * i64(columns)
+    if i64(weights) != count {
+        return Err(ShapeError { part: VectorPart.Weights, required: count, available: weights })
+    }
+    if rows != output {
+        return Err(ShapeError { part: VectorPart.Output, required: i64(rows), available: output })
+    }
+    return Ok(rows)
+}
+
+fn relu_fp32(x: fp32) -> fp32 {
+    if x <= 0.0 { return 0.0 }
+    return x
+}
+
+fn dot_fp32(a: view fp32, b: view fp32) -> fp32
+    requires len(a) == len(b)
+{
+    let total: fp32 = 0.0
+    for i in 0..len(a) { total += a[i] * b[i] }
+    return total
+}
+
+fn dense_relu_fp32(input: view fp32, weights: view fp32, bias: view fp32, out: mut view fp32) -> i32 or ShapeError {
+    let columns = len(input)
+    switch check_shape(columns, len(bias), len(weights), len(out)) {
+        case Err(reason) { return Err(reason) }
+        case Ok(rows) {
+            for i in 0..rows {
+                let start = i * columns
+                let score = dot_fp32(input, weights[start..start + columns]) + bias[i]
+                out[i] = relu_fp32(score)
+            }
+            return Ok(rows)
+        }
+    }
+}
+
+fn relu_fp64(x: fp64) -> fp64 {
+    if x <= 0.0 { return 0.0 }
+    return x
+}
+
+fn dot_fp64(a: view fp64, b: view fp64) -> fp64
+    requires len(a) == len(b)
+{
+    let total: fp64 = 0.0
+    for i in 0..len(a) { total += a[i] * b[i] }
+    return total
+}
+
+fn dense_relu_fp64(input: view fp64, weights: view fp64, bias: view fp64, out: mut view fp64) -> i32 or ShapeError {
+    let columns = len(input)
+    switch check_shape(columns, len(bias), len(weights), len(out)) {
+        case Err(reason) { return Err(reason) }
+        case Ok(rows) {
+            for i in 0..rows {
+                let start = i * columns
+                let score = dot_fp64(input, weights[start..start + columns]) + bias[i]
+                out[i] = relu_fp64(score)
+            }
+            return Ok(rows)
+        }
+    }
+}

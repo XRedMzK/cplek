@@ -239,6 +239,10 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Native decimal output.** The compiler links a private C Plek formatter on demand. [Regression tests](tests/vector_tests.plek) cover both widths, including large integer values whose discarded digits need zero padding.
+- [ ] **Embedded source.** The formatter needs one `runtime_line` call per line in the standalone compiler. Support a readable, statically embedded source module and keep the seed rebuild independent of the working directory. Preserve file names in diagnostics.
+- [ ] **Generic numeric modules.** The two [dense layer implementations](lib/vector.plek) need the same shape checks, dot product and ReLU. Share one implementation with an explicit accumulation width and test that each operation still rounds in that width.
+
 - [x] **Native binary32 and binary64.** [Float tests](tests/floats.plek) cover direct rounding, gradual underflow, exact bit inspection and checked conversions.
 - [ ] **Carry floating-point facts through expressions.** A known `u8(256.0)` already fails in an unreachable branch. The equivalent `u8(128.0 * 2.0)` currently needs execution. Once the pinned seed supports both widths, use the same rounding model to evaluate these expressions at compile time.
 - [ ] **Width selection in complex expressions.** Inference can see a neighboring scalar but cannot always see through a field path or returned function. Report where an unconstrained decimal defaulted to `fp64` and suggest an explicit width.
