@@ -80,3 +80,87 @@ fn pointer_tests() {
     expect("result", "260")
     expect("max", "255")
 }
+
+private fn allocation_at(row: str, column: str) {
+    let a = field(report, "allocation")
+    position(a, row, column)
+    expect_field(a, "name", "p")
+    expect_field(a, "element_type", "i32")
+    expect_field(a, "element_bytes", "4")
+}
+
+private fn required_memory_field(name: str) {
+    let node_id = field(report, name)
+    check(node_id != 0, name)
+    let original = key[node_id]
+    key[node_id] = 0
+    check(!validates(level_rule("D2"), report), name)
+    key[node_id] = original
+}
+
+fn heap_tests() {
+    begin("heap layout, typed initialization, aliasing and allocation sizes")
+    let answer = "1\n2\n4\n16\n42\n0\n255\n42\n4097\n255\n32767\n-32768\n32767\n-1\n1\n-1\nfalse\ntrue\nfalse\n🌿\nC Plek\n-32768\n9\n42\n-1\n1\ntrue\n87\n42\nЗадача\n1\ntrue\n0\n0\n"
+    for level in 0..2 {
+        if level == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("programs/heap.plek")
+        run("empty", 0)
+        expect_file("out", answer)
+        expect_file("err", "")
+    }
+    must_reject("fn main(){ let p:ptr<i32> = malloc(4) }", "E0032")
+    must_reject("#import from <st-memory> *\nfn main(){ let x=1\nlet p=&x\nunsafe {free(p)} }", "E0129")
+    must_reject("#import from <st-memory> *\nfn f(p:ptr<i32>){unsafe {free(p)}}\nfn main(){}", "E0129")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nfree(p)}", "E0128")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nlet q=&p[0]\nunsafe {free(p)} }", "E0123")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(8)\nlet q=&p[1]\nlet r=&q[0]\nunsafe {free(p)} }", "E0123")
+    must_reject("#import from <st-memory> *\nfn main(){let x=malloc(4)}", "E0129")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4,u8(1))}", "E0102")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(2147483647*4)}", "E0201")
+    must_reject("#import from <st-memory> *\nrecord S{x:i32}\nfn main(){let p:ptr<S>=malloc(4)}", "E0129")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<str>=malloc(4)}", "E0129")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<const i32>=malloc(4)\nunsafe {*p=1}}", "E0106")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nunsafe {free(p)\nfree(p)}}", "E0209")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nunsafe {free(p)}\nlet x=len(p)}", "E0208")
+
+    begin("D2 allocation evidence and conditional release sites")
+    pointer_failure("#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(-2147483648) }", "E0210")
+    allocation_at("2", "16")
+    expect("requested_bytes", "-2147483648")
+    pointer_failure("#import from <st-memory> *\nvar n:i32=7\nfn main(){ let p:ptr<i32>=malloc(n) }", "E0210")
+    allocation_at("3", "16")
+    expect("requested_bytes", "7")
+    required_memory_field("requested_bytes")
+    pointer_failure("#import from <st-memory> *\nvar n:i32=-4\nfn main(){ let p:ptr<i32>=malloc(n) }", "E0210")
+    expect("requested_bytes", "-4")
+    pointer_failure("#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(0)\nunsafe {*p=7} }", "E0207")
+    allocation_at("2", "16")
+    pointer_failure("#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(4)\nunsafe { free(p)\n*p=7 } }", "E0208")
+    allocation_at("2", "16")
+    position(field(report, "released_at"), "3", "10")
+    pointer_failure("#import from [standard] *\n#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(4)\nunsafe { if true { free(p) }\nprint(*p) } }", "E0208")
+    allocation_at("3", "16")
+    position(field(report, "released_at"), "4", "20")
+    required_memory_field("allocation")
+    required_memory_field("released_at")
+    pointer_failure("#import from [standard] *\n#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(4)\nunsafe { for i in 0..2 { free(p) } } }", "E0209")
+    allocation_at("3", "16")
+    position(field(report, "released_at"), "4", "26")
+    pointer_failure("#import from <st-memory> *\nfn read(a:view i32){let x=a[2]}\nfn main(){ let p:ptr<i32>=malloc(8)\nread(p) }", "E0204")
+    expect("index", "2")
+    expect("length", "2")
+    position(field(report, "declaration"), "3", "16")
+    for level in 0..2 {
+        let label = "D0"
+        if level == 1 { label = "D1" }
+        save("null.plek", "#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(0)\nunsafe {*p=7} }")
+        json_flags(label)
+        argument("run")
+        argument("null.plek")
+        run("empty", 1)
+        check_report(label)
+        expect("code", "E0207")
+        check(field(report, "allocation") == 0, "D2 allocation details leaked")
+    }
+}

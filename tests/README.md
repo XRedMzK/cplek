@@ -6,12 +6,12 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 | --- | --- |
 | `make bootstrap` | Verify the seed and compare stages 1, 2 and 3. |
 | `make test-native` | Compile and run independent programs, malformed inputs, JSON reports and a changed compiler. |
-| `make test-limits` | Run the compiler and a recursive child with 600 locals per frame under a 1 MiB stack limit. |
+| `make test-limits` | Test recursion under a 1 MiB stack limit and [allocation failures and cleanup](small-heap.plek) under a 32 MiB address-space limit. |
 | `make test SEED=/path/to/plekc` | Repeat with another trusted native seed. |
 | `make update-diagnostics` | Regenerate six native JSON reports and validate them. |
 | `make check-api` | Compare the public text library snapshot with the reviewed baseline using [the native checker](../tools/api-check.plek). |
 
-The runners [native.plek](native.plek), [small-stack.plek](small-stack.plek) and [update.plek](update.plek) import their own dependencies. Make builds each entry file directly. [Module tests](modules.plek) cover nested imports, aliasing, independent file scopes, cycles, deterministic builds and cross-file diagnostic positions.
+The runners [native.plek](native.plek), [small-stack.plek](small-stack.plek), [small-heap.plek](small-heap.plek) and [update.plek](update.plek) import their own dependencies. Make builds each entry file directly. [Module tests](modules.plek) cover nested imports, aliasing, independent file scopes, cycles, deterministic builds and cross-file diagnostic positions.
 
 The [file driver tests](driver.plek) exercise executable output, source protection, argument forwarding, exit status, runtime arithmetic reports and a self-rebuild with D2 enabled.
 

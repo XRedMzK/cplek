@@ -37,6 +37,9 @@ build/test-native: bootstrap tests/native.plek
 build/test-stack: bootstrap tests/small-stack.plek
 	PATH=/nonexistent ./plekc build tests/small-stack.plek -o $@
 
+build/test-heap: bootstrap tests/small-heap.plek
+	PATH=/nonexistent ./plekc build tests/small-heap.plek -o $@
+
 build/api-check: bootstrap tools/api-check.plek lib/text.plek
 	PATH=/nonexistent ./plekc build tools/api-check.plek -o $@
 
@@ -52,11 +55,12 @@ test-native: build/test-native build/api-check
 	cp -R plekc build/stage[123] build/api-check bootstrap tests/programs examples docs lib api "$$work/"; \
 	(cd "$$work" && timeout 120 env PATH=/nonexistent ../test-native)
 
-test-limits: build/test-stack
+test-limits: build/test-stack build/test-heap
 	@set -eu; work=$$(mktemp -d build/stack.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
 	cp build/stage3 "$$work/"; \
 	(cd "$$work" && ulimit -s 1024 && timeout 30 env PATH=/nonexistent ../test-stack)
+	@ulimit -v 32768 && timeout 30 env PATH=/nonexistent ./build/test-heap
 
 update-diagnostics: bootstrap tests/update.plek
 	PATH=/nonexistent ./plekc build tests/update.plek -o build/fixtures
@@ -70,5 +74,6 @@ clean:
 	$(RM) plekc plekc.tmp build/plekc-native build/stage[0123] build/stage[0123].tmp
 	$(RM) build/test-native
 	$(RM) build/test-stack
+	$(RM) build/test-heap
 	$(RM) build/fixtures
 	$(RM) build/api-check build/text.api

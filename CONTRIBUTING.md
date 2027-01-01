@@ -50,7 +50,7 @@ Three checks must pass on a branch up to date with `main`.
 | --- | --- |
 | Native bootstrap | Verify the pinned seed, compare rebuilt stages, check diagnostic fixtures and compare the [public API](docs/api.md) |
 | Native tests | Run the full C Plek regression suite with an empty tool search path |
-| Native stack limits | Exercise a large recursive frame with a 1 MiB stack limit |
+| Native stack limits | Exercise a large recursive frame with a 1 MiB stack limit and heap cleanup with a 32 MiB address-space limit |
 
 If GitHub requests permission to run Actions for a new contributor, a maintainer can [authorize that run](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/approve-runs-from-forks). This is separate from code review. CI uses hosted runners, a read-only token and no repository secrets. Keep credentials and private data out of examples, logs and fixtures.
 

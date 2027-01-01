@@ -154,6 +154,10 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Native heap allocations.** The [memory module](docs/memory.md#owning-a-heap-buffer) allocates, initializes and releases typed buffers. Tests force failed mappings and validate cleanup on control transfers.
+- [ ] **Allocation units.** Repeating `malloc(n * sizeof(T))` lets the type in the size expression drift from the pointer annotation. Consider a typed element-count interface alongside the byte-level operation. Test mismatched counts and overflow before mapping.
+- [ ] **Narrow elements and layout.** Heap arrays pack small integers while record fields use four-byte cells. A write through a narrow field address must extend the new signed value on subsequent reads. Define stable layout and padding rules before passing records to foreign functions.
+
 - [x] **Stale integer facts through aliases.** After `let p = &x` a write through `*p` can change the divisor `x`. The compiler now drops the old fact and retains runtime checks. [Regression](tests/programs/pointers.plek)
 - [ ] **Recover precision after a borrow.** The compiler stops recording constant values for a local once a writable address is taken. Recover facts after its last alias leaves scope and the variable receives a new value.
 - [ ] **Expression and statement boundaries.** In `let saved = *left` followed by `*left = *right`, the next line's star can look like multiplication. The parser recognizes direct stores at a newline. A general rule for continuing expressions would simplify new assignment forms.
@@ -194,7 +198,7 @@ def process(data, limit=100, *, strict=True):
 
 - [ ] **Byte strings and UTF-8.** Both the emitter and the test harness implement a scalar-to-UTF-8 loop. A shared text writer and a byte-slice type would make file output and binary comparisons shorter.
 - [ ] **Process arguments.** Calls to `argument` accumulate process-wide state until `execute`. Passing a list directly would make the ownership and lifetime of the arguments clear.
-- [x] **Test imports.** All three test runners build directly from their entry files using [source modules](docs/modules.md). The compiler checks repeated imports, cycles and conflicting declarations. See [#58](https://github.com/XRedMzK/cplek/issues/58).
+- [x] **Test imports.** The test runners build directly from their entry files using [source modules](docs/modules.md). The compiler checks repeated imports, cycles and conflicting declarations. See [#58](https://github.com/XRedMzK/cplek/issues/58).
 - [ ] **Failure messages.** `check` can report a group and assertion number. Source-location intrinsics would let the runner identify the offending line even after another check is inserted.
 - [ ] **Embedded programs.** Multiline regression inputs in `tests/native.plek` require many newline and quote escapes. A raw string syntax with an explicit indentation rule would make compiler tests easier to review.
 - [x] **Native indexed assignment.** `count[id] += 1` evaluates the index exactly once and checks bounds before the right side.

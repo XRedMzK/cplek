@@ -119,16 +119,28 @@
       "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }],
       "properties": {
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
+        "allocation": false, "released_at": false, "requested_bytes": false,
         "module": false, "function": false, "contract": false, "call": false, "return_site": false
       }
     },
     "D1": {
       "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }],
-      "properties": { "sources": false, "call": false, "return_site": false }
+      "properties": { "sources": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
       "properties": {
+        "allocation": {
+          "$ref": "#/$defs/location",
+          "required": ["name", "element_type", "element_bytes"],
+          "properties": {
+            "name": { "type": "string" },
+            "element_type": { "type": "string" },
+            "element_bytes": { "type": "integer", "minimum": 1 }
+          }
+        },
+        "released_at": { "$ref": "#/$defs/location" },
+        "requested_bytes": { "type": "integer" },
         "index": { "type": "integer" },
         "length": { "type": "integer", "minimum": 0 },
         "declaration": { "$ref": "#/$defs/location" },
@@ -142,6 +154,18 @@
         "declaration": ["index", "length"]
       },
       "allOf": [
+        {
+          "if": { "properties": { "code": { "enum": ["E0207", "E0208", "E0209", "E0210", "E0211"] } } },
+          "then": { "required": ["allocation"] }
+        },
+        {
+          "if": { "properties": { "code": { "enum": ["E0208", "E0209"] } } },
+          "then": { "required": ["released_at"] }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0210" } } },
+          "then": { "required": ["requested_bytes"] }
+        },
         {
           "if": { "properties": { "code": { "const": "E0401" } } },
           "then": { "required": ["call"], "properties": { "return_site": false } }

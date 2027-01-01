@@ -43,6 +43,10 @@ The check succeeds. Running the program reports E0201 at the plus sign in `add`.
 
 For a duplicate name, `previous_declaration` identifies the original binding. For a D2 array or view index failure, `index`, `length` and `declaration` give the attempted index, visible length and original backing declaration. Empty slices have zero length. Some other runtime failures, including stream and contract failures, still report plain text.
 
+## Memory diagnostics
+
+The [memory module](../memory.md) reports E0129 for invalid ownership or initialization. E0207 identifies a null access, E0208 a use after release, E0209 a double release, E0210 an invalid byte count and E0211 a failed unmap. In D2 each E0207–E0211 report includes `allocation` with the owner's name, source location, element type and size. E0208 and E0209 also identify the executed `free` in `released_at`. E0210 includes the exact signed `requested_bytes`. D0 and D1 omit these fields. A normal bounds violation uses E0204.
+
 ## Maintaining the examples
 
 Run `make update-diagnostics`, review the diff and run `make test`. The [native fixture tool](../../tests/diagnostics.plek) runs the public binary and verifies each requested [schema level](error.schema.json) and the example's facts before writing files. CI checks the examples against fresh output. For D2, the schema rejects E0201 reports that omit the arithmetic data.

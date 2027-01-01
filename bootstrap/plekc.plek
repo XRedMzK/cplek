@@ -18,11 +18,12 @@ record SourceUnit {
     booleans: i32
     strings: i32
     system: i32
+    memory: i32
 }
 
 var units: SourceUnit[129] = SourceUnit {
     path: "", fd: 0, body: 0, end_token: 0, package_name: 0, complete: false,
-    io: 0, booleans: 0, strings: 0, system: 0
+    io: 0, booleans: 0, strings: 0, system: 0, memory: 0
 }
 var unit_count: i32 = 0
 var active_unit: i32 = 0
@@ -48,6 +49,7 @@ var width: i32[65538] = 0
 var tokens: i32 = 0
 var pos: i32 = 0
 var system_module: i32 = 0
+var memory_module: i32 = 0
 var dynamic_text: i32 = 0
 var io_module: i32 = 0
 var bool_module: i32 = 0
@@ -830,6 +832,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
         if diagnostic_level >= 2 {
             if same_text(code, "E0201") || same_text(code, "E0202") { arithmetic_details() }
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
+            if failed_owner != 0 { static_memory_details() }
             if bad_buffer != 0 {
                 next_key("index")
                 if bad_index < 0 {
@@ -1849,6 +1852,15 @@ fn access(id: i32, store: bool) {
     if indirect(id) {
         ins("488b95")
         word(locations[id])
+        let stride = element_bytes(types[id])
+        if stride == 1 {
+            if store { ins("88040a") } else { ins("0fb60402") }
+            return
+        }
+        if stride == 2 {
+            if store { ins("6689044a") } else { ins("0fb70442") }
+            return
+        }
         if store { ins("89048a") } else { ins("8b0482") }
         return
     }
@@ -2004,6 +2016,7 @@ fn bind(t: i32, kind: i32) -> i32 {
     pointed[symbols] = 0
     addressed[symbols] = 0
     pointer_extent[symbols] = 0
+    released[symbols] = 0
     has_fact[symbols] = 0
     lengths[symbols] = 0
     names[symbols] = t
@@ -2161,6 +2174,7 @@ fn builtin(t: i32) -> i32 {
     if matches(t, "code_at") { return 6 }
     if matches(t, "print") { return 7 }
     if matches(t, "text_from") { return 23 }
+    if memory_module != 0 && memory_name(t) != 0 { return memory_name(t) }
     if system_module != 0 { return system_name(t) }
     return 0
 }
@@ -2542,6 +2556,11 @@ fn import_module() {
     expect("<")
     expect("st")
     expect("-")
+    if eat("memory") {
+        memory_module = 1
+        expect(">")
+        return
+    }
     if eat("system") {
         system_module = 1
         text_output = 1
@@ -2570,6 +2589,7 @@ fn select_unit(u: i32) {
     bool_module = units[u].booleans
     string_module = units[u].strings
     system_module = units[u].system
+    memory_module = units[u].memory
 }
 
 fn save_imports(u: i32) {
@@ -2577,6 +2597,7 @@ fn save_imports(u: i32) {
     units[u].booleans = bool_module
     units[u].strings = string_module
     units[u].system = system_module
+    units[u].memory = memory_module
     if system_module != 0 { has_system = true }
 }
 
@@ -2730,6 +2751,9 @@ fn check_imports() {
         if earlier != 0 {
             previous_name = names[earlier]
             problem(names[id], "E0103", "DUPLICATE_NAME", "conflicting imported names")
+        }
+        if memory_module != 0 && memory_name(names[id]) != 0 {
+            problem(names[id], "E0103", "DUPLICATE_NAME", "import conflicts with st-memory")
         }
         if system_module != 0 && system_name(names[id]) != 0 {
             problem(names[id], "E0103", "DUPLICATE_NAME", "import conflicts with st-system")
@@ -2992,22 +3016,35 @@ fn emit_stderr() {
     ins("0f05")
 }
 
-// Only D2 needs an origin slot. Carry the original declaration through
-// nested views, even when the visible length and base have changed.
+// Only D2 needs an origin slot. Preserve the original declaration through
+// nested views and reuse the owner's slot for its release site after free.
+fn push_location(t: i32) {
+    let site = fragment()
+    let size = hole()
+    message("{")
+    json_position(t)
+    message("}")
+    embedding = 0
+    patch(size, pc - size - 4)
+    resolve(site)
+    ins("68")
+    word(4194304 + size)
+}
+
 fn push_origin(id: i32) {
     if lengths[id] < 0 {
         ins("ffb5")
         word(locations[id] + 16)
     } else {
-        let site = fragment()
-        let size = hole()
-        declaration_json(id)
-        embedding = 0
-        patch(size, pc - size - 4)
-        resolve(site)
-        ins("68")
-        word(4194304 + size)
+        push_location(names[id])
     }
+}
+
+fn emit_origin(id: i32) {
+    ins("488bb5")
+    word(locations[id] + 16)
+    ins("8b164883c604")       // length prefix followed by JSON
+    emit_stderr()
 }
 
 // Capture each operand once, before the hardware operation overwrites it.
@@ -3136,10 +3173,7 @@ fn bounds_guard(t: i32, id: i32, condition: i32, low: bool) {
             declaration_json(id)
         } else {
             write_fragment(site)
-            ins("488bb5")
-            word(locations[id] + 16)
-            ins("8b164883c604")       // length prefix followed by JSON
-            emit_stderr()
+            emit_origin(id)
             site = fragment()
         }
     }
@@ -3175,6 +3209,329 @@ fn buffer_base(id: i32) {
             constant(locations[id])
         }
     }
+}
+
+// The descriptor for an owning pointer is local to one block. The length
+// is a count of elements, zero for a null result and -1 after release.
+// A borrowed parameter never receives the right to free the mapping.
+var released: i32[4097] = 0
+var has_owners: bool = false
+var loop_symbols: i32 = 0
+var failed_owner: i32 = 0
+var failed_kind: i32 = 0
+var failed_size: i32 = 0
+var failed_free: i32 = 0
+
+fn memory_name(t: i32) -> i32 {
+    if matches(t, "malloc") { return 24 }
+    if matches(t, "free") { return 25 }
+    if matches(t, "is_null") { return 26 }
+    if matches(t, "sizeof") { return 27 }
+    if matches(t, "is_aligned") { return 28 }
+    return 0
+}
+
+fn element_bytes(kind: i32) -> i32 {
+    if kind == 2 || kind == 5 || kind == 7 { return 1 }
+    if kind == 6 || kind == 8 { return 2 }
+    if kind > 10 { return 4 * field_count[kind - 10] }
+    return 4
+}
+
+// Stack slots and record fields are padded. A write through a narrow
+// address changes only the low bytes, so extend signed fields on reads.
+fn extend_narrow(kind: i32) {
+    if kind == 7 { ins("0fbec0") }
+    if kind == 8 { ins("0fbfc0") }
+}
+
+fn memory_error(t: i32, reason: str) {
+    problem(t, "E0129", "INVALID_ALLOCATION", reason)
+}
+
+fn allocation_details(owner: i32, kind: i32) {
+    next_key("allocation")
+    message("{")
+    json_position(owner)
+    next_key("name")
+    token_text(owner)
+    next_key("element_type")
+    json_string(type_name(kind))
+    next_key("element_bytes")
+    decimal(element_bytes(kind))
+    message("}")
+}
+
+fn static_memory_details() {
+    allocation_details(failed_owner, failed_kind)
+    if failed_free != 0 {
+        next_key("released_at")
+        message("{")
+        json_position(failed_free)
+        message("}")
+    } else {
+        next_key("requested_bytes")
+        if failed_size < 0 {
+            message("-")
+            if failed_size == -2147483648 { message("2147483648") } else { decimal(-failed_size) }
+        } else {
+            decimal(failed_size)
+        }
+    }
+}
+
+// The success branch does not disturb registers. A failing size check has
+// the requested byte count in esi. A freed descriptor's last slot contains
+// the source location of the actual free, including conditional releases.
+fn memory_guard(ok_code: i32, t: i32, owner: i32, kind: i32, id: i32, code: str, tag: str, reason: str) {
+    ins("0f")
+    byte(ok_code)
+    let ok = hole()
+    if diagnostic_level == 2 && same_text(code, "E0210") { ins("56") }
+    let site = fragment()
+    if diagnostic_level < 0 {
+        message(code)
+        message(" ")
+        message(tag)
+        message(" at line ")
+        decimal(line_of[t])
+        message(", column ")
+        decimal(column_of[t])
+    } else {
+        error_prefix(t, code, tag, reason)
+        if diagnostic_level == 2 {
+            allocation_details(owner, kind)
+            if same_text(code, "E0210") {
+                next_key("requested_bytes")
+                write_fragment(site)
+                ins("58")
+                jump(232, error_printer)
+                site = fragment()
+            }
+            if same_text(code, "E0208") || same_text(code, "E0209") {
+                next_key("released_at")
+                write_fragment(site)
+                emit_origin(id)
+                site = fragment()
+            }
+        }
+        message("}")
+    }
+    diagnostic_byte(10)
+    write_fragment(site)
+    ins("bf")
+    word(1)
+    terminate()
+    resolve(ok)
+}
+
+fn check_owner(id: i32, t: i32, freeing: bool, access_memory: bool) {
+    if lengths[id] != -3 { return }
+    let code = "E0208"
+    let tag = "USE_AFTER_FREE"
+    let reason = "use of released storage"
+    if freeing {
+        code = "E0209"
+        tag = "DOUBLE_FREE"
+        reason = "storage was already released"
+    }
+    if released[id] != 0 {
+        failed_owner = names[id]
+        failed_kind = types[id]
+        failed_free = released[id]
+        problem(t, code, tag, reason)
+    }
+    ins("83bd")
+    word(locations[id] + 8)
+    byte(0)
+    memory_guard(137, t, names[id], types[id], id, code, tag, reason)
+    if access_memory {
+        // The successful jns above preserves the zero flag.
+        memory_guard(133, t, names[id], types[id], id, "E0207", "NULL_POINTER", "allocation has no storage")
+    }
+}
+
+fn check_exclusive(id: i32, t: i32) {
+    if lengths[id] != -3 { memory_error(t, "expected the owner of a heap allocation") }
+    for i in id + 1..symbols + 1 {
+        if pointed[i] == id { conflict(t) }
+    }
+    for i in 0..loans {
+        if loan_id[i] == id { conflict(t) }
+    }
+}
+
+// Evaluate a byte count once. The result is a nonnegative element count
+// in eax. Division here never truncates a request.
+fn allocation_size(owner: i32, kind: i32) {
+    let t = pos
+    require_type(expression(1), 1)
+    let stride = element_bytes(kind)
+    let reason = "expected a nonnegative whole number of elements in bytes"
+    if known != 0 && (fact < 0 || fact % stride != 0) {
+        failed_owner = owner
+        failed_kind = kind
+        failed_size = fact
+        problem(t, "E0210", "INVALID_ALLOCATION_SIZE", reason)
+    }
+    if known != 0 {
+        constant(fact / stride)
+        return
+    }
+    ins("89c685f6")      // esi = bytes, test the sign
+    memory_guard(137, t, owner, kind, 0, "E0210", "INVALID_ALLOCATION_SIZE", reason)
+    if stride > 1 {
+        ins("31d2b9")
+        word(stride)
+        ins("f7f185d2")  // edx:eax / ecx -> eax elements, edx remainder
+        memory_guard(132, t, owner, kind, 0, "E0210", "INVALID_ALLOCATION_SIZE", reason)
+    }
+}
+
+fn initialize_mapping(kind: i32) {
+    // rdi = new storage, rcx = count, r8 = evaluated initializer.
+    ins("4889c74c89c0")
+    if kind > 10 {
+        ins("4889c6b9")   // copy the first fully initialized record
+        word(field_count[kind - 10])
+        ins("f3a58b4c2408ffc969c9")
+        word(field_count[kind - 10])
+        ins("488b3424f3a5")
+        return
+    }
+    let stride = element_bytes(kind)
+    if stride == 1 { ins("f3aa") }
+    if stride == 2 { ins("f366ab") }
+    if stride == 4 { ins("f3ab") }
+}
+
+fn allocate(t: i32, kind: i32, readonly: bool) {
+    let op = pos
+    pos += 1
+    expect("(")
+    if diagnostic_level == 2 { push_location(t) }
+    allocation_size(t, kind)
+    ins("50")               // element count survives evaluation and syscall
+    let fill = eat(",")
+    if fill {
+        let start = pos
+        require_at(start, typed(1, kind), kind)
+        ins("50")
+    } else {
+        if kind == 3 || kind == 9 || kind > 10 {
+            memory_error(op, "supply an initial value for every record, str or char element")
+        }
+    }
+    expect(")")
+    if fill { ins("8b742408") } else { ins("8b3424") }
+    ins("69f6")
+    word(element_bytes(kind))
+    // mmap(NULL, bytes, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
+    ins("31ffba0300000041ba2200000049c7c0ffffffff4531c9")
+    constant(9)
+    ins("0f05")
+    if fill { ins("4158") }
+    ins("594885c00f8f")     // Linux returns a positive address or -errno
+    let success = hole()
+    ins("31c031c9")         // failure, including zero bytes, is a null owner
+    resolve(success)
+    ins("5150")
+    if fill {
+        ins("85c90f84")
+        let empty = hole()
+        initialize_mapping(kind)
+        resolve(empty)
+    }
+    let id = bind(t, kind)
+    if readonly { fixed[id] = 1 }
+    store_pointer(id)
+    lengths[id] = -3
+    has_owners = true
+}
+
+fn unmap(id: i32, t: i32) {
+    ins("488bbd")
+    word(locations[id])
+    ins("4885ff0f84")
+    let skip = hole()
+    ins("69b5")
+    word(locations[id] + 8)
+    word(element_bytes(types[id]))
+    constant(11)            // munmap(base, length * stride)
+    ins("0f0585c0")
+    memory_guard(132, t, names[id], types[id], id, "E0211", "RELEASE_FAILED", "cannot release mapping")
+    resolve(skip)
+}
+
+fn free_owner(id: i32, t: i32) {
+    need_unsafe(t)
+    check_exclusive(id, t)
+    check_owner(id, t, true, false)
+    unmap(id, t)
+    ins("48c785")
+    word(locations[id])
+    word(0)
+    ins("c785")
+    word(locations[id] + 8)
+    word(-1)
+    if diagnostic_level == 2 {
+        push_location(t)
+        ins("8f85")
+        word(locations[id] + 16)
+    }
+    released[id] = t
+}
+
+// Cleanup follows the lexical edge being taken. The return register
+// can hold a scalar or the caller's full 64-bit record destination.
+fn release_scope(outer: i32) {
+    if !has_owners { return }
+    let id = symbols
+    while id > outer {
+        if lengths[id] == -3 {
+            ins("50")
+            unmap(id, names[id])
+            ins("58")
+        }
+        id -= 1
+    }
+}
+
+fn memory_call(kind: i32, t: i32) -> i32 {
+    if kind == 24 { memory_error(t, "malloc requires a typed pointer declaration") }
+    if kind == 27 {
+        let element = layout_type()
+        expect(")")
+        constant(element_bytes(element))
+        return 1
+    }
+    let site = identifier()
+    let id = lookup(site)
+    if kind == 28 {
+        if lengths[id] > -2 { pointer_error(site, "is_aligned expects a pointer") }
+        need_bool()
+        expect(",")
+        require_type(expression(1), 1)
+        expect(")")
+        check_owner(id, site, false, false)
+        // False for null, nonpositive or non-power-of-two alignments.
+        ins("89c18d51ff")   // ecx = boundary, edx = mask
+        buffer_base(id)
+        ins("4885c0410f95c085c9410f9fc1") // r8b = ptr != 0, r9b = boundary > 0
+        ins("09c885d00f94c04420c04420c80fb6c0") // ((ptr | boundary) & mask) == 0
+        return 2
+    }
+    expect(")")
+    if kind == 25 {
+        free_owner(id, t)
+        return 0
+    }
+    if lengths[id] > -2 { pointer_error(site, "is_null expects a pointer") }
+    need_bool()
+    check_owner(id, site, false, false)
+    buffer_base(id)
+    ins("4885c00f94c00fb6c0")
+    return 2
 }
 
 // A pointer is a scoped descriptor. Its slots match a view's address,
@@ -3225,6 +3582,7 @@ fn borrow_argument(t: i32, id: i32, mode: i32, target: i32) {
 // remaining length. Selecting a field narrows the address to one element.
 fn take_address(t: i32, id: i32, mode: i32) -> i32 {
     pointer_permission(t, id, mode)
+    check_owner(id, t, false, true)
     if lengths[id] == 0 && mode == 2 {
         addressed[id] = 1
         has_fact[id] = 0
@@ -3249,7 +3607,10 @@ fn take_address(t: i32, id: i32, mode: i32) -> i32 {
                 ins("69c9")
                 word(field_count[kind - 10])
             }
-            ins("488d0488")    // rax = base + 4 * offset in cells
+            let stride = element_bytes(kind)
+            if stride == 1 { ins("488d0408") }
+            if stride == 2 { ins("488d0448") }
+            if stride >= 4 { ins("488d0488") }
         } else {
             if lengths[id] <= -2 { pointer_error(t, "an address of a pointer cannot escape") }
             if at(".") { pointer_error(t, "select an element before taking a field address") }
@@ -3286,6 +3647,11 @@ fn store_pointer(id: i32) {
 }
 
 fn pointer_binding(t: i32, wanted: i32, readonly: bool) {
+    if at("malloc") {
+        if memory_module == 0 { problem(pos, "E0032", "MISSING_IMPORT", "missing st-memory import") }
+        allocate(t, wanted, readonly)
+        return
+    }
     if !eat("&") { pointer_error(pos, "initialize a borrowed pointer with &") }
     let site = identifier()
     let source_id = lookup(site)
@@ -3313,6 +3679,7 @@ fn pointer_argument(target: i32, mode: i32, wanted: i32) {
     } else {
         if lengths[id] > -2 { pointer_error(site, "pass a pointer or take an address with &") }
         pointer_permission(site, id, mode)
+        check_owner(id, site, false, true)
         require_at(site, types[id], wanted)
         if diagnostic_level >= 2 { push_origin(id) }
         buffer_length(id)
@@ -3410,6 +3777,7 @@ fn view_argument(target: i32, mode: i32) {
     let id = lookup(t)
     if lengths[id] == 0 { invalid_view(t, "expected an array or view") }
     if types[id] != 1 { invalid_view(t, "view requires i32 elements") }
+    check_owner(id, t, false, true)
     if mode == 2 {
         if fixed[id] != 0 { invalid_view(t, "cannot borrow read-only storage for writing") }
     }
@@ -3463,6 +3831,7 @@ fn call(t: i32) -> i32 {
             if buffer <= globals || buffer > globals + arity[current] { problem(name, "E0120", "INVALID_CONTRACT", "expected a parameter") }
         }
         expect(")")
+        check_owner(buffer, name, false, false)
         buffer_length(buffer)
         return 1
     }
@@ -3501,6 +3870,7 @@ fn call(t: i32) -> i32 {
     }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
     let kind = builtin(t)
+    if kind >= 24 { return memory_call(kind, t) }
     if kind != 0 { return builtin_call(kind, t) }
     let id = find(t)
     if bodies[id] == 0 { problem(t, "E0105", "UNKNOWN_FUNCTION", "unknown function") }
@@ -3571,6 +3941,7 @@ fn subscript(id: i32, mode: i32, star: bool) -> i32 {
     if lengths[id] <= -2 {
         if !star && !at("[") { pointer_error(t, "a scoped pointer cannot be copied, returned or rebound") }
         need_unsafe(t)
+        check_owner(id, t, false, true)
     }
     global_use(t, id, mode)
     if lengths[id] == 0 {
@@ -3630,6 +4001,7 @@ fn project(kind: i32) -> i32 {
     let f = require_field(layout, identifier())
     ins("8b80")
     word(4 * (f - field_start[layout]))
+    extend_narrow(field_type[f])
     return field_type[f]
 }
 
@@ -3744,6 +4116,7 @@ fn primary(hint: i32) -> i32 {
             if fixed[id] == 0 { problem(t, "E0120", "INVALID_CONTRACT", "mutable view contents have no entry snapshot") }
         }
         access(id, false)
+        extend_narrow(value_kind)
         return value_kind
     }
     if predicate == 2 {
@@ -3752,6 +4125,7 @@ fn primary(hint: i32) -> i32 {
     } else {
         access(id, false)
     }
+    extend_narrow(value_kind)
     return value_kind
 }
 
@@ -3971,6 +4345,7 @@ fn forget_mutable() {
     let id = globals + 1
     while id <= symbols {
         if fixed[id] == 0 { has_fact[id] = 0 }
+        released[id] = 0
         id = id + 1
     }
 }
@@ -4162,6 +4537,7 @@ fn assign_or_call() {
             let t_op = pos
             pos = pos + 1
             access(id, false)
+            extend_narrow(kind)
             ins("50")
             require_type(typed(1, kind), kind)
             ins("89c158")
@@ -4183,6 +4559,8 @@ fn assign_or_call() {
 fn loop_body(repeat: i32) {
     let outer = break_count
     let saved_next = loop_next
+    let saved_symbols = loop_symbols
+    loop_symbols = symbols
     loop_next = repeat
     let end = hole()
     let transfers = block()
@@ -4193,6 +4571,7 @@ fn loop_body(repeat: i32) {
         resolve(break_sites[break_count])
     }
     loop_next = saved_next
+    loop_symbols = saved_symbols
     forget_mutable()
 }
 
@@ -4306,6 +4685,7 @@ fn statement() -> bool {
             if post != 0 { postconditions() }
         }
         end_line()
+        release_scope(globals + arity[current])
         leave_function()
         return true
     }
@@ -4315,6 +4695,7 @@ fn statement() -> bool {
     }
     if eat("break") {
         if loop_next == 0 { problem(pos - 1, "E0012", "INVALID_SCOPE", "break outside a loop") }
+        release_scope(loop_symbols)
         ins("e9")
         break_sites[break_count] = hole()
         break_count = break_count + 1
@@ -4323,6 +4704,7 @@ fn statement() -> bool {
     }
     if eat("continue") {
         if loop_next == 0 { problem(pos - 1, "E0012", "INVALID_SCOPE", "continue outside a loop") }
+        release_scope(loop_symbols)
         jump(233, loop_next)
         end_line()
         return true
@@ -4347,6 +4729,7 @@ fn block() -> bool {
         returns = statement()
     }
     pos = pos + 1
+    if !returns { release_scope(outer) }
     symbols = outer
     depth = depth - 1
     return returns
@@ -4357,6 +4740,7 @@ fn compile_function(id: i32) {
     pos = bodies[id]
     locations[id] = pc
     current = id
+    has_owners = false
     frame = 0
     let i = 0
     while i < arity[id] {

@@ -1,0 +1,87 @@
+#import from [standard] *
+#import from <st-memory> *
+
+record Item { id: i32, code: i8, title: str, done: bool }
+var calls: i32 = 0
+
+fn item() -> Item {
+    calls += 1
+    return Item { id: calls, code: -1, title: "Задача", done: false }
+}
+
+fn choose() -> Item {
+    let a:ptr<Item> = malloc(100 * sizeof(Item), item())
+    unsafe {
+        let c = &a[17].code
+        *c = 42
+        a[17].id = 87
+        a[17].done = true
+        print(a[17].code)
+        print(a[16].code)
+        print(a[99].id)
+        print(a[17].done)
+        return a[17]
+    }
+}
+
+fn set(p: ptr<i16>) {
+    unsafe { *p = -32768 }
+}
+
+fn main() {
+    print(sizeof(u8))
+    print(sizeof(i16))
+    print(sizeof(i32))
+    print(sizeof(Item))
+    let bytes:ptr<u8> = malloc(8193, 42)
+    let words:ptr<i16> = malloc(4100 * sizeof(i16), 32767)
+    let signed:ptr<i8> = malloc(3, -1)
+    let flags:ptr<bool> = malloc(4)
+    let chars:ptr<char> = malloc(8, '🌿')
+    let names:ptr<str> = malloc(8, "C Plek")
+    unsafe {
+        bytes[4095] = 0
+        bytes[4096] = 255
+        print(bytes[4094])
+        print(bytes[4095])
+        print(bytes[4096])
+        print(bytes[8192])
+        let tail = &bytes[4096]
+        print(len(tail))
+        print(*tail)
+        set(&mut words[4095])
+        print(words[4094])
+        print(words[4095])
+        print(words[4096])
+        signed[1] += 2
+        print(signed[0])
+        print(signed[1])
+        print(signed[2])
+        flags[2] = true
+        print(flags[1])
+        print(flags[2])
+        print(flags[3])
+        print(chars[1])
+        print(names[1])
+    }
+    let small: i16 = -1
+    set(&mut small)
+    print(small)
+    let address = &small
+    unsafe { *address = 9 }
+    print(small)
+    let result = choose()
+    print(result.id)
+    print(result.code)
+    print(result.title)
+    print(calls)
+    let empty: ptr<u32> = malloc(0)
+    print(is_null(empty))
+    print(len(empty))
+    unsafe { free(empty) }
+    let a: ptr<i32> = malloc(12)
+    unsafe {
+        print(a[2])
+        free(a)
+    }
+}

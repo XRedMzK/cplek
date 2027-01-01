@@ -43,3 +43,43 @@ Borrowed pointers are scoped, non-null addresses. Each binding keeps its origina
 Known out-of-bounds indices fail during compilation. A dynamic failure occurs before evaluating the right side of the assignment. With `--format=json --diagnostics=D2`, the report includes the index, the visible length and the original declaration, even through views and modules. The [native tests](../tests/memory.plek) exercise these rules.
 
 Design references include the C draft's [object lifetime and indirection rules, sections 6.2.4 and 6.5.3.2](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n1570.pdf) and [Clang's bounds safety design](https://clang.llvm.org/docs/BoundsSafety/BoundsSafety.html).
+
+## Owning a heap buffer
+
+Import `<st-memory>` in the file that manages storage. Run the [heap example](../examples/heap.plek) with `./plekc run examples/heap.plek`. It prints `21`.
+
+```c
+#import from [standard] *
+#import from <st-memory> *
+
+fn main() {
+    let data: ptr<i32> = malloc(6 * sizeof(i32))
+    if is_null(data) { exit_process(1) }
+    unsafe {
+        data[5] = 42
+        print(data[5])
+        free(data)
+    }
+}
+```
+
+`malloc(bytes)` creates a local owner. The pointer annotation selects the element type. The byte count must be a nonnegative `i32` divisible by `sizeof(T)`. Arithmetic in a size expression uses the normal overflow checks. A zero-byte request or a failed mapping produces a null owner with length zero. Test `is_null(p)` before using the buffer. A null owner can be released once. Reading, writing or borrowing its storage fails with E0207.
+
+The [Linux x86-64 implementation](https://man7.org/linux/man-pages/man2/mmap.2.html) uses a private, anonymous, read/write mapping and releases it with `munmap`. It has no dependency on libc. Each successful mapping starts on a page boundary. `is_aligned(p, bytes)` tests the actual address. It returns false for a null owner and for a boundary that is not a positive power of two.
+
+| Heap element | `sizeof(T)` in bytes | Default initialization |
+| --- | --- | --- |
+| `i8`, `u8`, `bool` | 1 | Zero or false |
+| `i16`, `u16` | 2 | Zero |
+| `i32`, `u32` | 4 | Zero |
+| `str`, `char` | 4 | Explicit value required |
+| Record | 4 per field in declaration order | Explicit value required |
+
+Use `malloc(bytes, initial)` for a fill value. The compiler evaluates it once and copies it into each element. For example, `malloc(2 * sizeof(Row), Row { id: 1 })` creates two independent records. Strings and characters occupy an internal reference to immutable data. The size of an element describes heap stride. Local slots and individual record fields may include padding.
+
+### Ownership and cleanup
+
+- Each owner releases its mapping when execution leaves its block. Cleanup runs in reverse declaration order, including on `return`, `break` and `continue`. Process termination lets Linux reclaim the address space.
+- An explicit `unsafe { free(p) }` releases storage early. A borrowed pointer or view cannot release its caller's memory. A live local address into the buffer prevents release until that address leaves scope.
+- An unconditional use after release or repeated release can fail at compile time. After a control-flow join the generated code checks the owner's state before access. Both paths support [D2 evidence](diagnostics/README.md#memory-diagnostics).
+- The [limited-memory test](../tests/small-heap.plek) runs under a 32 MiB address-space limit. It forces a failed 64 MiB request, recovers with a smaller request and exercises repeated 4 MiB mappings on early exits.
