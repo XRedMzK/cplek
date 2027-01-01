@@ -125,9 +125,9 @@ class BootstrapTests(unittest.TestCase):
             "fn main() { let x = print(1) }", "fn main() { while 1 {} }",
             "fn main() { let x = 2\nlet x = 5 }", "fn main() { let x = 1 print(x) }",
             "fn main() { if true { let x = 1 } print(x) }", 'fn main() { let s = "oops }',
-            "fn f() -> i32 {}\nfn main() {}", "fn main() { let x: u32 = 0 }",
+            "fn f() -> i32 {}\nfn main() {}", "fn main() { let x: u64 = 0 }",
             "fn main() { let x = " + "(" * 150 + "1" + ")" * 150 + " }",
-            "fn main() {}\x00", "// 🐱", " " * 262145,
+            "fn main() {}\x00", "fn 🐱() {}", " " * 262145,
         ]:
             with self.subTest(src=src[:80]):
                 p = self.execute(self.stage3, (IMPORT + src).encode())
