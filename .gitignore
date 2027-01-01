@@ -1,6 +1,7 @@
 /plekc
 /build/
 /examples/main
+/examples/packages/main
 /examples/neuron
 /examples/counter
 __pycache__/

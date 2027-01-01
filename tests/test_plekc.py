@@ -249,6 +249,12 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual((d["target"], d["result"], d["max"]), ("@small", 300, 255))
         self.assertEqual(d["sources"][0]["type"], "u16")
 
+    def test_local_package_example(self):
+        # A package in the working directory must not shadow the source's sibling.
+        (self.directory / "colors.plek").write_text("[package colors]\n")
+        example = EXAMPLES / "packages" / "main.plek"
+        self.assertEqual(self.invoke("run", file=example).stdout, "260\n")
+
     def test_package(self):
         package = self.directory / "numbers.plek"
         package.write_text("""[package numbers]
