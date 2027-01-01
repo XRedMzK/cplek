@@ -57,27 +57,31 @@ fn push(b: i32) {
     length += 1
 }
 
+fn encode_scalar(c: i32) {
+    if c < 128 {
+        push(c)
+    } else {
+        if c < 2048 {
+            push(192 + c / 64)
+        } else {
+            if c < 65536 {
+                push(224 + c / 4096)
+            } else {
+                push(240 + c / 262144)
+                push(128 + c / 4096 % 64)
+            }
+            push(128 + c / 64 % 64)
+        }
+        push(128 + c % 64)
+    }
+}
+
 fn encode(text: str) {
     length = 0
     let i = 0
     while i < str_len(text) {
         let c = code_at(text, i)
-        if c < 128 {
-            push(c)
-        } else {
-            if c < 2048 {
-                push(192 + c / 64)
-            } else {
-                if c < 65536 {
-                    push(224 + c / 4096)
-                } else {
-                    push(240 + c / 262144)
-                    push(128 + c / 4096 % 64)
-                }
-                push(128 + c / 64 % 64)
-            }
-            push(128 + c % 64)
-        }
+        encode_scalar(c)
         i += 1
     }
 }

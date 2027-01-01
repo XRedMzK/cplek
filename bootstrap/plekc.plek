@@ -1,4 +1,5 @@
 #import from [standard] *
+#import from <st-system> *
 
 // Standalone compiler for the Linux x86-64 bootstrap subset.
 // stdin -> source bytes -> tokens -> declarations -> checked code -> ELF on stdout.
@@ -109,11 +110,127 @@ fn decimal(n: i32) {
     diagnostic_byte(n % 10 + 48)
 }
 
-// The stream adapter uses text. The file driver selects D0 or D1 JSON.
+// With no command the compiler keeps the stdin -> ELF bootstrap protocol.
+// A negative diagnostic level selects text. JSON defaults to D1.
 var diagnostic_level: i32 = -1
 var previous_name: i32 = 0
+var check_only: bool = false
+var input_name: str = "<stdin>"
+var input_fd: i32 = 0
+var cli_raw: i32[4096] = 0
+var cli_size: i32 = -1
+var cli_offset: i32 = 0
 
-fn source_name() -> str { return "<stdin>" }
+fn source_name() -> str { return input_name }
+
+fn input_byte() -> i32 {
+    if cli_size < 0 { return read_from(input_fd) }
+    if cli_offset >= cli_size { return -1 }
+    cli_offset += 1
+    return cli_raw[cli_offset - 1]
+}
+
+fn usage_error(reason: str) {
+    message("plekc - ")
+    message(reason)
+    message("\nSee plekc --help\n")
+    exit_process(2)
+}
+
+// Linux passes raw bytes. Use the same strict UTF-8 decoder as the lexer.
+fn option_text(index: i32) -> str {
+    if index >= arg_count() { usage_error("missing option value") }
+    cli_size = arg_bytes(index, mut cli_raw)
+    if cli_size < 0 { usage_error("argument exceeds 4096 bytes") }
+    cli_offset = 0
+    let decoded: i32[4096] = 0
+    let n = 0
+    while cli_offset < cli_size {
+        decoded[n] = scalar(input_byte())
+        n += 1
+    }
+    cli_size = -1
+    return text_from(decoded[0..n])
+}
+
+fn same_text(a: str, b: str) -> bool {
+    if str_len(a) != str_len(b) { return false }
+    for i in 0..str_len(a) {
+        if code_at(a, i) != code_at(b, i) { return false }
+    }
+    return true
+}
+
+fn options() {
+    line_of[0] = 1
+    column_of[0] = 1
+    let json = false
+    let level = 1
+    let path = ""
+    let i = 1
+    while i < arg_count() {
+        let opt = option_text(i)
+        i += 1
+        if same_text(opt, "--help") || same_text(opt, "-h") {
+            print("Usage: plekc [check [FILE]] [--format=text|json] [--diagnostics=D0|D1|D2]")
+            print("With no file or command, read stdin and write ELF to stdout.")
+            print("Use check for validation only. JSON diagnostics default to D1 on stderr.")
+            exit_process(0)
+        }
+        if same_text(opt, "--format") {
+            let value = option_text(i)
+            i += 1
+            if !same_text(value, "json") && !same_text(value, "text") { usage_error("expected text or json") }
+            json = same_text(value, "json")
+            continue
+        }
+        if same_text(opt, "--format=json") {
+            json = true
+            continue
+        }
+        if same_text(opt, "--format=text") {
+            json = false
+            continue
+        }
+        if same_text(opt, "--diagnostics") {
+            let value = option_text(i)
+            i += 1
+            if str_len(value) != 2 || code_at(value, 0) != 68 { usage_error("expected D0, D1 or D2") }
+            level = code_at(value, 1) - 48
+            if level < 0 || level > 2 { usage_error("expected D0, D1 or D2") }
+            continue
+        }
+        if same_text(opt, "--diagnostics=D0") {
+            level = 0
+            continue
+        }
+        if same_text(opt, "--diagnostics=D1") {
+            level = 1
+            continue
+        }
+        if same_text(opt, "--diagnostics=D2") {
+            level = 2
+            continue
+        }
+        if str_len(opt) == 0 { usage_error("empty argument") }
+        if !check_only && str_len(path) == 0 && same_text(opt, "check") {
+            check_only = true
+            continue
+        }
+        if code_at(opt, 0) == 45 && !same_text(opt, "-") { usage_error("unknown option or invalid value") }
+        if str_len(path) != 0 { usage_error("expected one source file") }
+        path = opt
+    }
+    if json { diagnostic_level = level }
+    if str_len(path) > 0 {
+        check_only = true
+        if !same_text(path, "-") {
+            input_name = path
+            input_fd = open_read(path)
+            if input_fd < 0 { problem(0, "E0001", "SOURCE_OPEN_FAILED", "cannot open source file") }
+        }
+    }
+}
 
 fn type_name(kind: i32) -> str {
     if kind == 0 { return "void" }
@@ -226,6 +343,253 @@ fn declaration_json(id: i32) {
     message("}")
 }
 
+// Keep direct bindings separate from folded values. Never attribute a
+// computed operand such as a + b to the last variable visited by the parser.
+var operand_id: i32 = 0
+
+record Arithmetic {
+    target: i32
+    op: i32
+    input_type: i32
+    left: i32
+    right: i32
+    left_id: i32
+    right_id: i32
+    literal_at: i32
+    negative: bool
+}
+
+var evidence: Arithmetic = Arithmetic {
+    target: 0, op: 0, input_type: 0, left: 0, right: 0,
+    left_id: 0, right_id: 0, literal_at: 0, negative: false
+}
+
+fn source_json(id: i32, index: i32) {
+    message("{")
+    json_position(names[id])
+    next_key("operand")
+    decimal(index)
+    next_key("name")
+    token_text(names[id])
+    next_key("type")
+    json_string(type_name(types[id]))
+    message("}")
+}
+
+fn operand_sources(a: i32, b: i32) {
+    if a == 0 && b == 0 { return }
+    next_key("sources")
+    message("[")
+    if a != 0 { source_json(a, 0) }
+    if b != 0 {
+        if a != 0 { message(",") }
+        source_json(b, 1)
+    }
+    message("]")
+}
+
+fn arithmetic_header(kind: i32, op: i32) {
+    next_key("target")
+    json_string(type_name(kind))
+    next_key("operator")
+    diagnostic_byte(34)
+    diagnostic_byte(op)
+    diagnostic_byte(34)
+    next_key("min")
+    if kind == 1 { message("-2147483648") }
+    if kind == 7 { message("-128") }
+    if kind == 8 { message("-32768") }
+    if kind >= 4 && kind <= 6 { message("0") }
+    next_key("max")
+    if kind == 1 { message("2147483647") }
+    if kind == 4 { message("4294967295") }
+    if kind > 4 { decimal(maximum(kind)) }
+    next_key("write_blocked")
+    message("true")
+    next_key("operands")
+    message("[")
+}
+
+// Decimal digits, least significant first. Two 32-bit operands fit in
+// ten digits each. A full unsigned product needs twenty digits.
+fn operand_digits(v: i32, kind: i32, dst: mut view i32) -> i32 {
+    let sign = 1
+    let scale = 1
+    let carry = 0
+    if v < 0 {
+        if kind == 4 {
+            if v % 2 != 0 { carry = 1 }
+            v = half_unsigned(v)
+            scale = 2
+        } else {
+            sign = -1
+        }
+    }
+    for i in 0..10 {
+        let d = (v % 10) * sign * scale + carry
+        dst[i] = d % 10
+        carry = d / 10
+        v = v / 10
+    }
+    return sign
+}
+
+fn digit_count(d: view i32) -> i32 {
+    let n = len(d)
+    while n > 0 && d[n - 1] == 0 { n -= 1 }
+    return n
+}
+
+fn write_magnitude(d: view i32, sign: i32) {
+    let n = digit_count(d)
+    if n == 0 {
+        message("0")
+        return
+    }
+    if sign < 0 { message("-") }
+    while n > 0 {
+        n -= 1
+        diagnostic_byte(d[n] + 48)
+    }
+}
+
+// Propagate signed coefficients, then borrow to obtain nonnegative digits.
+fn normalize_digits(d: mut view i32) -> i32 {
+    for i in 0..len(d) - 1 {
+        d[i + 1] += d[i] / 10
+        d[i] = d[i] % 10
+    }
+    let sign = 1
+    let n = digit_count(d)
+    if n > 0 && d[n - 1] < 0 { sign = -1 }
+    let borrow = 0
+    for i in 0..n {
+        let value = d[i] * sign - borrow
+        borrow = 0
+        if value < 0 {
+            value += 10
+            borrow = 1
+        }
+        d[i] = value
+    }
+    return sign
+}
+
+// Signed negatives need one sign bit plus the width of abs(value) - 1.
+fn result_bits(d: mut view i32, sign: i32, kind: i32) -> i32 {
+    let bits = 0
+    if kind == 1 || kind >= 7 || sign < 0 { bits = 1 }
+    if sign < 0 {
+        let i = 0
+        while d[i] == 0 {
+            d[i] = 9
+            i += 1
+        }
+        d[i] -= 1
+    }
+    let n = digit_count(d)
+    while n > 0 {
+        let carry = 0
+        let j = n
+        while j > 0 {
+            j -= 1
+            let v = carry * 10 + d[j]
+            carry = v % 2
+            d[j] = v / 2
+        }
+        if d[n - 1] == 0 { n -= 1 }
+        bits += 1
+    }
+    if bits == 0 { return 1 }
+    return bits
+}
+
+fn write_result(d: mut view i32, sign: i32) {
+    next_key("result")
+    write_magnitude(d, sign)
+    next_key("required_bits")
+    decimal(result_bits(mut d, sign, evidence.target))
+}
+
+fn literal_value(start: i32, end: i32) {
+    if evidence.negative { message("-") }
+    for i in start..end {
+        if source[i] != 95 { diagnostic_byte(source[i]) }
+    }
+}
+
+fn literal_details(t: i32) {
+    let start = first[t]
+    let end = last[t]
+    while start < end && (source[start] == 48 || source[start] == 95) { start += 1 }
+    arithmetic_header(evidence.target, 61)
+    literal_value(start, end)
+    message("]")
+    next_key("result")
+    literal_value(start, end)
+    // Keep the exact integer, but bound the quadratic bit-count calculation.
+    let d: i32[1024] = 0
+    let n = 0
+    let i = end
+    while i > start {
+        i -= 1
+        if source[i] == 95 { continue }
+        if n == len(d) {
+            next_key("required_bits_omitted")
+            json_string("literal exceeds 1024 digits")
+            return
+        }
+        d[n] = source[i] - 48
+        n += 1
+    }
+    let sign = 1
+    if evidence.negative { sign = -1 }
+    next_key("required_bits")
+    decimal(result_bits(mut d, sign, evidence.target))
+}
+
+fn arithmetic_details() {
+    operand_sources(evidence.left_id, evidence.right_id)
+    if evidence.target == 0 { return }
+    if evidence.literal_at != 0 {
+        literal_details(evidence.literal_at)
+        return
+    }
+    let op = evidence.op
+    let a: i32[10] = 0
+    let b: i32[10] = 0
+    let d: i32[20] = 0
+    let sa = operand_digits(evidence.left, evidence.input_type, mut a)
+    let sb = operand_digits(evidence.right, evidence.input_type, mut b)
+    arithmetic_header(evidence.target, op)
+    write_magnitude(a, sa)
+    if op != 61 {
+        message(",")
+        write_magnitude(b, sb)
+    }
+    message("]")
+    if (op == 47 || op == 37) && evidence.right == 0 { return }
+    if op == 61 {
+        write_result(mut a, sa)
+        return
+    }
+    if op == 47 {
+        // The only overflowing quotient is a signed minimum divided by -1.
+        write_result(mut a, 1)
+        return
+    }
+    if op == 45 { sb = -sb }
+    for i in 0..10 {
+        if op == 42 {
+            for j in 0..10 { d[i + j] += a[i] * b[j] * sa * sb }
+        } else {
+            d[i] = a[i] * sa + b[i] * sb
+        }
+    }
+    let sign = normalize_digits(mut d)
+    write_result(mut d, sign)
+}
+
 fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str) {
     embedding = 0
     if diagnostic_level < 0 {
@@ -282,6 +646,8 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             }
         }
         if diagnostic_level >= 2 {
+            if same_text(code, "E0201") || same_text(code, "E0202") { arithmetic_details() }
+            if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
             if bad_buffer != 0 {
                 next_key("index")
                 if bad_index < 0 {
@@ -382,7 +748,7 @@ fn comment_byte(c: i32) -> bool {
 }
 
 fn continuation(value: i32) -> i32 {
-    let c = read_byte()
+    let c = input_byte()
     if c < 128 { invalid_source("invalid UTF-8") }
     if c > 191 { invalid_source("invalid UTF-8") }
     return value * 64 + c - 128
@@ -465,7 +831,7 @@ fn scan() {
     let n = 0
     let row = 1
     let row_start = 0
-    let c = read_byte()
+    let c = input_byte()
     line_of[0] = 1
     column_of[0] = 1
     let initial = true
@@ -486,7 +852,7 @@ fn scan() {
                 column_of[0] = column_of[0] + 1
             }
         }
-        c = read_byte()
+        c = input_byte()
     }
 
     // Two zero slots after the input make single-byte lookahead safe.
@@ -1520,6 +1886,18 @@ fn maximum(kind: i32) -> i32 {
 }
 
 fn literal(kind: i32, negative: bool) -> i32 {
+    if diagnostic_level == 2 {
+        evidence.target = kind
+        evidence.literal_at = pos
+        evidence.negative = negative
+    }
+    let value = parse_literal(kind, negative)
+    evidence.target = 0
+    evidence.literal_at = 0
+    return value
+}
+
+fn parse_literal(kind: i32, negative: bool) -> i32 {
     if kind == 4 {
         if negative {
             if number(true) != 0 { bad_range(pos - 1) }
@@ -1618,7 +1996,7 @@ fn identifier() -> i32 {
 
 fn array_length(kind: i32) -> i32 {
     if kind != 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "expected i32 elements") }
-    let n = number(false)
+    let n = literal(1, false)
     if n < 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "empty buffer") }
     if n > 1048576 { problem(pos - 1, "E0121", "INVALID_BUFFER", "buffer length limit") }
     expect("]")
@@ -2299,6 +2677,12 @@ fn call(t: i32) -> i32 {
         expect(")")
         if known != 0 {
             if cast != value {
+                if diagnostic_level == 2 {
+                    evidence = Arithmetic {
+                        target: cast, op: 61, input_type: value, left: fact, right: 0,
+                        left_id: operand_id, right_id: 0, literal_at: 0, negative: false
+                    }
+                }
                 if value == 4 {
                     if fact < 0 { bad_range(t) }
                 }
@@ -2311,6 +2695,8 @@ fn call(t: i32) -> i32 {
                 }
             }
         }
+        evidence.target = 0
+        evidence.left_id = 0
         check_width(cast, value)
         return cast
     }
@@ -2404,6 +2790,7 @@ fn number_hint(hint: i32) -> i32 {
 }
 
 fn primary(hint: i32) -> i32 {
+    operand_id = 0
     known = 0
     let op = pos
     if eat("!") {
@@ -2431,7 +2818,8 @@ fn primary(hint: i32) -> i32 {
         let kind = primary(hint)
         depth = depth - 1
         if integer(kind) == false { syntax("an integer") }
-        check_constant(op, kind, 1, 0)
+        check_constant(op, kind, 1, 0, 0)
+        operand_id = 0
         ins("f7d8")
         if kind == 4 { guard(130, overflow) } else { guard(128, overflow) }
         if kind > 4 { check_width(kind, 1) }
@@ -2467,6 +2855,7 @@ fn primary(hint: i32) -> i32 {
     pos = pos + 1
     if eat("(") {
         let kind = call(t)
+        operand_id = 0
         if number_type(t) == 0 { known = 0 }
         return kind
     }
@@ -2482,6 +2871,8 @@ fn primary(hint: i32) -> i32 {
         if id > globals + arity[current] { problem(t, "E0120", "INVALID_CONTRACT", "local in contract") }
     }
     let value_kind = subscript(id, 1)
+    operand_id = 0
+    if !indexed(id) { operand_id = id }
     known = has_fact[id]
     fact = facts[id]
     if predicate == 2 { known = 0 }
@@ -2673,8 +3064,14 @@ fn folded(t: i32, kind: i32, a: i32, b: i32) -> i32 {
     return a / b
 }
 
-fn check_constant(t: i32, kind: i32, left_known: i32, a: i32) {
+fn check_constant(t: i32, kind: i32, left_known: i32, a: i32, left_id: i32) {
     if known == 0 { return }
+    if diagnostic_level == 2 && left_known != 0 {
+        evidence = Arithmetic {
+            target: kind, op: source[first[t]], input_type: kind, left: a, right: fact,
+            left_id: left_id, right_id: operand_id, literal_at: 0, negative: false
+        }
+    }
     if fact == 0 {
         if math_op(t, "/", "/=") { zero_error(t) }
         if math_op(t, "%", "%=") { zero_error(t) }
@@ -2686,6 +3083,9 @@ fn check_constant(t: i32, kind: i32, left_known: i32, a: i32) {
         if fact < minimum(kind) { bad_range(t) }
         if fact > maximum(kind) { bad_range(t) }
     }
+    evidence.target = 0
+    evidence.left_id = 0
+    evidence.right_id = 0
 }
 
 fn zero_error(t: i32) {
@@ -2771,17 +3171,24 @@ fn typed(min_order: i32, hint: i32) -> i32 {
             resolve(skip)
             known = 0
         } else {
+            let left_id = operand_id
             let left_known = known
             let a = fact
             ins("50")
-            require_at(t, typed(order + 1, kind), kind)
+            let rhs = typed(order + 1, kind)
+            if rhs != kind {
+                evidence.left_id = left_id
+                evidence.right_id = operand_id
+                require_at(t, rhs, kind)
+            }
             kind = binary(t, order, kind)
             if order > 4 {
-                check_constant(t, kind, left_known, a)
+                check_constant(t, kind, left_known, a, left_id)
             } else {
                 known = 0
             }
         }
+        operand_id = 0
         order = precedence()
     }
     depth = depth - 1
@@ -2869,7 +3276,7 @@ fn assign_or_call() {
             require_type(typed(1, kind), kind)
             ins("89c158")
             math(t_op, kind)
-            check_constant(t_op, kind, has_fact[id], facts[id])
+            check_constant(t_op, kind, has_fact[id], facts[id], id)
         } else {
             expect("=")
             require_type(typed(1, kind), kind)
@@ -3091,6 +3498,7 @@ fn compile_function(id: i32) {
 }
 
 fn main() {
+    options()
     scan()
     begin_image()
     declarations()
@@ -3100,5 +3508,10 @@ fn main() {
         id = id + 1
     }
     check_loans()
+    if input_fd != 0 { close_file(input_fd) }
+    if check_only {
+        if diagnostic_level >= 0 { print("{\"ok\":true}") } else { print("ok") }
+        return
+    }
     finish()
 }

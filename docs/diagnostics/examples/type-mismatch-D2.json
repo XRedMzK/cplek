@@ -1,5 +1,5 @@
 {
-  "file": "<stdin>",
+  "file": "examples/type-mismatch.plek",
   "line": 4,
   "column": 20,
   "end_line": 4,
@@ -8,5 +8,27 @@
   "error": "TYPE_MISMATCH",
   "message": "Types do not match.",
   "expected": "u8",
-  "received": "u16"
+  "received": "u16",
+  "sources": [
+    {
+      "file": "examples/type-mismatch.plek",
+      "line": 2,
+      "column": 9,
+      "end_line": 2,
+      "end_column": 10,
+      "operand": 0,
+      "name": "a",
+      "type": "u8"
+    },
+    {
+      "file": "examples/type-mismatch.plek",
+      "line": 3,
+      "column": 9,
+      "end_line": 3,
+      "end_column": 10,
+      "operand": 1,
+      "name": "b",
+      "type": "u16"
+    }
+  ]
 }

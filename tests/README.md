@@ -12,4 +12,6 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 
 The [native suite](native.plek) compiles [programs](programs/) and inspects output, exit codes, locations and ELF headers. [Negative cases](rejections.plek) require a specific code and empty stdout. [Diagnostic tests](diagnostics.plek) mutate reports and validate the [JSON schema](../docs/diagnostics/error.schema.json) using [the parser](json.plek) and [validator](schema.plek).
 
+Every diagnostic level is selected by passing flags to the public `./plekc` binary. The suite also runs the exact stdin command `./plekc --format=json --diagnostics=D2`. Both the tests and `make update-diagnostics` assert the expected arithmetic facts and binding locations independently before comparing or refreshing fixtures.
+
 Add a small independent program or a targeted check. For a negative test, verify a stable diagnostic identifier. For execution errors, verify that earlier side effects occurred exactly once and later operations were skipped. The runner reports the group and failing assertion number.
