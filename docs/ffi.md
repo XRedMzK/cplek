@@ -19,11 +19,24 @@ The [complete example](../examples/ffi.plek) also clears two bytes in an array. 
 ## What to check in review
 
 1. Match the symbol, parameters and result to the target library's declaration. On this target [`labs`](https://man7.org/linux/man-pages/man3/abs.3.html) uses a signed 64-bit `long`. [`bzero`](https://man7.org/linux/man-pages/man3/bzero.3.html) writes a byte count and returns void. Here its untyped destination is specialized to `ptr<u8>`. Use a single declaration per symbol across the program, including private imports.
-2. Use fixed-width integers and `bool` for C `_Bool`. Pointers may also address [`repr(C)` records](layout.md). Omit the result type for void. E0131 rejects C Plek strings, characters, native records and views. Pointer results, variadic functions and floating-point parameters are unsupported.
+2. Use fixed-width integers and `bool` for C `_Bool`. [`repr(C)` records](layout.md) of these fields may cross by value or by pointer. Omit the result type for void. E0131 rejects C Plek strings, characters, native records and views. Pointer results, variadic functions and floating-point parameters are unsupported.
 3. Put each call in an `unsafe` block. E0128 identifies an unmarked call. The compiler checks argument types, mutability, visibility and conflicting borrows. Callers must also verify library behavior. No runtime type information from the shared object verifies a signature.
 4. Pass `&a` to `ptr<const T>` and `&mut a` to `ptr<T>`. Existing [pointers](memory.md) use `p` or `mut p`. The callee receives the address alone. Supply lengths separately, in the units that the function expects. Ensure the entire range is valid, including for an empty buffer. Keep ownership in the caller. The library must respect read-only access and valid field values, finish all access before returning and never retain, resize or free the storage. An incorrect declaration or an out-of-bounds foreign operation can corrupt memory or crash the process.
 
 A typical module makes `extern` private and publishes a wrapper with checked lengths and explicit effects. [API snapshots](api.md) include a public declaration's library and signature.
+
+## Returning and passing records
+
+[`ldiv`](https://man7.org/linux/man-pages/man3/div.3.html) returns two signed long integers. In [the example](../examples/ffi-records.plek) the quotient and remainder arrive together.
+
+```c
+record Division repr(C) { quot: i64, rem: i64 }
+extern "libc.so.6" fn ldiv(n: i64, d: i64) -> Division
+```
+
+Run `./plekc run examples/ffi-records.plek` to see `-3333333333` and `-2`. A value argument snapshots every field before evaluating the next argument. A `ptr<Division>` passes one address instead. Distinct record names remain distinct types even with identical layouts.
+
+These records contain only integer-class fields. Under the [AMD64 parameter and return rules](https://jyywiki.cn/OS/manuals/sysv-abi.pdf#page=24), up to eight bytes take one register. Nine through sixteen bytes take two. If the remaining registers cannot hold the entire record, it goes on the stack and later scalars can use the unused registers. Larger records always go on the stack. For results of up to sixteen bytes the adapter reads RAX and, when needed, RDX. For larger results it passes a hidden destination in RDI, shifting the explicit arguments by one register.
 
 ## Linking and calling convention
 

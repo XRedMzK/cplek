@@ -1,0 +1,16 @@
+#import from [standard] *
+
+record Division repr(C) {
+    quot: i64
+    rem: i64
+}
+
+extern "libc.so.6" fn ldiv(n: i64, d: i64) -> Division
+
+fn main() {
+    unsafe {
+        let parts = ldiv(-10000000001, 3)
+        print(parts.quot)
+        print(parts.rem)
+    }
+}

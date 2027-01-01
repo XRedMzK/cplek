@@ -114,7 +114,53 @@ private fn check_image() {
     contains("bzero\0")
 }
 
+private fn record_abi() {
+    begin("System V record results from libc")
+    detailed_flags()
+    argument("run")
+    argument("examples/ffi-records.plek")
+    run("empty", 0)
+    expect_file("out", "-3333333333\n-2\n")
+    expect_file("err", "")
+    save("division.plek", "#import from [standard] *\nrecord Div repr(C){quot:i32,rem:i32}\nextern \"libc.so.6\" fn div(a:i32,b:i32)->Div\nfn main(){unsafe{let d=div(17,-3)\nprint(d.quot)\nprint(d.rem)}}")
+    argument("./plekc")
+    argument("run")
+    argument("division.plek")
+    run("empty", 0)
+    expect_file("out", "-5\n2\n")
+    expect_file("err", "")
+
+    begin("independent register, stack and hidden result checks for records")
+    start_probe()
+    verify("4881ff01020300") // three packed bytes and cleared trailing storage
+    machine("4889f80500000100c3")
+    run_probe("#import from [standard] *\nrecord Tiny repr(C){x:u8,y:u8,z:u8}\nextern \"libplekprobe.so\" fn probe(a:Tiny)->Tiny\nfn main(){let t=Tiny{x:1,y:2,z:3}\nunsafe{let r=probe(t)\nprint(r.x)\nprint(r.y)\nprint(r.z)}}", "1\n2\n4\n")
+    start_probe()
+    machine("4889d04889f2c3") // return the pair reversed in rax and rdx
+    run_probe("#import from [standard] *\nrecord Pair repr(C){lo:i64,hi:i64}\nextern \"libplekprobe.so\" fn probe(a:u8,p:Pair,c:i32)->Pair\nfn change(p:ptr<Pair>)->i32{unsafe{p[0].lo=12}\nreturn 1}\nfn main(){let p=Pair{lo:-9,hi:9900000000}\nunsafe{let r=probe(1,p,change(&mut p))\nprint(r.lo)\nprint(r.hi)\nprint(p.lo)}}", "9900000000\n-9\n12\n")
+    start_probe()
+    verify("48837c24080b") // pair must spill as a unit
+    verify("48837c24100c")
+    verify("4983f90d")     // r9 remains available for the next scalar
+    verify("48837c24180e")
+    machine("b801000000c3")
+    run_probe("#import from [standard] *\nrecord Pair repr(C){lo:i64,hi:i64}\nextern \"libplekprobe.so\" fn probe(a:i32,b:i32,c:i32,d:i32,e:i32,p:Pair,f:i64,g:i64)->bool\nfn main(){let p=Pair{lo:11,hi:12}\nunsafe{print(probe(1,2,3,4,5,p,13,14))}}", "true\n")
+    start_probe()
+    machine("4889f8488937")         // hidden result in rdi, first scalar in rsi
+    machine("4c8b5424184c895708")   // final field of stack argument
+    machine("48895710")             // second scalar in rdx
+    machine("48ff442408c3")         // increment only the stack copy
+    run_probe("#import from [standard] *\nrecord Triple repr(C){x:u64,y:u64,z:u64}\nextern \"libplekprobe.so\" fn probe(a:u64,t:Triple,b:u64)->Triple\nfn main(){let t=Triple{x:11,y:22,z:33333333333}\nunsafe{let r=probe(8,t,9)\nprint(r.x)\nprint(r.y)\nprint(r.z)\nprint(t.x)}}", "8\n33333333333\n9\n11\n")
+    start_probe()
+    machine("48ff4708c3") // ptr<Triple> passes one address
+    run_probe("#import from [standard] *\nrecord Triple repr(C){x:i64,y:i64,z:i64}\nextern \"libplekprobe.so\" fn probe(t:ptr<Triple>)\nfn main(){let t=Triple{x:4,y:41,z:0}\nunsafe{probe(&mut t)}\nprint(t.y)}", "42\n")
+    must_reject("record R{x:i32}\nextern \"a.so\" fn f(r:R)\nfn main(){}", "E0131")
+    must_reject("record R{x:i32}\nextern \"a.so\" fn f()->R\nfn main(){}", "E0131")
+    must_reject("record A repr(C){x:i32}\nrecord B repr(C){x:i32}\nextern \"a.so\" fn f(r:A)\nfn main(){let b=B{x:1}\nunsafe{f(b)}}", "E0102")
+}
+
 fn ffi_tests() {
+    record_abi()
     begin("native ELF imports with a separate read-only relocation area")
     argument("./plekc")
     child("examples/ffi.plek", "foreign", true, 0)
