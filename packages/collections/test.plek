@@ -1,0 +1,264 @@
+var colt_checks: i32 = 0
+var colt_group: i32 = 0
+
+fn colt_begin(g: i32) {
+    colt_group = g
+}
+
+fn colt_fail() {
+    print(0 - colt_group)
+    print(colt_checks)
+    exit_process(1)
+}
+
+fn colt_ok(cond: bool) {
+    colt_checks += 1
+    if cond == false { colt_fail() }
+}
+
+fn colt_eq(a: i32, b: i32) {
+    colt_checks += 1
+    if a != b { colt_fail() }
+}
+
+fn main() {
+    colt_begin(1)
+    // Stacks: LIFO, extreme i32 values, independent instances.
+    let s1 = col_stack_new()
+    let s2 = col_stack_new()
+    colt_eq(col_stack_size(s1), 0)
+    colt_eq(col_stack_pop(s1), 0)
+    colt_eq(col_last_error, 3)
+    colt_ok(col_stack_push(s1, 2147483647))
+    colt_ok(col_stack_push(s1, -2147483648))
+    colt_ok(col_stack_push(s1, 0))
+    colt_ok(col_stack_push(s2, 777))
+    colt_eq(col_stack_size(s1), 3)
+    colt_eq(col_stack_peek(s1), 0)
+    colt_eq(col_last_error, 0)
+    colt_eq(col_stack_pop(s1), 0)
+    colt_eq(col_stack_pop(s1), -2147483648)
+    colt_eq(col_stack_pop(s1), 2147483647)
+    colt_eq(col_stack_pop(s2), 777)
+    colt_eq(col_stack_pop(s2), 0)
+    colt_eq(col_last_error, 3)
+    colt_eq(col_stack_size(s1), 0)
+
+    // Stack capacity boundary: exactly 1024 items, then non-destructive full.
+    let sfull = col_stack_new()
+    let i = 0
+    while i < 1024 {
+        colt_ok(col_stack_push(sfull, i * 3))
+        i += 1
+    }
+    colt_eq(col_stack_size(sfull), 1024)
+    colt_ok(col_stack_push(sfull, 99999) == false)
+    colt_eq(col_last_error, 2)
+    colt_eq(col_stack_size(sfull), 1024)
+    colt_eq(col_stack_peek(sfull), 1023 * 3)
+    i = 1023
+    while i >= 0 {
+        colt_eq(col_stack_pop(sfull), i * 3)
+        i -= 1
+    }
+
+    colt_begin(2)
+    // Ring queues: FIFO order across many physical wraparounds.
+    let q1 = col_queue_new()
+    let q2 = col_queue_new()
+    let expect = 0
+    let next_push = 0
+    let pre = 0
+    while pre < 200 {
+        colt_ok(col_queue_push(q1, next_push))
+        next_push += 1
+        pre += 1
+    }
+    let step = 0
+    while step < 50 {
+        let j = 0
+        while j < 100 {
+            colt_ok(col_queue_push(q1, next_push))
+            next_push += 1
+            j += 1
+        }
+        let k = 0
+        while k < 100 {
+            colt_eq(col_queue_pop(q1), expect)
+            expect += 1
+            k += 1
+        }
+        colt_eq(col_queue_size(q1), 200)
+        colt_eq(col_queue_peek(q1, 0), expect)
+        colt_eq(col_queue_peek(q1, col_queue_size(q1)), 0)
+        colt_eq(col_last_error, 5)
+        step += 1
+    }
+    // Fill q1 to full capacity and check FIFO survives failed push.
+    while col_queue_size(q1) < 1024 {
+        colt_ok(col_queue_push(q1, next_push))
+        next_push += 1
+    }
+    colt_ok(col_queue_push(q1, 88888) == false)
+    colt_eq(col_last_error, 2)
+    i = 0
+    while i < 1024 {
+        colt_eq(col_queue_pop(q1), expect)
+        expect += 1
+        i += 1
+    }
+    colt_eq(col_queue_pop(q1), 0)
+    colt_eq(col_last_error, 3)
+    // Second queue was never touched by q1 traffic.
+    colt_eq(col_queue_size(q2), 0)
+    colt_ok(col_queue_push(q2, 42))
+    colt_eq(col_queue_pop(q2), 42)
+
+    colt_begin(3)
+    // Min-heap invariant and ordering on 1024 pseudo-random keys plus bounds.
+    let hp = col_heap_new()
+    let x = 12345
+    let hp_min = 0
+    i = 0
+    while i < 1024 {
+        x = (x * 37 + 101) % 1000003
+        let key = x - 500000
+        if i == 0 { hp_min = key }
+        if key < hp_min { hp_min = key }
+        colt_ok(col_heap_push(hp, key))
+        colt_ok(col_heap_valid(hp))
+        i += 1
+    }
+    colt_eq(col_heap_size(hp), 1024)
+    colt_ok(col_heap_push(hp, -2147483648) == false)
+    colt_eq(col_last_error, 2)
+    colt_eq(col_heap_size(hp), 1024)
+    colt_ok(col_heap_valid(hp))
+
+    let fresh_h = col_heap_new()
+    colt_ok(col_heap_push(fresh_h, -2147483648))
+    colt_ok(col_heap_push(fresh_h, 2147483647))
+    colt_ok(col_heap_push(fresh_h, 0))
+    colt_ok(col_heap_push(fresh_h, -2147483648))
+    colt_ok(col_heap_valid(fresh_h))
+    colt_eq(col_heap_pop(fresh_h), -2147483648)
+    colt_eq(col_heap_pop(fresh_h), -2147483648)
+    colt_eq(col_heap_pop(fresh_h), 0)
+    colt_eq(col_heap_pop(fresh_h), 2147483647)
+    colt_eq(col_heap_pop(fresh_h), 0)
+    colt_eq(col_last_error, 3)
+
+    let hsort = col_heap_new()
+    let sum_before = 0
+    let sum_after = 0
+    i = 0
+    while i < 512 {
+        let v = (i * 7919) % 5001 - 2500
+        colt_ok(col_heap_push(hsort, v))
+        sum_before += v
+        i += 1
+    }
+    let prev = -2147483648
+    i = 0
+    while i < 512 {
+        let got = col_heap_pop(hsort)
+        colt_ok(got >= prev)
+        sum_after += got
+        prev = got
+        i += 1
+    }
+    colt_eq(sum_before, sum_after)
+    colt_eq(col_heap_size(hsort), 0)
+    colt_eq(col_heap_peek(hp), hp_min)
+
+    colt_begin(4)
+    // Hash map basics, collisions, tombstones, full-table termination.
+    let m = col_map_new()
+    colt_eq(col_map_size(m), 0)
+    colt_eq(col_map_get(m, 42), 0)
+    colt_eq(col_last_error, 4)
+    colt_ok(col_map_put(m, 0, -2147483648))
+    colt_ok(col_map_put(m, 1024, 10))
+    colt_ok(col_map_put(m, -1024, 20))
+    colt_ok(col_map_put(m, 2048, 30))
+    colt_eq(col_map_get(m, 0), -2147483648)
+    colt_eq(col_map_get(m, 1024), 10)
+    colt_eq(col_map_get(m, -1024), 20)
+    colt_eq(col_map_get(m, 2048), 30)
+    colt_ok(col_map_put(m, 1024, 99))
+    colt_eq(col_map_get(m, 1024), 99)
+    colt_eq(col_map_size(m), 4)
+    colt_ok(col_map_remove(m, 1024))
+    colt_ok(col_map_has(m, 1024) == false)
+    colt_ok(col_map_has(m, 2048))
+    colt_eq(col_map_size(m), 3)
+    colt_ok(col_map_remove(m, 1024) == false)
+    colt_eq(col_last_error, 4)
+    colt_ok(col_map_put(m, 1024, 555))
+    colt_eq(col_map_get(m, 1024), 555)
+    colt_eq(col_map_size(m), 4)
+
+    // Fill one map to all 1024 live keys and stress absence/full insert.
+    let mfull = col_map_new()
+    i = 0
+    while i < 1024 {
+        colt_ok(col_map_put(mfull, i * 17, i * 5 + 1))
+        i += 1
+    }
+    colt_eq(col_map_size(mfull), 1024)
+    i = 0
+    while i < 1024 {
+        colt_eq(col_map_get(mfull, i * 17), i * 5 + 1)
+        i += 1
+    }
+    colt_ok(col_map_put(mfull, 999999, 1) == false)
+    colt_eq(col_last_error, 2)
+    colt_ok(col_map_has(mfull, 999999) == false)
+    colt_eq(col_map_size(mfull), 1024)
+    i = 0
+    while i < 1024 {
+        colt_eq(col_map_get(mfull, i * 17), i * 5 + 1)
+        i += 1
+    }
+    i = 0
+    while i < 1024 {
+        if i % 2 == 0 { colt_ok(col_map_remove(mfull, i * 17)) }
+        i += 1
+    }
+    colt_eq(col_map_size(mfull), 512)
+    i = 0
+    while i < 512 {
+        colt_ok(col_map_put(mfull, 500000 + i, -i - 1))
+        i += 1
+    }
+    colt_eq(col_map_size(mfull), 1024)
+    i = 0
+    while i < 512 {
+        colt_eq(col_map_get(mfull, 500000 + i), -i - 1)
+        i += 1
+    }
+
+    colt_begin(5)
+    // Instance pool exhaustion preserves existing instances.
+    while col_st_count < 64 {
+        if col_stack_new() < 1 { colt_ok(false) }
+    }
+    colt_eq(col_stack_new(), -1)
+    colt_eq(col_last_error, 2)
+    colt_ok(col_stack_push(s1, 4242))
+    colt_eq(col_stack_pop(s1), 4242)
+    while col_q_count < 64 {
+        if col_queue_new() < 1 { colt_ok(false) }
+    }
+    colt_eq(col_queue_new(), -1)
+    while col_h_count < 64 {
+        if col_heap_new() < 1 { colt_ok(false) }
+    }
+    colt_eq(col_heap_new(), -1)
+    while col_m_count < 64 {
+        if col_map_new() < 1 { colt_ok(false) }
+    }
+    colt_eq(col_map_new(), -1)
+
+    print(colt_checks)
+}

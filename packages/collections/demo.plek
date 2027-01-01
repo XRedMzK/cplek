@@ -1,0 +1,94 @@
+// Read whitespace-separated i32 values from stdin and print each distinct
+// value in ascending order with its frequency: "<value> <count>" per line.
+var demo_ch: i32 = 0
+var demo_value: i32 = 0
+
+fn demo_next() {
+    demo_ch = read_byte()
+}
+
+fn read_number() -> bool {
+    let skipping = true
+    while skipping {
+        if demo_ch < 0 {
+            skipping = false
+        } else {
+            if demo_ch <= 32 { demo_next() } else { skipping = false }
+        }
+    }
+    if demo_ch < 0 { return false }
+    let neg = false
+    if demo_ch == 45 {
+        neg = true
+        demo_next()
+    }
+    let value = 0
+    let digits = 0
+    let reading = true
+    while reading {
+        if demo_ch >= 48 {
+            if demo_ch <= 57 {
+                value = value * 10 - (demo_ch - 48)
+                digits += 1
+                demo_next()
+            } else {
+                reading = false
+            }
+        } else {
+            reading = false
+        }
+    }
+    if digits == 0 { exit_process(2) }
+    if neg == false { value = -value }
+    demo_value = value
+    return true
+}
+
+fn digits_out(v: i32) {
+    if v <= -10 { digits_out(v / 10) }
+    write_byte(48 - (v % 10))
+}
+
+fn write_num(n: i32) {
+    if n < 0 {
+        write_byte(45)
+        digits_out(n)
+    } else {
+        digits_out(0 - n)
+    }
+}
+
+fn emit_entry(v: i32, m: i32) {
+    write_num(v)
+    write_byte(32)
+    print(col_map_get(m, v))
+}
+
+fn main() {
+    demo_ch = read_byte()
+    let heap = col_heap_new()
+    let map = col_map_new()
+    while read_number() {
+        if col_heap_push(heap, demo_value) == false { exit_process(3) }
+        let count = 0
+        if col_map_has(map, demo_value) {
+            count = col_map_get(map, demo_value)
+        }
+        if col_map_put(map, demo_value, count + 1) == false { exit_process(3) }
+    }
+    let last = 0
+    let first = true
+    while col_heap_size(heap) > 0 {
+        let v = col_heap_pop(heap)
+        if first {
+            emit_entry(v, map)
+            last = v
+            first = false
+        } else {
+            if v != last {
+                emit_entry(v, map)
+                last = v
+            }
+        }
+    }
+}
