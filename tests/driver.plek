@@ -1,3 +1,19 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+#import from [diagnostics] *
+
+fn cli_error(opt: str) {
+    argument("./plekc")
+    argument(opt)
+    run("empty", 2)
+    expect_file("out", "")
+    load("err")
+    contains("--help")
+}
+
 // Compare checked code generation and execution with the public file driver.
 fn build_args(path: str, dest: str) {
     argument("build")

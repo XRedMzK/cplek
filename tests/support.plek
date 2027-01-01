@@ -1,7 +1,7 @@
 #import from [standard] *
 #import from <st-system> *
 
-// These helpers and the chosen suite are compiled into one static executable.
+// Each suite imports this module and compiles to one static executable.
 // All paths are relative to the private test directory created by Make.
 var group: str = "setup"
 var groups: i32 = 0

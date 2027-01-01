@@ -58,6 +58,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 
 - Use fixed-width signed and unsigned 8-, 16- and 32-bit integers, `bool`, `char` and `str`. Arithmetic, casts and indexing are checked. Logical operators short-circuit.
 - [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, `break`, `continue` and explicit mutation.
+- [Source modules](docs/modules.md) import functions, records and global bindings with `#import from "math/summary.plek" *`. Try `./plekc run examples/modules/main.plek`.
 - [Records](examples/records.plek) group typed fields in one binding or table. A constructor must supply every field.
 - [Contracts](docs/contracts.md) check `requires` at entry and `ensures` on return. [Diagnostics](docs/diagnostics/README.md) have stable codes and source ranges.
 - The [Linux system module](docs/bootstrap.md#linux-file-and-process-operations) provides file and process operations. [Tests](tests/README.md) run in C Plek.

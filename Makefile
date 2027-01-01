@@ -2,8 +2,6 @@
 DEFAULT_SEED := bootstrap/seed/linux-x86_64
 SEED ?= ./$(DEFAULT_SEED)
 SOURCE := bootstrap/plekc.plek
-NATIVE_TESTS := tests/support.plek tests/json.plek tests/schema.plek \
-                tests/rejections.plek tests/diagnostics.plek tests/driver.plek tests/native.plek
 .PHONY: all bootstrap verify-seed test test-native test-limits update-diagnostics clean
 .DELETE_ON_ERROR:
 
@@ -33,17 +31,11 @@ bootstrap: verify-seed $(SOURCE)
 	cp build/stage3 plekc.tmp
 	mv plekc.tmp plekc
 
-build/test-native: bootstrap $(NATIVE_TESTS)
-	cat $(NATIVE_TESTS) > $@.plek
-	PATH=/nonexistent ./plekc < $@.plek > $@.tmp
-	chmod +x $@.tmp
-	mv $@.tmp $@
+build/test-native: bootstrap tests/native.plek
+	PATH=/nonexistent ./plekc build tests/native.plek -o $@
 
-build/test-stack: bootstrap tests/support.plek tests/small-stack.plek
-	cat tests/support.plek tests/small-stack.plek > $@.plek
-	PATH=/nonexistent ./plekc < $@.plek > $@.tmp
-	chmod +x $@.tmp
-	mv $@.tmp $@
+build/test-stack: bootstrap tests/small-stack.plek
+	PATH=/nonexistent ./plekc build tests/small-stack.plek -o $@
 
 test: test-native test-limits
 
@@ -59,11 +51,8 @@ test-limits: build/test-stack
 	cp build/stage3 "$$work/"; \
 	(cd "$$work" && ulimit -s 1024 && timeout 30 env PATH=/nonexistent ../test-stack)
 
-update-diagnostics: bootstrap
-	cat tests/support.plek tests/json.plek tests/schema.plek tests/diagnostics.plek tests/update.plek > build/fixtures.plek
-	PATH=/nonexistent ./plekc < build/fixtures.plek > build/fixtures.tmp
-	chmod +x build/fixtures.tmp
-	mv build/fixtures.tmp build/fixtures
+update-diagnostics: bootstrap tests/update.plek
+	PATH=/nonexistent ./plekc build tests/update.plek -o build/fixtures
 	@set -eu; work=$$(mktemp -d build/reports.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
 	cp -R plekc examples docs "$$work/"; \
@@ -72,6 +61,6 @@ update-diagnostics: bootstrap
 
 clean:
 	$(RM) plekc plekc.tmp build/plekc-native build/stage[0123] build/stage[0123].tmp
-	$(RM) build/test-native build/test-native.plek build/test-native.tmp
-	$(RM) build/test-stack build/test-stack.plek build/test-stack.tmp
-	$(RM) build/fixtures build/fixtures.plek build/fixtures.tmp
+	$(RM) build/test-native
+	$(RM) build/test-stack
+	$(RM) build/fixtures

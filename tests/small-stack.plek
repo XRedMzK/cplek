@@ -1,3 +1,7 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+
 // This entire native runner and its children run under a 1 MiB stack limit.
 fn main() {
     save("empty", "")

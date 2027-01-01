@@ -32,13 +32,13 @@ Run `./plekc check FILE` for [diagnostics](diagnostics/README.md) without writin
 ./plekc run examples/main.plek
 ```
 
-All commands use the same front end. Use `-` for source on stdin. The driver accepts UTF-8 arguments of up to 4,096 bytes each. `check` validates the program and `build` requires an explicit output file. Use regular files in a trusted working directory. Before writing, `build` compares the device and inode of the source and an existing destination. It creates a new executable beside the destination and renames it into place after a successful write. A rejected program leaves the previous file intact.
+All commands use the same front end. Use `-` for source on stdin. The driver accepts UTF-8 arguments of up to 4,096 bytes each. `check` validates the program and `build` requires an explicit output file. Use regular files in a trusted working directory. Before writing, `build` compares the device and inode of every source and an existing destination. It creates a new executable beside the destination and renames it into place after a successful write. A rejected program leaves the previous file intact.
 
 `run` creates a temporary executable in the current directory, passes through the standard streams, waits for the program, removes the temporary file and returns the program's exit status. The directory must be writable and allow execution. Pass up to 30 program arguments after `--`. An interrupted process can leave a temporary file with a `.plekc-` suffix and its process ID. Run only trusted code.
 
 ## Language support
 
-- Use one UTF-8 file with ASCII identifiers, newline-separated statements and `//` comments. Import `[standard]` or individual `<st-io>`, `<st-bool>` and `<st-string>` modules. The standalone compiler recognizes these directly.
+- Use UTF-8 source files with ASCII identifiers, newline-separated statements and `//` comments. [Source modules](modules.md) import functions, records and global bindings relative to the importing file. Import `[standard]` or individual `<st-io>`, `<st-bool>` and `<st-string>` modules. The standalone compiler recognizes these directly.
 - Values include `i8`, `i16`, `i32`, `u8`, `u16`, `u32`, `bool`, `char` and `str`. Decimal integers accept underscore separators. Strings and characters support escaped quotes, backslashes, newlines, tabs, carriage returns and NUL. Indexing counts Unicode scalars. Byte streams carry all 256 byte values.
 - Global scalars use literal initializers. A global `var data: i32[1024] = 0` declares a checked buffer. Use `let` for locals, `const` after `var` or `let` for immutable scalars and compound assignments for mutable integer scalars.
 - The standalone compiler supports [local arrays and iteration](reviewable-code.md). Use `let data: i32[8] = 0`, `for i in 0..len(data)`, `continue` and `break`. Indexed assignments check the index before evaluating the right operand, including compound assignments.

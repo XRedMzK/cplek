@@ -1,3 +1,6 @@
+#import from [standard] *
+#import from [support] *
+
 // Diagnostic JSON uses UTF-8 strings, exact decimal integers, booleans,
 // objects and arrays. Store scalar bytes in an arena so u128 products fit.
 var pool: i32[262144] = 0

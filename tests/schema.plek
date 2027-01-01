@@ -1,3 +1,7 @@
+#import from [standard] *
+#import from [support] *
+#import from [json] *
+
 // Evaluate the vocabulary used by docs/diagnostics/error.schema.json.
 // Unknown keywords, references and patterns fail the suite. This intentionally
 // does not try to validate arbitrary third-party JSON Schema documents.

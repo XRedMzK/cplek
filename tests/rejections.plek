@@ -1,3 +1,26 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+
+fn reject_file(path: str) {
+    argument("./stage3")
+    run(path, 1)
+    expect_file("out", "")
+    load("err")
+    contains("plekc-native line ")
+    contains(" - ")
+}
+
+fn reject(src: str) {
+    save("case.plek", src)
+    reject_file("case.plek")
+}
+
+fn must_reject(src: str, code: str) {
+    reject(src)
+    contains(code)
+}
+
 // A rejected source must produce no executable bytes, a stable code and status 1.
 fn rejected_programs() {
     begin("shared source, name, type and index diagnostics")

@@ -37,6 +37,7 @@
       "properties": {
         "message": { "type": "string", "description": "Human-readable text. Use code and error for program logic." },
         "suggestion": { "type": "string" },
+        "module": { "type": "string", "minLength": 1 },
         "function": { "type": "string", "minLength": 1 },
         "contract": { "type": "string", "minLength": 1, "description": "Original clause including its keyword." },
         "expected": { "type": "string", "description": "Expected type or syntax." },
@@ -118,7 +119,7 @@
       "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }],
       "properties": {
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
-        "function": false, "contract": false, "call": false, "return_site": false
+        "module": false, "function": false, "contract": false, "call": false, "return_site": false
       }
     },
     "D1": {
