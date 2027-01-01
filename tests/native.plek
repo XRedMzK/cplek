@@ -629,6 +629,8 @@ fn main() {
     record_tests()
     ranges()
     cli_tests()
+    driver_tests()
+    runtime_arithmetic()
     bounds_reports()
     errors()
     done()

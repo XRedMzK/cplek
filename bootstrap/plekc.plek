@@ -2,7 +2,7 @@
 #import from <st-system> *
 
 // Standalone compiler for the Linux x86-64 bootstrap subset.
-// stdin -> source bytes -> tokens -> declarations -> checked code -> ELF on stdout.
+// Source bytes -> tokens -> declarations -> checked code -> ELF.
 // Token 0 and symbol 0 are sentinels. Source and image offsets start at zero.
 
 var source: i32[262146] = 0
@@ -92,6 +92,8 @@ var embedding: i32 = 0
 var bad_buffer: i32 = 0
 var bad_index: i32 = 0
 var error_printer: i32 = 0
+var wide_signed: i32 = 0
+var wide_unsigned: i32 = 0
 
 fn diagnostic_byte(value: i32) {
     if embedding == 1 { byte(value) } else { write_error_byte(value) }
@@ -114,7 +116,6 @@ fn decimal(n: i32) {
 // A negative diagnostic level selects text. JSON defaults to D1.
 var diagnostic_level: i32 = -1
 var previous_name: i32 = 0
-var check_only: bool = false
 var input_name: str = "<stdin>"
 var input_fd: i32 = 0
 var cli_raw: i32[4096] = 0
@@ -161,6 +162,21 @@ fn same_text(a: str, b: str) -> bool {
     return true
 }
 
+// Modes are stream (0), check (1), build (2) and run (3).
+var command_mode: i32 = 0
+var output_name: str = ""
+var child_start: i32 = 0
+
+fn help() {
+    print("plekc check [FILE]")
+    print("plekc build FILE -o OUTPUT")
+    print("plekc run FILE [-- ARGS...]")
+    print("Options: --format=text|json --diagnostics=D0|D1|D2 --version --help")
+    print("With no file or command, read stdin and write ELF to stdout.")
+    print("Use - for stdin. JSON diagnostics default to D1 on stderr.")
+}
+
+// Accept both --name=value and --name value with the same validation.
 fn options() {
     line_of[0] = 1
     column_of[0] = 1
@@ -168,68 +184,147 @@ fn options() {
     let level = 1
     let path = ""
     let i = 1
+    child_start = arg_count()
     while i < arg_count() {
         let opt = option_text(i)
         i += 1
-        if same_text(opt, "--help") || same_text(opt, "-h") {
-            print("Usage: plekc [check [FILE]] [--format=text|json] [--diagnostics=D0|D1|D2]")
-            print("With no file or command, read stdin and write ELF to stdout.")
-            print("Use check for validation only. JSON diagnostics default to D1 on stderr.")
+        if str_len(opt) == 0 { usage_error("empty argument") }
+        if same_text(opt, "--version") {
+            print("plekc 0.6.0 (Linux x86-64)")
             exit_process(0)
         }
-        if same_text(opt, "--format") {
-            let value = option_text(i)
+        if same_text(opt, "--help") || same_text(opt, "-h") {
+            help()
+            exit_process(0)
+        }
+        if same_text(opt, "--") {
+            if command_mode != 3 { usage_error("program arguments require run") }
+            if arg_count() - i > 30 { usage_error("run accepts at most 30 program arguments") }
+            child_start = i
+            break
+        }
+        if same_text(opt, "-o") {
+            if str_len(output_name) != 0 { usage_error("duplicate output path") }
+            output_name = option_text(i)
             i += 1
-            if !same_text(value, "json") && !same_text(value, "text") { usage_error("expected text or json") }
-            json = same_text(value, "json")
+            if str_len(output_name) == 0 || code_at(output_name, 0) == 45 { usage_error("invalid output path") }
             continue
         }
-        if same_text(opt, "--format=json") {
-            json = true
+        if code_at(opt, 0) == 45 && !same_text(opt, "-") {
+            let key_end = 0
+            let chars: i32[4096] = 0
+            while key_end < str_len(opt) && code_at(opt, key_end) != 61 {
+                chars[key_end] = code_at(opt, key_end)
+                key_end += 1
+            }
+            let name = text_from(chars[0..key_end])
+            let format = same_text(name, "--format")
+            if !format && !same_text(name, "--diagnostics") { usage_error("unknown option") }
+            let value = ""
+            if key_end == str_len(opt) {
+                value = option_text(i)
+                i += 1
+            } else {
+                for j in key_end + 1..str_len(opt) { chars[j] = code_at(opt, j) }
+                value = text_from(chars[key_end + 1..str_len(opt)])
+            }
+            if format {
+                if !same_text(value, "json") && !same_text(value, "text") { usage_error("expected text or json") }
+                json = same_text(value, "json")
+            } else {
+                if str_len(value) != 2 || code_at(value, 0) != 68 { usage_error("expected D0, D1 or D2") }
+                level = code_at(value, 1) - 48
+                if level < 0 || level > 2 { usage_error("expected D0, D1 or D2") }
+            }
             continue
         }
-        if same_text(opt, "--format=text") {
-            json = false
-            continue
-        }
-        if same_text(opt, "--diagnostics") {
-            let value = option_text(i)
-            i += 1
-            if str_len(value) != 2 || code_at(value, 0) != 68 { usage_error("expected D0, D1 or D2") }
-            level = code_at(value, 1) - 48
-            if level < 0 || level > 2 { usage_error("expected D0, D1 or D2") }
-            continue
-        }
-        if same_text(opt, "--diagnostics=D0") {
-            level = 0
-            continue
-        }
-        if same_text(opt, "--diagnostics=D1") {
-            level = 1
-            continue
-        }
-        if same_text(opt, "--diagnostics=D2") {
-            level = 2
-            continue
-        }
-        if str_len(opt) == 0 { usage_error("empty argument") }
-        if !check_only && str_len(path) == 0 && same_text(opt, "check") {
-            check_only = true
-            continue
-        }
-        if code_at(opt, 0) == 45 && !same_text(opt, "-") { usage_error("unknown option or invalid value") }
         if str_len(path) != 0 { usage_error("expected one source file") }
+        if command_mode == 0 {
+            if same_text(opt, "check") { command_mode = 1 }
+            if same_text(opt, "build") { command_mode = 2 }
+            if same_text(opt, "run") { command_mode = 3 }
+            if command_mode != 0 { continue }
+            command_mode = 1
+        }
         path = opt
     }
     if json { diagnostic_level = level }
-    if str_len(path) > 0 {
-        check_only = true
-        if !same_text(path, "-") {
-            input_name = path
-            input_fd = open_read(path)
-            if input_fd < 0 { problem(0, "E0001", "SOURCE_OPEN_FAILED", "cannot open source file") }
+    if command_mode >= 2 && str_len(path) == 0 { usage_error("missing source file") }
+    if command_mode == 2 && str_len(output_name) == 0 { usage_error("build requires -o OUTPUT") }
+    if command_mode != 2 && str_len(output_name) > 0 { usage_error("-o requires build") }
+    if str_len(path) > 0 && !same_text(path, "-") {
+        input_name = path
+        input_fd = open_read(path)
+        if input_fd < 0 { problem(0, "E0001", "SOURCE_OPEN_FAILED", "cannot open source file") }
+    }
+}
+
+fn temporary_path(prefix: str) -> str {
+    let chars: i32[4128] = 0
+    let n = str_len(prefix)
+    for i in 0..n { chars[i] = code_at(prefix, i) }
+    let suffix = ".plekc-"
+    for i in 0..str_len(suffix) { chars[n + i] = code_at(suffix, i) }
+    n += str_len(suffix)
+    let pid = process_id()
+    let divisor = 1
+    while pid / divisor >= 10 { divisor *= 10 }
+    while divisor > 0 {
+        chars[n] = 48 + pid / divisor % 10
+        n += 1
+        divisor = divisor / 10
+    }
+    return text_from(chars[0..n])
+}
+
+fn output_error(path: str, reason: str) {
+    input_name = path
+    line_of[0] = 1
+    column_of[0] = 1
+    problem(0, "E0304", "OUTPUT_FAILED", reason)
+}
+
+fn protect_source() {
+    let existing = open_read(output_name)
+    if existing == -2 { return }
+    if existing < 0 { output_error(output_name, "cannot inspect output path") }
+    let aliases = same_handle(input_fd, existing)
+    close_file(existing)
+    if aliases { output_error(output_name, "output refers to the source file") }
+}
+
+// The destination changes only after a complete, successful compilation.
+// Keep staging files on the destination filesystem for atomic replacement.
+fn deliver() {
+    if command_mode == 0 {
+        for i in 0..pc { write_byte(image[i]) }
+        return
+    }
+    if command_mode == 2 { protect_source() }
+    if input_fd != 0 { close_file(input_fd) }
+    if command_mode >= 2 {
+        let prefix = output_name
+        if command_mode == 3 { prefix = "./" }
+        let temp = temporary_path(prefix)
+        if command_mode == 3 {
+            argument(temp)
+            for i in child_start..arg_count() { argument(option_text(i)) }
+        }
+        let fd = create_executable(temp)
+        if fd < 0 { output_error(temp, "cannot create temporary executable") }
+        for i in 0..pc { write_to(fd, image[i]) }
+        close_file(fd)
+        if command_mode == 3 {
+            let status = execute(0, 1, 2)
+            if remove_file(temp) != 0 { output_error(temp, "cannot remove temporary executable") }
+            exit_process(status)
+        }
+        if rename_file(temp, output_name) != 0 {
+            if remove_file(temp) != 0 { output_error(temp, "cannot remove temporary executable") }
+            output_error(output_name, "cannot install executable")
         }
     }
+    if diagnostic_level >= 0 { print("{\"ok\":true}") } else { print("ok") }
 }
 
 fn type_name(kind: i32) -> str {
@@ -1043,11 +1138,6 @@ fn finish() {
         patch(site, locations[callees[i]] - site - 4)
         i = i + 1
     }
-    i = 0
-    while i < pc {
-        write_byte(image[i])
-        i = i + 1
-    }
 }
 
 // Encode fixed instruction bytes from hexadecimal pairs. Only compiler
@@ -1173,32 +1263,36 @@ fn leave_function() {
     ins("41ffc7c9c3")    // inc r15d, leave, ret
 }
 
-// Shared print(i32) routine. Fill a 16-byte stack buffer from the end.
-// Unsigned division keeps the magnitude of the minimum signed integer valid.
+// Print 32-bit values on stdout and exact 64-bit error facts on stderr.
+// Unsigned division also works for the magnitude of the signed minimum.
 fn emit_printer(signed_value: bool, error_output: bool) {
-    ins("4883ec10")          // sub rsp,16
     if error_output {
-        ins("488d742410")    // no newline inside a JSON object
+        ins("4883ec20488d742420")  // 32 bytes, no newline inside JSON
     } else {
+        ins("4883ec10")
         ins("488d74240f")    // lea rsi,[rsp+15]
         ins("c6060a")        // newline
     }
     if signed_value {
-        ins("4189c0")        // save sign in r8d
-        ins("85c07902f7d8")  // negate negative input
+        if error_output {
+            ins("4989c04885c0790348f7d8") // save sign, take magnitude
+        } else {
+            ins("4189c085c07902f7d8")
+        }
     } else {
         ins("4531c0")        // unsigned magnitude
     }
     ins("b9")
     word(10)
     let again = pc
-    ins("31d2f7f1")          // edx:eax / ecx
+    if error_output { ins("31d248f7f1") } else { ins("31d2f7f1") }
     ins("80c23048ffce8816")  // prepend a digit
-    ins("85c0")
+    if error_output { ins("4885c0") } else { ins("85c0") }
     guard(133, again)
-    ins("4585c07906")
+    if error_output { ins("4d85c07906") } else { ins("4585c07906") }
     ins("48ffcec6062d")      // prepend a minus if needed
-    ins("488d5424104829f2")  // compute length
+    if error_output { ins("488d542420") } else { ins("488d542410") }
+    ins("4829f2")            // compute length
     constant(1)
     if error_output {
         ins("bf")
@@ -1208,7 +1302,7 @@ fn emit_printer(signed_value: bool, error_output: bool) {
     }
     ins("0f0539d0")
     guard(133, stream)
-    ins("4883c410c3")        // release buffer and return
+    if error_output { ins("4883c420c3") } else { ins("4883c410c3") }
 }
 
 fn begin_image() {
@@ -1223,7 +1317,11 @@ fn begin_image() {
     emit_printer(true, false)
     if diagnostic_level >= 2 {
         error_printer = pc
+        ins("4898")           // sign extend a 32-bit index
+        wide_signed = pc
         emit_printer(true, true)
+        wide_unsigned = pc
+        emit_printer(false, true)
     }
     if unsigned_output != 0 {
         unsigned_printer = pc
@@ -1245,8 +1343,11 @@ fn emit_input(from_fd: bool) {
     ins("0f45c1")           // cmovne eax,ecx
 }
 
-fn emit_output(fd: i32) {
-    check_range(256, overflow)
+fn emit_output(fd: i32, t: i32) {
+    if t != 0 {
+        save_operands(1, false)
+        check_range(256, arithmetic_handler(t, 5, 61, operand_id, 0, false))
+    }
     if fd == 0 {
         ins("89c7")
         terminate()
@@ -1543,7 +1644,7 @@ fn emit_same_handle() {
     word(296)
 }
 
-fn system_call(kind: i32) -> i32 {
+fn system_call(kind: i32, t: i32) -> i32 {
     if system_module == 0 { problem(pos - 1, "E0032", "MISSING_IMPORT", "missing st-system import") }
     if kind == 16 {
         expect(")")
@@ -1612,7 +1713,7 @@ fn system_call(kind: i32) -> i32 {
         require_type(expression(1), 1)
         expect(")")
         ins("5f")
-        emit_output(-1)
+        emit_output(-1, t)
         return 0
     }
     expect(")")
@@ -1715,7 +1816,7 @@ fn print_text() {
     ins("89c70f0539d0")
     guard(133, stream)
     constant(10)
-    emit_output(1)
+    emit_output(1, 0)
 }
 
 fn print_bool() {
@@ -1746,9 +1847,9 @@ fn print_bool() {
     guard(133, stream)
 }
 
-fn emit_division(remainder: bool) {
+fn emit_division(remainder: bool, range_error: i32, divisor_error: i32) {
     ins("85c9")
-    guard(132, zero_divisor)
+    guard(132, divisor_error)
     // Sign extend both operands and divide in 64 bits.
     ins("48984863c9")
     ins("489948f7f9")
@@ -1756,7 +1857,7 @@ fn emit_division(remainder: bool) {
         ins("89d0")
     } else {
         ins("4863c84839c1")
-        guard(133, overflow)
+        guard(133, range_error)
     }
 }
 
@@ -1913,24 +2014,24 @@ fn parse_literal(kind: i32, negative: bool) -> i32 {
     return value
 }
 
-fn check_width(kind: i32, from: i32) {
+fn check_width(kind: i32, from: i32, range_error: i32) {
     if kind == from { return }
     if from == 4 {
         ins("85c0")
-        guard(136, overflow)
+        guard(136, range_error)
     }
     if kind == 1 { return }
     if kind == 4 {
         ins("85c0")
-        guard(136, overflow)
+        guard(136, range_error)
         return
     }
     ins("3d")
     word(minimum(kind))
-    guard(140, overflow)
+    guard(140, range_error)
     ins("3d")
     word(maximum(kind))
-    guard(143, overflow)
+    guard(143, range_error)
 }
 
 fn require_type(actual: i32, wanted: i32) {
@@ -2350,7 +2451,7 @@ fn declarations() {
 
 // Second pass. Expressions produce a typed value in eax. Arguments and
 // intermediate operands are pushed in source order using eight-byte slots.
-fn builtin_call(kind: i32) -> i32 {
+fn builtin_call(kind: i32, t: i32) -> i32 {
     if kind == 23 {
         need_string()
         let saved = loans
@@ -2360,7 +2461,7 @@ fn builtin_call(kind: i32) -> i32 {
         build_text()
         return 3
     }
-    if kind >= 8 { return system_call(kind) }
+    if kind >= 8 { return system_call(kind, t) }
     if kind == 5 { need_string() } else {
         if kind == 6 { need_string() } else { need_io() }
     }
@@ -2397,7 +2498,7 @@ fn builtin_call(kind: i32) -> i32 {
         }
     } else {
         require_type(value, 1)
-        if kind == 4 { emit_output(0) } else { emit_output(kind - 1) }
+        if kind == 4 { emit_output(0, t) } else { emit_output(kind - 1, t) }
     }
     return 0
 }
@@ -2444,6 +2545,93 @@ fn push_origin(id: i32) {
         ins("68")
         word(4194304 + size)
     }
+}
+
+// Capture each operand once, before the hardware operation overwrites it.
+// The cold arithmetic handlers and decimal printers preserve r9 and r10.
+// Only a u32 product can need the high bit of an unsigned 64-bit result.
+fn save_operands(kind: i32, unary: bool) {
+    if diagnostic_level < 2 { return }
+    if kind == 4 { ins("4189c1") } else { ins("4c63c8") }
+    if unary {
+        ins("4d89ca4531c9")   // r10 = value, r9 = 0 for unary subtraction
+    } else {
+        if kind == 4 { ins("4189ca") } else { ins("4c63d1") }
+    }
+}
+
+fn runtime_bits(kind: i32, unsigned_product: bool) {
+    ins("4c89c8b9")           // rax = result, ecx = width adjustment
+    if kind == 1 || kind >= 7 { word(2) } else { word(1) }
+    if !unsigned_product {
+        ins("4885c0790848f7d0b9") // complement negatives before counting
+        word(2)
+    }
+    ins("4885c07408480fbdc001c8eb05") // bsr + adjustment for nonzero
+    constant(1)                // -1 and zero require one bit
+    jump(232, error_printer)
+}
+
+fn runtime_result(kind: i32, op: i32) {
+    // Reconstruct the mathematical result only on failure. The original
+    // values fit in 32 bits and the full result fits in one 64-bit register.
+    if op == 43 { ins("4d01d1") }
+    if op == 45 { ins("4d29d1") }
+    if op == 42 { ins("4d0fafca") }
+    if op == 47 { ins("49f7d9") } // min / -1
+    let unsigned_product = kind == 4 && op == 42
+    ins("4c89c8")
+    if unsigned_product { jump(232, wide_unsigned) } else { jump(232, wide_signed) }
+    let site = fragment()
+    next_key("required_bits")
+    write_fragment(site)
+    runtime_bits(kind, unsigned_product)
+}
+
+fn arithmetic_handler(t: i32, kind: i32, op: i32, a: i32, b: i32, zero: bool) -> i32 {
+    if diagnostic_level < 0 {
+        if zero { return zero_divisor }
+        return overflow
+    }
+    ins("e9")
+    let skip = hole()
+    let handler = pc
+    let site = fragment()
+    if zero {
+        error_prefix(t, "E0202", "DIVISION_BY_ZERO", "the divisor is zero")
+    } else {
+        error_prefix(t, "E0201", "INTEGER_OVERFLOW", "integer outside the target range")
+    }
+    if diagnostic_level == 2 {
+        operand_sources(a, b)
+        arithmetic_header(kind, op)
+        write_fragment(site)
+        ins("4c89c8")          // rax = left operand
+        jump(232, wide_signed)
+        if op != 61 {
+            site = fragment()
+            message(",")
+            write_fragment(site)
+            ins("4c89d0")      // rax = right operand
+            jump(232, wide_signed)
+        }
+        site = fragment()
+        message("]")
+        if !zero {
+            next_key("result")
+            write_fragment(site)
+            runtime_result(kind, op)
+            site = fragment()
+        }
+    }
+    message("}")
+    diagnostic_byte(10)
+    write_fragment(site)
+    ins("bf")
+    word(1)
+    terminate()
+    resolve(skip)
+    return handler
 }
 
 fn bad_subscript(t: i32, id: i32) {
@@ -2697,12 +2885,15 @@ fn call(t: i32) -> i32 {
         }
         evidence.target = 0
         evidence.left_id = 0
-        check_width(cast, value)
+        if cast != value && (cast != 1 || value == 4) {
+            save_operands(value, false)
+            check_width(cast, value, arithmetic_handler(t, cast, 61, operand_id, 0, false))
+        }
         return cast
     }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
     let kind = builtin(t)
-    if kind != 0 { return builtin_call(kind) }
+    if kind != 0 { return builtin_call(kind, t) }
     let id = find(t)
     if bodies[id] == 0 { problem(t, "E0105", "UNKNOWN_FUNCTION", "unknown function") }
     let saved = loans
@@ -2819,10 +3010,12 @@ fn primary(hint: i32) -> i32 {
         depth = depth - 1
         if integer(kind) == false { syntax("an integer") }
         check_constant(op, kind, 1, 0, 0)
+        save_operands(kind, true)
+        let range_error = arithmetic_handler(op, kind, 45, 0, operand_id, false)
         operand_id = 0
         ins("f7d8")
-        if kind == 4 { guard(130, overflow) } else { guard(128, overflow) }
-        if kind > 4 { check_width(kind, 1) }
+        if kind == 4 { guard(130, range_error) } else { guard(128, range_error) }
+        if kind > 4 { check_width(kind, 1, range_error) }
         return kind
     }
     let t = pos
@@ -3107,33 +3300,40 @@ fn forget_mutable() {
     }
 }
 
-fn math(t: i32, kind: i32) {
+fn math(t: i32, kind: i32, left_id: i32) {
     if integer(kind) == false { problem(t, "E0113", "INVALID_OPERATION", "expected integer operands") }
     let remainder = math_op(t, "%", "%=")
     let division = math_op(t, "/", "/=")
     if remainder { division = true }
+    save_operands(kind, false)
+    let op = source[first[t]]
+    let range_error = overflow
+    if !division || (!remainder && (kind == 1 || kind >= 7)) {
+        range_error = arithmetic_handler(t, kind, op, left_id, operand_id, false)
+    }
     if division {
+        let divisor_error = arithmetic_handler(t, kind, op, left_id, operand_id, true)
         if kind == 4 {
             ins("85c9")
-            guard(132, zero_divisor)
+            guard(132, divisor_error)
             ins("31d2f7f1")
             if remainder { ins("89d0") }
         } else {
-            emit_division(remainder)
+            emit_division(remainder, range_error, divisor_error)
         }
     } else {
         if math_op(t, "*", "*=") {
             if kind == 4 { ins("f7e1") } else { ins("0fafc1") }
-            guard(128, overflow)
+            guard(128, range_error)
         } else {
             if math_op(t, "+", "+=") { ins("01c8") } else { ins("29c8") }
-            if kind == 4 { guard(130, overflow) } else { guard(128, overflow) }
+            if kind == 4 { guard(130, range_error) } else { guard(128, range_error) }
         }
     }
-    if kind > 4 { check_width(kind, 1) }
+    if kind > 4 { check_width(kind, 1, range_error) }
 }
 
-fn binary(t: i32, order: i32, kind: i32) -> i32 {
+fn binary(t: i32, order: i32, kind: i32, left_id: i32) -> i32 {
     ins("89c158")          // right in ecx, left in eax
     if order <= 4 {
         if kind == 2 {
@@ -3149,7 +3349,7 @@ fn binary(t: i32, order: i32, kind: i32) -> i32 {
         ins("c00fb6c0")
         return 2
     }
-    math(t, kind)
+    math(t, kind, left_id)
     return kind
 }
 
@@ -3181,7 +3381,7 @@ fn typed(min_order: i32, hint: i32) -> i32 {
                 evidence.right_id = operand_id
                 require_at(t, rhs, kind)
             }
-            kind = binary(t, order, kind)
+            kind = binary(t, order, kind, left_id)
             if order > 4 {
                 check_constant(t, kind, left_known, a, left_id)
             } else {
@@ -3275,8 +3475,10 @@ fn assign_or_call() {
             ins("50")
             require_type(typed(1, kind), kind)
             ins("89c158")
-            math(t_op, kind)
-            check_constant(t_op, kind, has_fact[id], facts[id], id)
+            let left_id = id
+            if indexed(id) { left_id = 0 }
+            math(t_op, kind, left_id)
+            check_constant(t_op, kind, has_fact[id], facts[id], left_id)
         } else {
             expect("=")
             require_type(typed(1, kind), kind)
@@ -3508,10 +3710,6 @@ fn main() {
         id = id + 1
     }
     check_loans()
-    if input_fd != 0 { close_file(input_fd) }
-    if check_only {
-        if diagnostic_level >= 0 { print("{\"ok\":true}") } else { print("ok") }
-        return
-    }
-    finish()
+    if command_mode != 1 { finish() }
+    deliver()
 }

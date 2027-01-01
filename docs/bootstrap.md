@@ -23,6 +23,19 @@ Stage 0 contains the new emitter even when the previous release used different i
 
 Run `./plekc check FILE` for [diagnostics](diagnostics/README.md) without writing an executable. With no file or command, the compiler reads UTF-8 from stdin and buffers a complete static ELF image before writing it to stdout. Compile errors return status 1 and go to stderr. Keep binary output separate from diagnostics. One read/execute segment holds code and literals. Another read/write segment provides zero-initialized globals. The image is limited to 1 MiB and global storage to 256 MiB.
 
+## File commands
+
+```sh
+./plekc check examples/main.plek --format=json --diagnostics=D2
+./plekc build examples/main.plek -o build/answer
+./build/answer
+./plekc run examples/main.plek
+```
+
+All commands use the same front end. Use `-` for source on stdin. The driver accepts UTF-8 arguments of up to 4,096 bytes each. `check` validates the program and `build` requires an explicit output file. Use regular files in a trusted working directory. Before writing, `build` compares the device and inode of the source and an existing destination. It creates a new executable beside the destination and renames it into place after a successful write. A rejected program leaves the previous file intact.
+
+`run` creates a temporary executable in the current directory, passes through the standard streams, waits for the program, removes the temporary file and returns the program's exit status. The directory must be writable and allow execution. Pass up to 30 program arguments after `--`. An interrupted process can leave a temporary file with a `.plekc-` suffix and its process ID. Run only trusted code.
+
 ## Language support
 
 - Use one UTF-8 file with ASCII identifiers, newline-separated statements and `//` comments. Import `[standard]` or individual `<st-io>`, `<st-bool>` and `<st-string>` modules. The standalone compiler recognizes these directly.

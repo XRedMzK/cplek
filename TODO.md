@@ -24,8 +24,9 @@ Record a small example and its impact when a language feature makes the compiler
 - [x] **Bootstrapping new features.** Pin the native seed and [document the upgrade process](bootstrap/seed/README.md).
 - [ ] **Numeric context.** The standalone parser emits code as it parses. An untyped literal on the left of a comparison can require a later operand's type. A typed intermediate representation would avoid relying on lookahead and enable compile-time checks.
 - [x] **Unrelated statements changing a literal's type.** A local `let x = 256` could overflow just because the next statement was `return n` for a parameter of type `u8`. The native parser now looks ahead only across arithmetic and comparison operators.
-
 - [ ] **Argument parsing.** Comparing an option with `"--format=json"` currently takes a hand-written loop over `code_at`. Define value equality and splitting for `str` so CLI tools can share this logic.
+
+- [ ] **Error handling in file tools.** A failed `write_to` exits immediately. A recoverable write error would let the driver remove incomplete staging files and always return a structured report. A file metadata operation would also avoid opening the destination for reading just to compare its identity.
 
 ## Writing native tests
 

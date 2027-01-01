@@ -7,7 +7,7 @@ Use `check` to validate a source file. Each command below intentionally fails wi
 ./plekc --format=json --diagnostics=D2 < examples/overflow.plek
 ```
 
-The first command reports the source path. The second uses `<stdin>`. On success, `check` writes `ok` or `{"ok":true}` to stdout. Without a command or file, a successful compilation writes binary ELF to stdout, even with JSON diagnostics. Redirect it to a new file. Use `check` with no file to validate stdin.
+The first command reports the source path. The second uses `<stdin>`. On success, `check` or `build` writes `ok` or `{"ok":true}` to stdout. Without a command or file, a successful compilation writes binary ELF to stdout, even with JSON diagnostics. Redirect it to a new file. Use `check` with no file to validate stdin.
 
 The default format is English text. `--format=json` selects JSON and defaults to D1. Options accept either `=` or a space before the value, in either order. Invalid options return 2. Run `./plekc --help` for usage. The compiler currently reports the first error per invocation.
 
@@ -25,7 +25,23 @@ For [the overflowing addition](../../examples/overflow.plek), the operator is on
 
 Use a JSON reader that preserves integer digits. A product can exceed the target width. A conversion or out-of-range literal uses operator `=` and one operand. For a literal with more than 1,024 significant digits, the compiler preserves the exact result and emits `required_bits_omitted` in place of the expensive bit count. Zero divisors have no result or bit count. Folded subexpressions do not claim a single source declaration.
 
-For a duplicate name, `previous_declaration` identifies the original binding. For a D2 array or view index failure, `index`, `length` and `declaration` give the attempted index, visible length and original backing declaration. Empty slices have zero length. Runtime errors outside this path can still be code-only.
+## Runtime diagnostics
+
+`build` and `run` carry the selected format and level into generated arithmetic and array checks. For example, save this program as `sum.plek` and execute `./plekc run sum.plek --format=json --diagnostics=D2`.
+
+```c
+fn add(a: u8, b: u8) -> u8 {
+    return a + b
+}
+
+fn main() {
+    let total = add(250, 10)
+}
+```
+
+The check succeeds. Running the program reports E0201 at the plus sign in `add`. The two entries in `sources` now point to the parameters. D2 captures their original values once. The result and bit count are computed on the failing path. The program owns stdout, and `run` forwards its exit status.
+
+For a duplicate name, `previous_declaration` identifies the original binding. For a D2 array or view index failure, `index`, `length` and `declaration` give the attempted index, visible length and original backing declaration. Empty slices have zero length. Some other runtime failures, including stream and contract failures, still report plain text.
 
 ## Maintaining the examples
 
