@@ -53,11 +53,12 @@ make test
 - [Ввод с обработкой ошибок](docs/input.md) возвращает `i32 or ParseError`. Попробуйте `printf '1\nbad\n42\n' | ./plekc run examples/checked-input.plek`. После ошибочной строки программа прочитает число 42.
 - [Библиотека для работы с текстом](docs/text.md) читает строки, собирает текст и разбирает целые числа. Попробуйте `printf '42\n' | ./plekc run examples/input.plek`.
 - Пакеты [для работы с байтовыми строками](packages/text/) и [коллекциями](packages/collections/) подключаются через обычные импорты. Их примеры и контракты проверяет `make test-packages`.
+- [Форматирование](docs/format.md) проверяет шаблон и все аргументы до записи в буфер. Пример можно запустить командой `./plekc run examples/format.plek`, а тесты — `make test-format`.
 - [Вариативные вызовы System V](docs/ffi.md#variadic-imports) учитывают типы аргументов в каждом месте вызова. Пример с glibc можно запустить командой `./plekc run examples/ffi-variadic.plek`.
 - [Функции с переменным числом аргументов](docs/variadic.md) принимают отдельные значения или срез. Пример можно запустить командой `./plekc run examples/variadic.plek`.
 - [SIMD для скалярного произведения](docs/optimization.ru.md#скалярное-произведение) вычисляет параллельно четыре произведения `fp32` или два `fp64` и сохраняет порядок сложения. Запустите `make test-vector` для сравнения со скалярной реализацией и `./plekc run tools/vector-bench.plek` для замеров.
 - [Отчёт об оптимизациях](docs/optimization.ru.md#проверка-реализации) показывает исходное выражение, обоснование и байты машинного кода. Запустите `./plekc explain examples/divide-by-eight.plek --format=json`.
-- [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает модули `text`, `decimal`, `input`, `sort` и `vector` с эталонами.
+- [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает модули `text`, `decimal`, `input`, `sort`, `vector` и `format` с эталонами.
 - [Контракты функций](docs/contracts.md), [операции с файлами и процессами](docs/bootstrap.md#linux-file-and-process-operations) и [тесты на самом C|](tests/README.md).
 
 Ряд возможностей старых версий ещё предстоит перенести. [Примеры для переноса](docs/proposals/) и [заметки о разработке](TODO.md) отделены от исполняемых примеров.

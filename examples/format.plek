@@ -1,0 +1,15 @@
+#import from [standard] *
+#import from "../lib/format.plek" *
+
+fn main() {
+    let output: i32[64] = 0
+    switch format_into(mut output, "{{{} = {:04x}, ready = {}}}",
+        FormatValue.Text("λ"), FormatValue.Unsigned(42), FormatValue.Bool(true)) {
+        case Ok(n) { print(text_from(output[0..n])) }
+        case Err(e) {
+            print("format error at offset")
+            print(e.offset)
+            exit_process(1)
+        }
+    }
+}

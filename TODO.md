@@ -235,7 +235,9 @@ def process(data, limit=100, *, strict=True):
 
 - [x] **Native sorting library.** [Eight algorithms](docs/sort.md) handle mutable `i32` views. The [native tests](tests/sort_tests.plek) check permutations, stability, bounded recursion and scratch requirements.
 - [ ] **Sort typed data directly.** The keyed variants can reorder integer row indices. Sorting the actual records still needs a generic mutable view, a checked comparator and a policy for copying large values.
-- [ ] **Standard error output.** [number-sort](tools/number-sort.plek) needed its own decimal encoder and enum-to-string mapping for JSON on stderr. Add reusable checked output to an arbitrary descriptor.
+- [x] **Checked formatting.** [number-sort](tools/number-sort.plek) now uses [format_into](docs/format.md) for diagnostic messages. The module validates the whole call before modifying caller storage.
+- [ ] **Standard error output.** The sorting tool still maps each error name by hand and writes each ASCII scalar separately. Add reusable UTF-8 output to any descriptor, including short writes, and checked escaping for JSON strings.
+- [ ] **Formatting literals.** Writing `FormatValue.Signed(i64(line))` for every field adds noise. Check literal patterns and argument types at compile time, preserve their original positions in D2 and keep a recoverable path for runtime patterns. Reuse the decimal printer for floating-point fields.
 
 ## Writing the compiler
 

@@ -1,0 +1,180 @@
+[package format]
+#import from [standard] *
+
+union FormatValue { Text: str, Bool: bool, Signed: i64, Unsigned: u64 }
+enum FormatIssue { Syntax, Width, Missing, Extra, Type, Capacity }
+record FormatError {
+    kind: FormatIssue, offset: i32, argument: i32, required: i64, available: i32
+}
+
+private fn problem(kind: FormatIssue, offset: i32, argument: i32) -> FormatError {
+    return FormatError { kind: kind, offset: offset, argument: argument, required: -1, available: -1 }
+}
+
+// radix == 0 accepts any value. next is the first scalar after the field.
+private record Spec { next: i32, width: i32, zero: bool, radix: i32 }
+
+private fn field(pattern: str, start: i32, index: i32) -> Spec or FormatError {
+    let end = str_len(pattern)
+    let i = start + 1
+    if i == end { return Err(problem(FormatIssue.Syntax, start, index)) }
+    if code_at(pattern, i) == code_at("}", 0) {
+        return Ok(Spec { next: i + 1, width: 0, zero: false, radix: 0 })
+    }
+    if code_at(pattern, i) != code_at(":", 0) { return Err(problem(FormatIssue.Syntax, i, index)) }
+    i += 1
+    let zero = i < end && code_at(pattern, i) == 48
+    if zero { i += 1 }
+    let width = 0
+    while i < end {
+        let c = code_at(pattern, i)
+        if c < 48 || c > 57 { break }
+        let digit = c - 48
+        if width > (2147483647 - digit) / 10 {
+            return Err(problem(FormatIssue.Width, i, index))
+        }
+        width = width * 10 + digit
+        i += 1
+    }
+    if i == end { return Err(problem(FormatIssue.Syntax, start, index)) }
+    if zero && width == 0 { return Err(problem(FormatIssue.Width, start + 2, index)) }
+    let radix = 0
+    let mode = code_at(pattern, i)
+    if mode == code_at("d", 0) { radix = 10 }
+    if mode == code_at("x", 0) { radix = 16 }
+    if mode == code_at("b", 0) { radix = 2 }
+    if radix != 0 { i += 1 }
+    if i == end { return Err(problem(FormatIssue.Syntax, start, index)) }
+    if (radix == 0 && width == 0) || code_at(pattern, i) != code_at("}", 0) {
+        return Err(problem(FormatIssue.Syntax, i, index))
+    }
+    return Ok(Spec { next: i + 1, width: width, zero: zero, radix: radix })
+}
+
+// Compute the field length in both passes. Only the second pass emits padding.
+private fn emit(out: mut view i32, write: bool, pos: i32, spec: Spec, item: FormatValue,
+                start: i32, index: i32) -> i32 or FormatError {
+    let numeric = false
+    let negative = false
+    let magnitude: u64 = 0
+    let text = ""
+    switch item {
+        case FormatValue.Text(s) { text = s }
+        case FormatValue.Bool(b) {
+            if b { text = "true" } else { text = "false" }
+        }
+        case FormatValue.Signed(n) {
+            numeric = true
+            negative = n < 0
+            if negative {
+                // -INT64_MIN would overflow in signed arithmetic.
+                let less = -(n + 1)
+                magnitude = u64(less) + 1
+            } else { magnitude = u64(n) }
+        }
+        case FormatValue.Unsigned(n) {
+            numeric = true
+            magnitude = n
+        }
+    }
+    let digits: i32[64] = 0
+    let count = str_len(text)
+    if numeric {
+        let base: u64 = 10
+        if spec.radix != 0 { base = u64(spec.radix) }
+        while true {
+            digits[count] = code_at("0123456789abcdef", i32(magnitude % base))
+            count += 1
+            magnitude /= base
+            if magnitude == 0 { break }
+        }
+    } else {
+        if spec.zero || spec.radix != 0 { return Err(problem(FormatIssue.Type, start, index)) }
+    }
+    let used = count
+    if negative { used += 1 }
+    let padding = 0
+    if spec.width > used { padding = spec.width - used }
+    if write {
+        let cursor = pos
+        if !spec.zero {
+            for j in 0..padding {
+                out[cursor] = 32
+                cursor += 1
+            }
+        }
+        if negative {
+            out[cursor] = 45
+            cursor += 1
+        }
+        if spec.zero {
+            for j in 0..padding {
+                out[cursor] = 48
+                cursor += 1
+            }
+        }
+        for j in 0..count {
+            if numeric { out[cursor + j] = digits[count - 1 - j] } else { out[cursor + j] = code_at(text, j) }
+        }
+    }
+    return Ok(used + padding)
+}
+
+private fn render(out: mut view i32, write: bool, pattern: str, args: view FormatValue) -> i64 or FormatError {
+    let end = str_len(pattern)
+    let i = 0
+    let index = 0
+    let used: i64 = 0
+    while i < end {
+        let c = code_at(pattern, i)
+        if c == code_at("{", 0) || c == code_at("}", 0) {
+            if i + 1 < end && code_at(pattern, i + 1) == c {
+                i += 1
+            } else {
+                if c == code_at("}", 0) { return Err(problem(FormatIssue.Syntax, i, -1)) }
+                switch field(pattern, i, index) {
+                    case Err(e) { return Err(e) }
+                    case Ok(spec) {
+                        if index == len(args) { return Err(problem(FormatIssue.Missing, i, index)) }
+                        let pos = 0
+                        if write { pos = i32(used) }
+                        switch emit(mut out, write, pos, spec, args[index], i, index) {
+                            case Err(e) { return Err(e) }
+                            case Ok(n) { used += i64(n) }
+                        }
+                        i = spec.next
+                        index += 1
+                    }
+                }
+                continue
+            }
+        }
+        if write { out[i32(used)] = c }
+        used += 1
+        i += 1
+    }
+    if index != len(args) { return Err(problem(FormatIssue.Extra, end, index)) }
+    return Ok(used)
+}
+
+// At most str_len(pattern) fields can each occupy at most 2^31 - 1 scalars.
+fn format_length(pattern: str, args: ...FormatValue) -> i64 or FormatError {
+    let empty: i32[1] = 0
+    return render(mut empty[0..0], false, pattern, args)
+}
+
+fn format_into(out: mut view i32, pattern: str, args: ...FormatValue) -> i32 or FormatError {
+    switch format_length(pattern, ...args) {
+        case Err(e) { return Err(e) }
+        case Ok(n) {
+            if n > i64(len(out)) {
+                return Err(FormatError { kind: FormatIssue.Capacity, offset: str_len(pattern),
+                    argument: -1, required: n, available: len(out) })
+            }
+        }
+    }
+    switch render(mut out, true, pattern, args) {
+        case Err(e) { return Err(e) }
+        case Ok(n) { return Ok(i32(n)) }
+    }
+}
