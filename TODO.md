@@ -239,6 +239,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Inspectable optimizations.** [`plekc explain`](docs/optimization.md) reports applied shifts and elided bounds checks with proof conditions and ELF offsets.
+- [ ] **Report storage.** Optimization records need space only for `explain`. A growable array of records owned by a compiler session would avoid a fixed global capacity and keep the normal build independent of the report size.
+
 - [x] **Concurrent process tests.** [Four workers](examples/workers.plek) share aligned storage. Tests check retry behavior, release/acquire publication and the byte left after an overflowing update.
 - [ ] **Worker lifetimes.** In `examples/workers.plek` the parent must remember every PID and clean up on partial failure. Design a scoped task group with checked completion, a bounded wait instead of a polling loop, and distinct exit, signal and system error results.
 - [ ] **Native threads.** Before allowing parallel access to a single address space, isolate stack budgets, call depth, diagnostics and runtime scratch storage per thread. Check which values can cross a thread boundary and prevent a borrowed buffer from expiring before its last user joins.
