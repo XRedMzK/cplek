@@ -137,6 +137,47 @@ class CompilerTests(unittest.TestCase):
         self.assertEqual((d2["result"], d2["max"], d2["required_bits"]), (260, 255, 9))
         self.assertTrue(d2["write_blocked"])
 
+    def test_static_and_runtime_overflow_agree(self):
+        self.source("""
+            fn main() {
+                let a: u8 = 250
+                let b: u8 = 10
+                let sum: u8 = a + b
+            }
+        """)
+        static = self.failure()
+        self.source("""
+            fn add(x: u8, y: u8) -> u8 {
+                return x + y
+            }
+            fn main() {
+                let sum: u8 = add(250, 10)
+            }
+        """)
+        self.invoke("check")
+        runtime = self.failure("run")
+
+        expected = {
+            "code": "E0201", "error": "INTEGER_OVERFLOW", "target": "u8",
+            "operator": "+", "operands": [250, 10], "min": 0, "max": 255,
+            "result": 260, "required_bits": 9,
+        }
+        for phase, report, position, declarations in [
+            ("static", static, (4, 21), [("a", 2, 9), ("b", 3, 9)]),
+            ("runtime", runtime, (2, 14), [("x", 1, 8), ("y", 1, 15)]),
+        ]:
+            with self.subTest(phase=phase):
+                self.assertEqual({key: report[key] for key in expected}, expected)
+                self.assertIs(report["write_blocked"], True)
+                self.assertEqual(report["file"], str(self.file))
+                self.assertEqual((report["line"], report["column"]), position)
+                self.assertEqual(len(report["sources"]), 2)
+                for i, source in enumerate(report["sources"]):
+                    self.assertEqual((source["operand"], source["type"], source["file"]),
+                                     (i, "u8", str(self.file)))
+                    self.assertEqual((source["name"], source["line"], source["column"]),
+                                     declarations[i])
+
     def test_dynamic_guards(self):
         for expr, a, b, code in [
             ("x + y", 250, 10, "E0201"), ("x - y", 0, 1, "E0201"),
