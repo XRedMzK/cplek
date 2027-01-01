@@ -2774,6 +2774,7 @@ fn bind(t: i32, kind: i32) -> i32 {
     symbols = symbols + 1
     hidden[symbols] = 0
     unhandled[symbols] = false
+    observable[symbols] = false
     fixed[symbols] = 0
     pointed[symbols] = 0
     addressed[symbols] = 0
@@ -4239,15 +4240,18 @@ fn indexed(id: i32) -> bool {
 // allocate global storage and emit initializers in declaration order.
 fn global_binding() {
     let immutable = eat("const")
+    let qualified = volatile_qualifier(immutable)
     let t = identifier()
     expect(":")
     let kind = layout_type()
+    if qualified { volatile_type(t, kind) }
     if kind > record_base {
         record_binding(t, kind, immutable, true)
         end_line()
         return
     }
     let id = bind(t, kind)
+    observable[id] = qualified
     if immutable { fixed[id] = 1 }
     let size = 4
     if wide(kind) || kind == 13 || function_kind(kind) { size = 8 }
@@ -5442,6 +5446,8 @@ fn memory_name(t: i32) -> i32 {
     if matches(t, "realloc") { return 29 }
     if matches(t, "alignof") { return 30 }
     if matches(t, "offsetof") { return 31 }
+    if matches(t, "volatile_load") { return 40 }
+    if matches(t, "volatile_store") { return 41 }
     return 0
 }
 
@@ -5815,7 +5821,81 @@ fn release_scope(outer: i32) {
     }
 }
 
+// A named volatile object stays observable for its entire lifetime.
+// A single explicit access can also target ordinary scalar storage.
+var observable: bool[4097] = false
+
+fn observable_error(t: i32, reason: str) {
+    problem(t, "E0141", "INVALID_VOLATILE", reason)
+}
+
+fn volatile_qualifier(immutable: bool) -> bool {
+    // Keep an existing variable named volatile valid.
+    if !at("volatile") || pos == tokens || !letter(source[first[pos + 1]]) { return false }
+    if immutable || matches(pos + 1, "const") { observable_error(pos, "volatile storage cannot be const") }
+    pos += 1
+    return true
+}
+
+fn volatile_type(t: i32, kind: i32) {
+    if !integer(kind) && !floating(kind) && kind != 2 {
+        observable_error(t, "volatile access requires an integer, float or bool")
+    }
+}
+
+// Evaluate one address exactly once and keep it on the machine stack
+// across any value expression. The corresponding loan protects the owner
+// from free/realloc until the access is complete. Always check element zero
+// when a pointer or a possibly empty view supplies the address.
+fn memory_operand(writing: bool) -> i32 {
+    let taking = eat("&")
+    if eat("mut") != writing { pointer_error(pos, "use mut exactly for writable memory operands") }
+    let site = identifier()
+    let id = lookup(site)
+    let mode = 1
+    if writing { mode = 2 }
+    if lengths[id] <= -2 { need_unsafe(site) }
+    let kind = types[id]
+    if taking {
+        if lengths[id] == -1 && !at("[") { checked_index(site, id, true) }
+        kind = take_address(site, id, mode, true)
+        ins("58") // discard the descriptor metadata, retain its address
+        if diagnostic_level >= 2 { ins("4883c410") } else { ins("4883c408") }
+    } else {
+        if lengths[id] > -2 { pointer_error(site, "pass a pointer or take an address with &") }
+        pointer_permission(site, id, mode)
+        check_owner(id, site, false, true)
+        checked_index(site, id, true)
+        buffer_base(id)
+    }
+    ins("50")
+    borrow_argument(site, id, mode, 0)
+    return kind
+}
+
+fn volatile_call(op: i32, t: i32) -> i32 {
+    let writing = op == 41
+    let saved = loans
+    let kind = memory_operand(writing)
+    volatile_type(t, kind)
+    if writing {
+        expect(",")
+        let start = pos
+        require_at(start, typed(1, kind), kind)
+    }
+    expect(")")
+    loans = saved
+    ins("5a") // pop rdx
+    memory_op(kind, writing)
+    byte(2) // one width-specific access through [rdx]
+    known = 0
+    operand_id = 0
+    if writing { return 0 }
+    return kind
+}
+
 fn memory_call(kind: i32, t: i32) -> i32 {
+    if kind == 40 || kind == 41 { return volatile_call(kind, t) }
     if kind == 29 {
         resize_owner(t)
         return 2
@@ -5894,7 +5974,8 @@ fn borrow_argument(t: i32, id: i32, mode: i32, target: i32) {
 
 // Evaluate the index exactly once. An address into a table carries its
 // remaining length. Selecting a field narrows the address to one element.
-fn take_address(t: i32, id: i32, mode: i32) -> i32 {
+fn take_address(t: i32, id: i32, mode: i32, direct: bool) -> i32 {
+    if observable[id] && !direct { observable_error(t, "an ordinary pointer cannot preserve volatile access") }
     pointer_permission(t, id, mode)
     check_owner(id, t, false, true)
     if lengths[id] == 0 && mode == 2 {
@@ -5963,7 +6044,7 @@ fn pointer_binding(t: i32, wanted: i32, readonly: bool) {
     let source_id = lookup(site)
     let mode = 2
     if readonly || (wanted == 0 && fixed[source_id] != 0) { mode = 1 }
-    let kind = take_address(site, source_id, mode)
+    let kind = take_address(site, source_id, mode, false)
     if wanted != 0 { require_at(site, kind, wanted) }
     let root = pointer_origin(source_id)
     global_use(site, root, mode)
@@ -5981,7 +6062,7 @@ fn pointer_argument(target: i32, mode: i32, wanted: i32) {
     let site = identifier()
     let id = lookup(site)
     if taking {
-        require_at(site, take_address(site, id, mode), wanted)
+        require_at(site, take_address(site, id, mode, false), wanted)
     } else {
         if lengths[id] > -2 { pointer_error(site, "pass a pointer or take an address with &") }
         pointer_permission(site, id, mode)
@@ -6095,6 +6176,7 @@ fn view_argument(target: i32, mode: i32, wanted: i32) {
     }
     let t = identifier()
     let id = lookup(t)
+    if observable[id] { observable_error(t, "an ordinary view cannot preserve volatile access") }
     if lengths[id] == 0 { invalid_view(t, "expected an array or view") }
     if types[id] != wanted {
         report(t, "E0122", "INVALID_VIEW", "view element types do not match", type_name(wanted), type_name(types[id]))
@@ -6197,7 +6279,7 @@ fn call(t: i32) -> i32 {
     let kind = builtin(t)
     if layout_query(kind) { return layout_value(kind) }
     if kind == 32 { return variant_test(t) }
-    if kind >= 33 { return float_intrinsic(t, kind) }
+    if kind >= 33 && kind <= 39 { return float_intrinsic(t, kind) }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
     if kind >= 24 { return memory_call(kind, t) }
     if kind != 0 { return builtin_call(kind, t) }
@@ -6665,7 +6747,7 @@ fn zero_error(t: i32) {
 }
 
 fn remember(id: i32) {
-    if lengths[id] != 0 || addressed[id] != 0 { return }
+    if lengths[id] != 0 || addressed[id] != 0 || observable[id] { return }
     if id <= globals { return }
     facts[id] = fact
     has_fact[id] = known
@@ -7290,10 +7372,12 @@ fn expression(min_order: i32) -> i32 { return typed(min_order, 0) }
 
 fn local_binding() {
     let immutable = eat("const")
+    let qualified = volatile_qualifier(immutable)
     let t = identifier()
     let annotation = 0
     if eat(":") {
         if pointer_type() {
+            if qualified { observable_error(t, "a pointer descriptor cannot be volatile") }
             pos += 2
             let readonly = eat("const")
             annotation = layout_type()
@@ -7306,6 +7390,7 @@ fn local_binding() {
             return
         }
         annotation = layout_type()
+        if qualified && at("or") { observable_error(t, "a checked result cannot be volatile") }
         if eat("or") {
             let failure = layout_type()
             expect("=")
@@ -7318,6 +7403,7 @@ fn local_binding() {
             return
         }
     }
+    if qualified { volatile_type(t, annotation) }
     if annotation == 0 && at("=") && pos < tokens && matches(pos + 1, "&") && bodies[find(pos + 2)] == 0 {
         pos += 1
         pointer_binding(t, 0, immutable)
@@ -7337,6 +7423,7 @@ fn local_binding() {
         let location = reserve_aligned(cells, alignment)
         if function_kind(annotation) { function_fill(annotation, location, n) }
         let buffer = bind(t, annotation)
+        observable[buffer] = qualified
         if immutable { fixed[buffer] = 1 }
         lengths[buffer] = n
         // Keep the frame aligned. Initialize on every execution, including
@@ -7369,6 +7456,7 @@ fn local_binding() {
         return
     }
     let id = bind(t, kind)
+    observable[id] = qualified
     if immutable { fixed[id] = 1 }
     if kind > record_base {
         locations[id] = local_copy(kind)

@@ -62,6 +62,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - [Bitwise operators](docs/integers.md#bitwise-operations) keep the declared width. Try `./plekc run examples/bits.plek` for RGB channels and flags. Invalid shifts report E0213 with the count and allowed range at D2.
 - [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, [`do`/`while`](examples/do-while.plek), `break`, `continue` and explicit mutation. An [exhaustive switch](examples/switch.plek) lists missing cases at compile time.
 - [Typed pointers](docs/memory.md) borrow storage and retain its bounds. Try `./plekc run examples/pointers.plek` to swap a scalar and an array element.
+- [Volatile accesses](docs/memory.md#volatile-access) preserve each evaluated read or write at its declared width. See the [example](examples/volatile.plek).
 - [Heap storage](docs/memory.md#owning-a-heap-buffer) uses typed owners with automatic cleanup on scope exit and explicit early release. Try `./plekc run examples/heap.plek` or [grow a buffer as input arrives](examples/grow.plek).
 - [Source modules](docs/modules.md) import functions, records, enums, unions and global bindings with `#import from "math/summary.plek" *`. Try `./plekc run examples/modules/main.plek`.
 - [Enums](docs/enums.md) give each state a name and a checked `i32` code. Run `./plekc run examples/enums.plek` or inspect the codes with `./plekc api examples/enums.plek`.

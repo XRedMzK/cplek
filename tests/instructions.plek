@@ -1,0 +1,31 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+
+// Build one small, static fixture. Keep each search anchored to the
+// address or operand setup as well as the actual load/store instruction.
+fn inspect_image(source: str) {
+    save("instructions.plek", source)
+    argument("./stage3")
+    child("instructions.plek", "image", true, 0)
+    expect_file("err", "")
+    load("image")
+    check(size > 176 && little(24) == 4194304 + 176 && little(96) == size, "static test image")
+}
+
+fn instruction_count(hex: str, amount: i32) {
+    length = 0
+    check(str_len(hex) > 0 && str_len(hex) % 2 == 0, "complete instruction bytes")
+    for i in 0..str_len(hex) / 2 {
+        let hi = hex_digit(code_at(hex, 2 * i))
+        let lo = hex_digit(code_at(hex, 2 * i + 1))
+        check(hi >= 0 && lo >= 0, "hexadecimal instruction bytes")
+        push(16 * hi + lo)
+    }
+    let found = 0
+    for i in 176..size {
+        if match_bytes(i) { found += 1 }
+    }
+    check(found == amount, hex)
+}

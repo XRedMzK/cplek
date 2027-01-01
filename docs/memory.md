@@ -108,3 +108,25 @@ The program prints the byte count `5` and the LF count `1`. Its initial capacity
 Use the same element sizes and initializer rules as `malloc`. For `realloc(mut rows, bytes, rows[0])`, the size and fill are evaluated once, in order, and the compiler copies the record before the mapping can move. A bad byte count produces E0210. A live borrow, an outstanding assignment to the same buffer or a nested resize of that buffer produces E0123. A read-only pointer and a borrowed parameter cannot resize storage.
 
 Linux [`mremap`](https://man7.org/linux/man-pages/man2/mremap.2.html) may move a mapping during growth. The compiler updates the owner after success. The [resize tests](../tests/programs/resize.plek) exercise records, strings, numbers, shrink and regrowth. The [memory-limit suite](../tests/small-heap.plek) compares every visible element with a fixed array through a deterministic sequence of capacity changes.
+
+## Volatile access
+
+Mark a binding `volatile` when every evaluated read and write of that object must remain observable. Use an explicit scalar type or a fixed array of integers, `bool`, `fp32` or `fp64`. The qualifier follows `var` or `let`. Its use is contextual, so an ordinary variable named `volatile` still works.
+
+```c
+var volatile status: u32 = 0
+
+fn sample() -> u32 {
+    let previous = status
+    status += 1
+    return previous
+}
+```
+
+Calling `sample` performs two loads and one store if the addition succeeds. Overflow prevents the store. A compound assignment evaluates its destination index once. A skipped short-circuit operand performs no access. Each evaluated scalar access uses one operation of the declared width. Initializing storage before its lifetime begins is separate. Checked arithmetic, bounds and scalar types have their usual meaning. Volatile reads cannot establish a compile-time constant. The compiler rejects `const volatile` and attempts to drop the qualifier by creating an ordinary pointer or view (E0141).
+
+For individual accesses to existing storage, import `<st-memory>`. Use `volatile_load(&item)` and `volatile_store(&mut item, value)`. An item can be a scalar, a record field, or an indexed element. An entire array or view denotes element zero. An empty view fails with E0204. Stored pointers use `unsafe { volatile_store(mut p, value) }` and `unsafe { let x = volatile_load(p) }`. Usual owner, lifetime, access mode and index checks apply. The address is evaluated before the value and the owner stays borrowed through the operation.
+
+These operations preserve the order and count of volatile accesses within one execution thread. They provide no synchronization or mutual exclusion. See [the distinction between volatile and atomic access](https://llvm.org/docs/LangRef.html#volatile-memory-accesses). The current implementation operates on ordinary typed memory and exposes no arbitrary physical addresses.
+
+Run [the example](../examples/volatile.plek) with `./plekc run examples/volatile.plek`. The [native tests](../tests/volatile_tests.plek) inspect emitted bytes for repeated loads and stores, signed extension and access widths.

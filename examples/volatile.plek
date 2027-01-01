@@ -1,0 +1,20 @@
+#import from [standard] *
+#import from <st-memory> *
+
+var volatile status: u32 = 0
+
+record Sample repr(C) { tag: u8, value: i16 }
+
+fn main() {
+    status = 1
+    let before = status
+    status += 1
+    let after = status
+    print(before)
+    print(after)
+
+    let sample = Sample { tag: 7, value: 0 }
+    volatile_store(&mut sample.value, -1234)
+    print(volatile_load(&sample.value))
+    print(sample.tag)
+}
