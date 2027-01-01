@@ -1,0 +1,24 @@
+// Both runners call this function. Their adapters verify the exit status,
+// empty output and error code with the appropriate front end.
+fn rejected_programs() {
+    begin("compile-time arithmetic errors including dead code")
+    must_reject("#import from [standard] *\nfn main() { if false { let x: i32 = 1 / 0 }\nprint(1) }", "E0202")
+    must_reject("#import from [standard] *\nfn main() { while false { let x = 1 % 0 } }", "E0202")
+    must_reject("fn f(n:i32) -> i32 { return n / (3 - 3) }\nfn main() {}", "E0202")
+    must_reject("fn f(n:i32) { n %= 0 }\nfn main() {}", "E0202")
+    must_reject("fn main() { let x = 2\nx -= 2\nlet y = 4 / x }", "E0202")
+    must_reject("var const z:i32 = 0\nfn main() { let x = 1 / z }", "E0202")
+    must_reject("fn main() { let x = -2147483648 / -1 }", "E0201")
+    must_reject("fn main() { let x = 0 - -2147483648 }", "E0201")
+    must_reject("fn main() { let x = -2147483648 * -2147483648 }", "E0201")
+    must_reject("fn main() { let x = 2147483647 + 1 }", "E0201")
+    must_reject("fn main() { let x = -2147483648 - 1 }", "E0201")
+    must_reject("fn main() { let x: u32 = 4294967295\nx += 1 }", "E0201")
+    must_reject("fn main() { let x: u32 = 0\nx -= 1 }", "E0201")
+    must_reject("fn main() { let x: u32 = 65536\nx *= 65536 }", "E0201")
+    must_reject("fn main() { let x: u32 = 4294967295 / 2\nx += 2147483649 }", "E0201")
+    must_reject("fn main() { let x: u32 = 4294967295 % 4294967295\nx = 1 / x }", "E0202")
+    must_reject("fn main() { let x: u8 = 255\nx += 1 }", "E0201")
+    must_reject("fn main() { let x: i8 = -128\nx /= -1 }", "E0201")
+    must_reject("fn main() { let x = 256\nlet n = u8(x) }", "E0201")
+}

@@ -12,6 +12,12 @@ fn invoke(cmd: str) { cli(cmd, program_path) }
 
 fn source(text: str) { save(program_path, text) }
 
+fn must_reject(text: str, code: str) {
+    source(text)
+    diagnostic("check", program_path, "D0", "")
+    expect("code", code)
+}
+
 fn success() {
     run("empty", 0)
     expect_file("err", "")

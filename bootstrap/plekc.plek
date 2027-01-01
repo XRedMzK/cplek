@@ -21,6 +21,11 @@ var unsigned_printer: i32 = 0
 var predicate: i32 = 0
 var post: i32 = 0
 var fixed: i32[4097] = 0
+// Integer facts for the current expression and each live binding.
+var known: i32 = 0
+var fact: i32 = 0
+var has_fact: i32[4097] = 0
+var facts: i32[4097] = 0
 var depth: i32 = 0
 
 // Each symbol has a name token, type, optional buffer length and an address.
@@ -880,6 +885,8 @@ fn bind(t: i32, kind: i32) -> i32 {
     if symbols >= 4096 { fail("symbol limit") }
     symbols = symbols + 1
     fixed[symbols] = 0
+    has_fact[symbols] = 0
+    lengths[symbols] = 0
     names[symbols] = t
     types[symbols] = kind
     return symbols
@@ -1077,7 +1084,12 @@ fn global_binding() {
         expect("0")
     } else {
         if integer(kind) {
-            constant(literal(kind, eat("-")))
+            let initial = literal(kind, eat("-"))
+            constant(initial)
+            if immutable {
+                has_fact[id] = 1
+                facts[id] = initial
+            }
         } else {
             if kind == 2 {
                 if eat("true") { constant(1) } else {
@@ -1246,6 +1258,20 @@ fn call(t: i32) -> i32 {
         let value = typed(1, cast)
         if integer(value) == false { fail("invalid conversion") }
         expect(")")
+        if known != 0 {
+            if cast != value {
+                if value == 4 {
+                    if fact < 0 { bad_range(t) }
+                }
+                if cast == 4 {
+                    if fact < 0 { bad_range(t) }
+                }
+                if cast > 4 {
+                    if fact < minimum(cast) { bad_range(t) }
+                    if fact > maximum(cast) { bad_range(t) }
+                }
+            }
+        }
         check_width(cast, value)
         return cast
     }
@@ -1298,6 +1324,8 @@ fn number_hint(hint: i32) -> i32 {
 }
 
 fn primary(hint: i32) -> i32 {
+    known = 0
+    let op = pos
     if eat("!") {
         need_bool()
         enter()
@@ -1314,13 +1342,16 @@ fn primary(hint: i32) -> i32 {
     if eat("-") {
         if digit(source[first[pos]]) {
             let kind = number_hint(hint)
-            constant(literal(kind, true))
+            fact = literal(kind, true)
+            known = 1
+            constant(fact)
             return kind
         }
         enter()
         let kind = primary(hint)
         depth = depth - 1
         if integer(kind) == false { fail("expected integer") }
+        check_constant(op, kind, 1, 0)
         ins("f7d8")
         if kind == 4 { guard(130, overflow) } else { guard(128, overflow) }
         if kind > 4 { check_width(kind, 1) }
@@ -1330,7 +1361,9 @@ fn primary(hint: i32) -> i32 {
     let c = source[first[pos]]
     if digit(c) {
         let kind = number_hint(hint)
-        constant(literal(kind, false))
+        fact = literal(kind, false)
+        known = 1
+        constant(fact)
         return kind
     }
     if quote(c) {
@@ -1352,7 +1385,11 @@ fn primary(hint: i32) -> i32 {
     }
     if letter(c) == false { fail("expected expression") }
     pos = pos + 1
-    if eat("(") { return call(t) }
+    if eat("(") {
+        let kind = call(t)
+        if number_type(t) == 0 { known = 0 }
+        return kind
+    }
     if predicate == 2 {
         if matches(t, "result") {
             ins("8b45f8")
@@ -1365,6 +1402,9 @@ fn primary(hint: i32) -> i32 {
         if id > globals + arity[current] { fail("local in contract") }
     }
     subscript(id)
+    known = has_fact[id]
+    fact = facts[id]
+    if predicate == 2 { known = 0 }
     if predicate == 2 {
         ins("8b85")
         word(16 + 8 * (globals + arity[current] - id))
@@ -1411,6 +1451,175 @@ fn unsigned_comparison(t: i32) -> i32 {
 fn math_op(t: i32, op: str, assignment: str) -> bool {
     if matches(t, op) { return true }
     return matches(t, assignment)
+}
+
+// Evaluate known integer expressions without ever overflowing the i32 seed.
+// A u32 uses its signed bit pattern, just like unsigned_number().
+fn bad_range(t: i32) {
+    pos = t
+    fail("E0201 INTEGER_OVERFLOW")
+}
+
+fn half_unsigned(a: i32) -> i32 {
+    if a >= 0 { return a / 2 }
+    return (a - -2147483648) / 2 + 1073741824
+}
+
+fn add_unsigned(t: i32, a: i32, b: i32) -> i32 {
+    if a < 0 {
+        if b < 0 { bad_range(t) }
+        if a >= -b { bad_range(t) }
+        return a + b
+    }
+    if b < 0 { return add_unsigned(t, b, a) }
+    if a > 2147483647 - b {
+        return -2147483648 + (a - (2147483647 - b) - 1)
+    }
+    return a + b
+}
+
+fn subtract_unsigned(t: i32, a: i32, b: i32) -> i32 {
+    if a < 0 {
+        if b >= 0 {
+            let low = a - -2147483648
+            if low < b { return 2147483647 - (b - low - 1) }
+            return a - b
+        }
+    } else {
+        if b < 0 { bad_range(t) }
+    }
+    if a < b { bad_range(t) }
+    return a - b
+}
+
+fn multiply_unsigned(t: i32, a: i32, b: i32) -> i32 {
+    let v = 0
+    while b != 0 {
+        if b % 2 != 0 { v = add_unsigned(t, v, a) }
+        b = half_unsigned(b)
+        if b != 0 { a = add_unsigned(t, a, a) }
+    }
+    return v
+}
+
+fn divide_unsigned(a: i32, b: i32, rem: bool) -> i32 {
+    if b < 0 {
+        if a < 0 {
+            if a >= b {
+                if rem { return a - b }
+                return 1
+            }
+        }
+        if rem { return a }
+        return 0
+    }
+    if b == 1 {
+        if rem { return 0 }
+        return a
+    }
+    // Divide the high 31 bits, then bring down the low bit.
+    let top = half_unsigned(a)
+    let q = top / b * 2
+    let r = top % b
+    if r >= b - r {
+        r = r - (b - r)
+        q = q + 1
+    } else {
+        r = r + r
+    }
+    if a % 2 != 0 {
+        if r == b - 1 {
+            r = 0
+            q = q + 1
+        } else {
+            r = r + 1
+        }
+    }
+    if rem { return r }
+    return q
+}
+
+fn signed_product(t: i32, a: i32, b: i32) -> i32 {
+    if a == 0 { return 0 }
+    if a == -1 {
+        if b == -2147483648 { bad_range(t) }
+        return -b
+    }
+    if a > 0 {
+        if b > 2147483647 / a { bad_range(t) }
+        if b < -2147483648 / a { bad_range(t) }
+    } else {
+        if b < 2147483647 / a { bad_range(t) }
+        if b > -2147483648 / a { bad_range(t) }
+    }
+    return a * b
+}
+
+fn folded(t: i32, kind: i32, a: i32, b: i32) -> i32 {
+    if math_op(t, "+", "+=") {
+        if kind == 4 { return add_unsigned(t, a, b) }
+        if b > 0 {
+            if a > 2147483647 - b { bad_range(t) }
+        } else {
+            if a < -2147483648 - b { bad_range(t) }
+        }
+        return a + b
+    }
+    if math_op(t, "-", "-=") {
+        if kind == 4 { return subtract_unsigned(t, a, b) }
+        if b > 0 {
+            if a < -2147483648 + b { bad_range(t) }
+        } else {
+            if a > 2147483647 + b { bad_range(t) }
+        }
+        return a - b
+    }
+    if math_op(t, "*", "*=") {
+        if kind == 4 { return multiply_unsigned(t, a, b) }
+        return signed_product(t, a, b)
+    }
+    let rem = math_op(t, "%", "%=")
+    if kind == 4 { return divide_unsigned(a, b, rem) }
+    if rem { return a % b }
+    if a == -2147483648 {
+        if b == -1 { bad_range(t) }
+    }
+    return a / b
+}
+
+fn check_constant(t: i32, kind: i32, left_known: i32, a: i32) {
+    if known == 0 { return }
+    if fact == 0 {
+        if math_op(t, "/", "/=") { zero_error(t) }
+        if math_op(t, "%", "%=") { zero_error(t) }
+    }
+    known = left_known
+    if known == 0 { return }
+    fact = folded(t, kind, a, fact)
+    if kind > 4 {
+        if fact < minimum(kind) { bad_range(t) }
+        if fact > maximum(kind) { bad_range(t) }
+    }
+}
+
+fn zero_error(t: i32) {
+    pos = t
+    fail("E0202 DIVISION_BY_ZERO")
+}
+
+fn remember(id: i32) {
+    if lengths[id] != 0 { return }
+    if id <= globals { return }
+    facts[id] = fact
+    has_fact[id] = known
+}
+
+fn forget_mutable() {
+    let id = globals + 1
+    while id <= symbols {
+        if fixed[id] == 0 { has_fact[id] = 0 }
+        id = id + 1
+    }
 }
 
 fn math(t: i32, kind: i32) {
@@ -1475,10 +1684,18 @@ fn typed(min_order: i32, hint: i32) -> i32 {
             let skip = hole()
             require_type(typed(order + 1, 0), 2)
             resolve(skip)
+            known = 0
         } else {
+            let left_known = known
+            let a = fact
             ins("50")
             require_type(typed(order + 1, kind), kind)
             kind = binary(t, order, kind)
+            if order > 4 {
+                check_constant(t, kind, left_known, a)
+            } else {
+                known = 0
+            }
         }
         order = precedence()
     }
@@ -1498,6 +1715,7 @@ fn local_binding() {
     if kind == 0 { fail("initializer has no value") }
     if annotation != 0 { require_type(kind, annotation) }
     let id = bind(t, kind)
+    remember(id)
     if immutable { fixed[id] = 1 }
     frame = frame + 8
     locations[id] = -frame
@@ -1532,10 +1750,12 @@ fn assign_or_call() {
             require_type(typed(1, types[id]), types[id])
             ins("89c158")
             math(t_op, types[id])
+            check_constant(t_op, types[id], has_fact[id], facts[id])
         } else {
             expect("=")
             require_type(typed(1, types[id]), types[id])
         }
+        remember(id)
         if lengths[id] != 0 { ins("59") }
         access(id, true)
     }
@@ -1544,11 +1764,13 @@ fn assign_or_call() {
 // A block returns true only if all paths execute a return. Names leave
 // scope at the closing brace. Frame slots remain reserved for the function.
 fn control(loop: bool) -> bool {
+    if loop { forget_mutable() }
     let start = pc
     require_type(expression(1), 2)
     ins("85c00f84")
     let no = hole()
     let yes_returns = block()
+    forget_mutable()
     if loop {
         jump(233, start)
     } else {
@@ -1557,6 +1779,7 @@ fn control(loop: bool) -> bool {
             let end = hole()
             resolve(no)
             let no_returns = block()
+            forget_mutable()
             resolve(end)
             if yes_returns { return no_returns }
             return false

@@ -12,7 +12,7 @@ plekc: $(SOURCES) $(HEADERS)
 
 test: test-native test-full
 
-FULL_SUITE = tests/support.plek tests/json.plek tests/schema.plek tests/compiler.plek \
+FULL_SUITE = tests/support.plek tests/rejections.plek tests/json.plek tests/schema.plek tests/compiler.plek \
              tests/arithmetic.plek tests/contracts.plek tests/backend.plek tests/diagnostics.plek
 
 test-full update-diagnostics: plekc bootstrap
@@ -32,7 +32,7 @@ test-full update-diagnostics: plekc bootstrap
 # Concatenate test helpers and the selected entry point. Assertions and
 # subprocess management run in the compiled C Plek executable.
 test-native: bootstrap
-	cat tests/support.plek tests/native.plek > build/test-native.plek
+	cat tests/support.plek tests/rejections.plek tests/native.plek > build/test-native.plek
 	PATH=/nonexistent ./build/plekc-native < build/test-native.plek > build/test-native.tmp
 	chmod +x build/test-native.tmp
 	mv build/test-native.tmp build/test-native
