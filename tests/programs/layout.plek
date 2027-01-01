@@ -1,0 +1,94 @@
+#import from [standard] *
+#import from <st-memory> *
+
+record Native { x: i8, y: u8, active: bool }
+record Trio repr(C) { x: i8, y: u8, active: bool }
+record Mixed repr(C) { a: i8, b: i16, c: i32, d: u64, e: bool }
+record One repr(C) { x: u8 }
+
+var rows: Trio[3] = Trio { x: -1, y: 7, active: true }
+var aligned: Mixed = Mixed { a: -128, b: -32768, c: -2147483648, d: 18446744073709551615, e: true }
+var single: One[5] = One { x: 255 }
+var tail: u64 = 12345678901234567890
+
+fn update(row: Trio) -> Trio
+    requires sizeof(Trio) == 3 && alignof(Trio) == 1
+    ensures result.y == row.y + 1 && offsetof(Trio, active) == 2
+{
+    row.y += 1
+    row.active = !row.active
+    return row
+}
+
+fn through(data: mut view Trio) {
+    data[0] = update(data[0])
+    let suffix = &data[1]
+    unsafe { suffix[0].x = -128 }
+}
+
+fn check_three(data: view Trio) {
+    if len(data) != 3 { exit_process(2) }
+    if data[0].x != -1 || data[0].y != 7 || !data[0].active { exit_process(3) }
+    if data[1].x != -1 || data[1].y != 8 || data[1].active { exit_process(4) }
+    if data[2].x != -128 || data[2].y != 7 || !data[2].active { exit_process(5) }
+}
+
+fn main() {
+    print(sizeof(Native))
+    print(alignof(Native))
+    print(offsetof(Native, active))
+    print(sizeof(Trio))
+    print(alignof(Trio))
+    print(offsetof(Trio, active))
+    print(sizeof(Mixed))
+    print(alignof(Mixed))
+    print(offsetof(Mixed, b))
+    print(offsetof(Mixed, c))
+    print(offsetof(Mixed, d))
+    print(offsetof(Mixed, e))
+    print(alignof(bool))
+    print(alignof(i16))
+    print(alignof(u64))
+
+    through(mut rows[1..3])
+    check_three(rows)
+    let stack: Trio[3] = Trio { active: true, x: -1, y: 7 }
+    through(mut stack[1..3])
+    check_three(stack)
+    let heap: ptr<Trio> = malloc(3 * sizeof(Trio), rows[0])
+    through(mut heap[1..3])
+    check_three(heap)
+    unsafe {
+        if !realloc(mut heap, 2000 * sizeof(Trio), heap[1]) { exit_process(6) }
+        check_three(heap[0..3])
+        if heap[1999].active || heap[1999].y != 8 { exit_process(7) }
+        heap[1998] = rows[2]
+        if heap[1999].x != -1 || heap[1997].y != 8 { exit_process(8) }
+    }
+    let one = &single[1]
+    unsafe {
+        one[1].x = 0
+        print(one[0].x)
+        print(one[1].x)
+        print(one[2].x)
+    }
+    print(tail)
+    let base = &aligned
+    let second = &aligned.b
+    let third = &aligned.c
+    let fourth = &aligned.d
+    print(is_aligned(base, 8))
+    print(is_aligned(second, 2) && !is_aligned(second, 4))
+    print(is_aligned(third, 4) && !is_aligned(third, 8))
+    print(is_aligned(fourth, 8))
+    unsafe {
+        *second += 1
+        *third += 1
+        *fourth -= 1
+    }
+    print(aligned.a)
+    print(aligned.b)
+    print(aligned.c)
+    print(aligned.d)
+    print(aligned.e)
+}

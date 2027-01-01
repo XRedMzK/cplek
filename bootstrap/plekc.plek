@@ -84,6 +84,7 @@ var field_type: i32[4096] = 0
 var field_offset: i32[4096] = 0
 var record_bytes: i32[4097] = 0
 var record_alignment: i32[4097] = 0
+var c_layout: i32[4097] = 0
 // Each active initializer stores its field tokens. Restore the outer
 // markers when a field expression constructs another value of this type.
 var initialized: i32[4096] = 0
@@ -250,7 +251,7 @@ fn options() {
         i += 1
         if str_len(opt) == 0 { usage_error("empty argument") }
         if same_text(opt, "--version") {
-            print("plekc 0.8.0 (Linux x86-64)")
+            print("plekc 0.9.0 (Linux x86-64)")
             exit_process(0)
         }
         if same_text(opt, "--help") || same_text(opt, "-h") {
@@ -2313,11 +2314,12 @@ fn align_up(value: i32, alignment: i32) -> i32 {
 // eight bytes and tail padding to preserve alignment in arrays.
 fn place_field(id: i32, f: i32) {
     let size = element_bytes(field_type[f])
-    if size < 4 { size = 4 }
+    if c_layout[id] == 0 && size < 4 { size = 4 }
     if size > record_alignment[id] { record_alignment[id] = size }
     field_offset[f] = align_up(record_bytes[id], size)
     record_bytes[id] = field_offset[f] + size
 }
+
 fn layout_type() -> i32 {
     let id = find(pos)
     if field_count[id] != 0 {
@@ -2345,6 +2347,12 @@ fn record_declaration() {
     let t = identifier()
     let id = bind(t, 0)
     field_start[id] = fields
+    if eat("repr") {
+        expect("(")
+        if !eat("C") { layout_error(pos, "expected repr(C)") }
+        expect(")")
+        c_layout[id] = 1
+    }
     expect("{")
     while at("}") == false {
         if fields >= 4096 { limit("record field limit") }
@@ -2355,6 +2363,10 @@ fn record_declaration() {
             problem(name, "E0103", "DUPLICATE_NAME", "duplicate record field")
         }
         expect(":")
+        if c_layout[id] != 0 && number_type(pos) == 0 && !at("bool") {
+            field_problem = name
+            layout_error(pos, "repr(C) requires fixed-width integers or bool")
+        }
         field_type[fields] = read_type()
         place_field(id, fields)
         field_token[fields] = name
@@ -2969,6 +2981,37 @@ fn api_clauses(start: i32, label: str) -> i32 {
     return t
 }
 
+// Publish the offsets used by actual loads and stores, including tail
+// padding in the total size. Signatures retain an explicit repr(C).
+fn api_layout(id: i32) {
+    next_key("layout")
+    message("{")
+    key("target")
+    json_string("linux-x86_64")
+    next_key("representation")
+    if c_layout[id] != 0 { json_string("C") } else { json_string("native") }
+    next_key("size")
+    decimal(record_bytes[id])
+    next_key("alignment")
+    decimal(record_alignment[id])
+    next_key("fields")
+    message("[")
+    for f in field_start[id]..field_start[id] + field_count[id] {
+        if f != field_start[id] { message(",") }
+        message("{")
+        key("name")
+        token_text(field_token[f])
+        next_key("type")
+        json_string(type_name(field_type[f]))
+        next_key("offset")
+        decimal(field_offset[f])
+        next_key("size")
+        decimal(element_bytes(field_type[f]))
+        message("}")
+    }
+    message("]}")
+}
+
 fn api_snapshot() {
     select_unit(1)
     let count = 0
@@ -2997,6 +3040,7 @@ fn api_snapshot() {
             next_key("signature")
         }
         api_range(api_start[id], api_end[id])
+        if json && field_count[id] != 0 { api_layout(id) }
         if !json { message("\n") }
         if bodies[id] != 0 {
             let next = api_clauses(bodies[id], "requires")
@@ -3401,6 +3445,8 @@ fn memory_name(t: i32) -> i32 {
     if matches(t, "sizeof") { return 27 }
     if matches(t, "is_aligned") { return 28 }
     if matches(t, "realloc") { return 29 }
+    if matches(t, "alignof") { return 30 }
+    if matches(t, "offsetof") { return 31 }
     return 0
 }
 
@@ -3410,6 +3456,36 @@ fn element_bytes(kind: i32) -> i32 {
     if wide(kind) { return 8 }
     if kind > record_base { return record_bytes[kind - record_base] }
     return 4
+}
+
+fn layout_error(t: i32, reason: str) {
+    problem(t, "E0130", "INVALID_LAYOUT", reason)
+}
+
+fn layout_query(kind: i32) -> bool {
+    return kind == 27 || kind == 30 || kind == 31
+}
+
+// These queries have no effects. Propagate the value so the regular
+// arithmetic and allocation checks can reject impossible byte counts.
+fn layout_value(kind: i32) -> i32 {
+    let t = pos
+    let element = layout_type()
+    let value = element_bytes(element)
+    if kind == 30 && element > record_base {
+        value = record_alignment[element - record_base]
+    }
+    if kind == 31 {
+        if element <= record_base { layout_error(t, "offsetof expects a record type") }
+        expect(",")
+        let f = require_field(element - record_base, identifier())
+        value = field_offset[f]
+    }
+    expect(")")
+    constant(value)
+    fact = Bits { lo: value, hi: 0 }
+    known = 1
+    return 1
 }
 
 fn memory_error(t: i32, reason: str) {
@@ -3751,12 +3827,6 @@ fn memory_call(kind: i32, t: i32) -> i32 {
         return 2
     }
     if kind == 24 { memory_error(t, "malloc requires a typed pointer declaration") }
-    if kind == 27 {
-        let element = layout_type()
-        expect(")")
-        constant(element_bytes(element))
-        return 1
-    }
     let site = identifier()
     let id = lookup(site)
     if kind == 28 {
@@ -4107,11 +4177,15 @@ fn call(t: i32) -> i32 {
 
         return cast
     }
-    if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
     let kind = builtin(t)
+    if layout_query(kind) { return layout_value(kind) }
+    if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
     if kind >= 24 { return memory_call(kind, t) }
     if kind != 0 { return builtin_call(kind, t) }
     let id = find(t)
+    if bodies[id] == 0 && memory_module == 0 && memory_name(t) != 0 {
+        problem(t, "E0032", "MISSING_IMPORT", "missing st-memory import")
+    }
     if bodies[id] == 0 { problem(t, "E0105", "UNKNOWN_FUNCTION", "unknown function") }
     // A hidden slot before the arguments points to the caller's result.
     if types[id] > record_base {
@@ -4319,7 +4393,7 @@ fn primary(hint: i32) -> i32 {
     if !star && eat("(") {
         let kind = call(t)
         operand_id = 0
-        if number_type(t) == 0 { known = 0 }
+        if number_type(t) == 0 && !layout_query(builtin(t)) { known = 0 }
         return project(kind)
     }
     if predicate == 2 && !star {

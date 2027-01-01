@@ -1,0 +1,138 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [schema] *
+#import from [rejections] *
+
+private fn scalar(width: i32) -> str {
+    if width == 1 { return "u8" }
+    if width == 2 { return "i16" }
+    if width == 4 { return "u32" }
+    return "i64"
+}
+
+private fn number(fd: i32, value: i32) {
+    write_u32(fd, u32(value))
+    write_to(fd, 10)
+}
+
+private fn next_boundary(offset: i32, alignment: i32) -> i32 {
+    while offset % alignment != 0 { offset += 1 }
+    return offset
+}
+
+// Independently pack four fields with one of four widths each. Walk
+// padding one byte at a time and compare every offset and array stride.
+private fn layout_matrix() {
+    begin("256 System V scalar layouts and all 1024 field offsets")
+    let widths: i32[4] = 0
+    widths[0] = 1
+    widths[1] = 2
+    widths[2] = 4
+    widths[3] = 8
+    for pattern in 0..256 {
+        let n = pattern
+        let size_hint = 0
+        let alignment = 1
+        let fd = writer("layout-case.plek")
+        let answer = writer("layout-expected")
+        write_text(fd, "#import from [standard] *\n#import from <st-memory> *\nrecord S repr(C){")
+        for field_id in 0..4 {
+            let width = widths[n % 4]
+            n = n / 4
+            if field_id != 0 { write_text(fd, ",") }
+            write_to(fd, 97 + field_id)
+            write_text(fd, ":")
+            write_text(fd, scalar(width))
+            if width > alignment { alignment = width }
+            let start = next_boundary(size_hint, width)
+            number(answer, start)
+            size_hint = start + width
+        }
+        write_text(fd, "}\nfn main(){\n")
+        for field_id in 0..4 {
+            write_text(fd, "print(offsetof(S,")
+            write_to(fd, 97 + field_id)
+            write_text(fd, "))\n")
+        }
+        write_text(fd, "print(alignof(S))\nprint(sizeof(S))\n}")
+        number(answer, alignment)
+        number(answer, next_boundary(size_hint, alignment))
+        close_file(fd)
+        close_file(answer)
+        argument("./plekc")
+        argument("run")
+        argument("layout-case.plek")
+        run("empty", 0)
+        expect_file("err", "")
+        check(same_file("layout-expected", "out"), "layout-case.plek")
+    }
+}
+
+fn layout_tests() {
+    begin("native layout stability, short records, copy, resize and padding")
+    let answer = "12\n4\n8\n3\n1\n2\n24\n8\n2\n4\n8\n16\n1\n2\n8\n255\n0\n255\n12345678901234567890\ntrue\ntrue\ntrue\ntrue\n-128\n-32767\n-2147483647\n18446744073709551614\ntrue\n"
+    for level in 0..2 {
+        if level == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("programs/layout.plek")
+        run("empty", 0)
+        expect_file("out", answer)
+        expect_file("err", "")
+    }
+    must_reject("record Invalid repr(packed) { flag:u8 }\nfn main(){}", "E0130")
+    must_reject("#import from [standard] *\nrecord Invalid repr(C) { x:char }\nfn main(){}", "E0130")
+    must_reject("record Invalid repr(C) { p:ptr<i32> }\nfn main(){}", "E0130")
+    must_reject("record Inner{x:i32}\nrecord Outer repr(C){i:Inner}\nfn main(){}", "E0130")
+    must_reject("#import from <st-memory> *\nfn main(){let a=offsetof(i32, x)}", "E0130")
+    must_reject("#import from <st-memory> *\nrecord A repr(C){x:i8}\nfn main(){let n=offsetof(A, z)}", "E0125")
+    must_reject("#import from <st-memory> *\nfn main(){let x=alignof(T)}", "E0101")
+    must_reject("fn main(){let x=sizeof(i32)}", "E0032")
+    must_reject("fn main(){let x=alignof(i32)}", "E0032")
+    must_reject("#import from <st-memory> *\nfn main(){let x=sizeof(u64)*268435456}", "E0201")
+    must_reject("#import from <st-memory> *\nrecord A{x:i32}\nfn main(){let x=1/offsetof(A,x)}", "E0202")
+    must_reject("#import from <st-memory> *\nrecord A repr(C){a:u8,b:u8,c:u8}\nfn main(){let p:ptr<A>=malloc(sizeof(A)+1,A{a:1,b:2,c:3})}", "E0210")
+    save("badlayout.plek", "#import from [standard] *\nrecord Invalid repr(C){ count:u8, name:str }")
+    detailed_flags()
+    argument("api")
+    argument("badlayout.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0130")
+    expect("error", "INVALID_LAYOUT")
+    expect("field", "name")
+
+    begin("machine-readable record layouts and canonical signatures")
+    detailed_flags()
+    argument("api")
+    argument("examples/layout.plek")
+    run("empty", 0)
+    expect_file("err", "")
+    read_report("out")
+    let header = head[field(report, "exports")]
+    expect_field(header, "kind", "record")
+    expect_field(header, "signature", "record Header repr(C) { kind: u8, valid: bool, count: u16, bytes: u64, status: i8 }")
+    let layout = field(header, "layout")
+    expect_field(layout, "representation", "C")
+    expect_field(layout, "target", "linux-x86_64")
+    expect_field(layout, "alignment", "8")
+    expect_field(layout, "size", "24")
+    let entries = field(layout, "fields")
+    check(count[entries] == 5, "all public fields")
+    let item = head[entries]
+    expect_field(item, "offset", "0")
+    item = link[item]
+    expect_field(item, "offset", "1")
+    item = link[item]
+    expect_field(item, "offset", "2")
+    item = link[item]
+    expect_field(item, "offset", "8")
+    expect_field(item, "name", "bytes")
+    expect_field(item, "type", "u64")
+    expect_field(item, "size", "8")
+    expect_field(link[item], "offset", "16")
+    layout_matrix()
+}
