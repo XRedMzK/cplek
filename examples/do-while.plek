@@ -1,0 +1,19 @@
+#import from [standard] *
+
+// Zero also needs one digit.
+fn decimal_digits(value: u64) -> i32
+    ensures result >= 1 && result <= 20
+{
+    let digits = 0
+    do {
+        digits += 1
+        value /= 10
+    } while value != 0
+    return digits
+}
+
+fn main() {
+    print(decimal_digits(0))
+    print(decimal_digits(12345))
+    print(decimal_digits(18446744073709551615))
+}

@@ -58,7 +58,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 
 - Use [signed and unsigned integers](docs/integers.md) of 8, 16, 32 or 64 bits, `bool`, `char` and `str`. Use [binary and hexadecimal literals](examples/literals.plek) such as `0b1111_0000` and `0xFF`. Arithmetic, casts and indexing are checked. Logical operators short-circuit.
 - [Bitwise operators](docs/integers.md#bitwise-operations) keep the declared width. Try `./plekc run examples/bits.plek` for RGB channels and flags. Invalid shifts report E0213 with the count and allowed range at D2.
-- [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, `break`, `continue` and explicit mutation. An [exhaustive switch](examples/switch.plek) lists missing cases at compile time.
+- [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, [`do`/`while`](examples/do-while.plek), `break`, `continue` and explicit mutation. An [exhaustive switch](examples/switch.plek) lists missing cases at compile time.
 - [Typed pointers](docs/memory.md) borrow storage and retain its bounds. Try `./plekc run examples/pointers.plek` to swap a scalar and an array element.
 - [Heap storage](docs/memory.md#owning-a-heap-buffer) uses typed owners with automatic cleanup on scope exit and explicit early release. Try `./plekc run examples/heap.plek` or [grow a buffer as input arrives](examples/grow.plek).
 - [Source modules](docs/modules.md) import functions, records, enums and global bindings with `#import from "math/summary.plek" *`. Try `./plekc run examples/modules/main.plek`.
@@ -72,6 +72,8 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - The [Linux system module](docs/bootstrap.md#linux-file-and-process-operations) provides file and process operations. [Tests](tests/README.md) run in C Plek.
 
 ## Migration
+
+The compiler reserves `enum`, `switch`, `case`, `default` and `do` starting with v0.12.0. Rename previous uses of these words as identifiers.
 
 The native compiler is the only implementation on this branch. Older releases supported additional numeric types, type objects, package loading and output modes. [Migration examples](docs/proposals/) keep that work available for future native implementations. See [TODO](TODO.md) for known limitations.
 

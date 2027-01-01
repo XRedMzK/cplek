@@ -240,6 +240,8 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Post-test loops.** The [digit counter](examples/do-while.plek) counts zero without a special branch. A `continue` reaches the trailing condition and drops any owners that leave scope.
+- [ ] **Typed control-flow state in the compiler.** `loop_next` currently encodes three states in an integer. Zero means no loop, a negative value means a pending test and a positive value is a code offset. When the seed accepts enums, replace these sentinels with a named state and test the transition on nested loops and switches.
 - [x] **Exhaustive selection.** [Switch statements](docs/reviewable-code.md#exhaustive-switch) check every label. The [byte tests](tests/selection.plek) exercise each of 256 destinations per type.
 - [ ] **Inspect dispatch costs.** The generated 256-way test emits a linear chain of comparisons. Measure sparse and dense inputs before choosing jump tables or balanced comparisons. Expose the choice and preserve the single evaluation rule in [`plekc explain`](https://github.com/XRedMzK/cplek/issues/63).
 - [x] **Named scalar states.** [Enums](docs/enums.md) give each state a distinct type and checked code. API snapshots expose implicit renumbering.

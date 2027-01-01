@@ -15,6 +15,17 @@ fn early_return(n: i32) -> Result {
     }
 }
 
+fn return_from_body(value: i32) -> i32 {
+    do {
+        let p: ptr<i32> = malloc(4194304)
+        check(!is_null(p), "mapping on do return")
+        unsafe {
+            *p = value
+            return *p
+        }
+    } while false
+}
+
 fn main() {
     begin("kernel allocation failure and null recovery")
     let huge: ptr<u8> = malloc(67108864)
@@ -72,6 +83,25 @@ fn main() {
         }
     }
     check(reached == 32, "only continue skips the enclosing body")
+    begin("post-test loop cleanup on fallthrough and jumps")
+    for round in 0..16 {
+        let iteration = 0
+        do {
+            let outer: ptr<i32> = malloc(4194304)
+            check(!is_null(outer), "mapping in do")
+            iteration += 1
+            if iteration == 1 { continue }
+            if iteration == 2 {
+                let inner: ptr<i32> = malloc(4194304)
+                check(!is_null(inner), "mapping in inner do block")
+                continue
+            }
+            if iteration == 4 { break }
+        } while iteration < 5
+        check(iteration == 4, "continue retests, break exits")
+        check(return_from_body(round) == round, "return crosses the loop")
+    }
+    unsafe { check(keep[1] == 42, "outer mapping survived post-test loop") }
     begin("failed resize leaves the owner usable")
     let data: ptr<i32> = malloc(8192, 37)
     check(!is_null(data), "initial mapping")
