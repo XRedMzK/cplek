@@ -1,6 +1,6 @@
-# C Plek &nbsp; C |
+# C Plek (C |)
 
-[Website](https://xredmzk.github.io/cplek/) · [Quick start](#quick-start) · [Examples](examples/) · [Русский](README.ru.md)
+[Quick start](#quick-start) · [Examples](examples/) · [Diagnostics](#diagnostics-for-agents) · [Language reference](#language-reference) · [Русский](README.ru.md)
 
 C Plek is a compiled language for AI-written, human-reviewed code. Its compiler, `plekc`, reports errors with stable identifiers, source locations and suggested fixes. When arithmetic overflows, an agent can read the operands, the exact mathematical result and the limits of the destination type from a single JSON object.
 
