@@ -33,6 +33,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - name: Build and verify C Plek
         run: make -B "${{ matrix.target }}"
       - name: Check the distributed compiler and diagnostic fixtures
@@ -42,3 +43,17 @@ jobs:
           cmp plekc build/rebuilt
           make update-diagnostics
           git diff --exit-code -- docs/diagnostics/examples
+      - name: Check public API and show changes against the PR base
+        if: matrix.target == 'bootstrap'
+        run: |
+          make check-api
+          if [[ "${{ github.event_name }}" == pull_request ]] && git cat-file -e HEAD^1:api/text.api 2>/dev/null; then
+            git show HEAD^1:api/text.api > build/base.api
+            status=0
+            PATH=/nonexistent ./build/api-check build/base.api build/text.api || status=$?
+            if [[ "$status" == 1 ]]; then
+              echo "::warning file=api/text.api::Review the public API changes shown above before enabling auto-merge."
+            elif [[ "$status" != 0 ]]; then
+              exit "$status"
+            fi
+          fi

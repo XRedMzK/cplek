@@ -2,7 +2,7 @@
 DEFAULT_SEED := bootstrap/seed/linux-x86_64
 SEED ?= ./$(DEFAULT_SEED)
 SOURCE := bootstrap/plekc.plek
-.PHONY: all bootstrap verify-seed test test-native test-limits update-diagnostics clean
+.PHONY: all bootstrap verify-seed test test-native test-limits check-api update-diagnostics clean
 .DELETE_ON_ERROR:
 
 all: bootstrap
@@ -37,12 +37,19 @@ build/test-native: bootstrap tests/native.plek
 build/test-stack: bootstrap tests/small-stack.plek
 	PATH=/nonexistent ./plekc build tests/small-stack.plek -o $@
 
-test: test-native test-limits
+build/api-check: bootstrap tools/api-check.plek lib/text.plek
+	PATH=/nonexistent ./plekc build tools/api-check.plek -o $@
 
-test-native: build/test-native
+check-api: build/api-check
+	PATH=/nonexistent ./plekc api lib/text.plek > build/text.api
+	PATH=/nonexistent ./build/api-check api/text.api build/text.api
+
+test: test-native test-limits check-api
+
+test-native: build/test-native build/api-check
 	@set -eu; work=$$(mktemp -d build/native.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
-	cp -R plekc build/stage[123] bootstrap tests/programs examples docs lib "$$work/"; \
+	cp -R plekc build/stage[123] build/api-check bootstrap tests/programs examples docs lib api "$$work/"; \
 	(cd "$$work" && timeout 120 env PATH=/nonexistent ../test-native)
 
 test-limits: build/test-stack
@@ -64,3 +71,4 @@ clean:
 	$(RM) build/test-native
 	$(RM) build/test-stack
 	$(RM) build/fixtures
+	$(RM) build/api-check build/text.api

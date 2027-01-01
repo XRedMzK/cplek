@@ -9,10 +9,13 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 | `make test-limits` | Run the compiler and a recursive child with 600 locals per frame under a 1 MiB stack limit. |
 | `make test SEED=/path/to/plekc` | Repeat with another trusted native seed. |
 | `make update-diagnostics` | Regenerate six native JSON reports and validate them. |
+| `make check-api` | Compare the public text library snapshot with the reviewed baseline using [the native checker](../tools/api-check.plek). |
 
 The runners [native.plek](native.plek), [small-stack.plek](small-stack.plek) and [update.plek](update.plek) import their own dependencies. Make builds each entry file directly. [Module tests](modules.plek) cover nested imports, aliasing, independent file scopes, cycles, deterministic builds and cross-file diagnostic positions.
 
 The [file driver tests](driver.plek) exercise executable output, source protection, argument forwarding, exit status, runtime arithmetic reports and a self-rebuild with D2 enabled.
+
+The [snapshot tests](api_tests.plek) exercise text and JSON exports, visibility, deterministic formatting, contract changes and review reports. The [text library tests](text_tests.plek) cover line recovery, malformed UTF-8 and signed decimal boundaries.
 
 The [native suite](native.plek) compiles [programs](programs/) and inspects output, exit codes, locations and ELF headers. [Negative cases](rejections.plek) require a specific code and empty stdout. [Diagnostic tests](diagnostics.plek) mutate reports and validate the [JSON schema](../docs/diagnostics/error.schema.json) using [the parser](json.plek) and [validator](schema.plek).
 

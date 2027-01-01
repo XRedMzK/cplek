@@ -27,12 +27,15 @@ Run `./plekc check FILE` for [diagnostics](diagnostics/README.md) without writin
 
 ```sh
 ./plekc check examples/main.plek --format=json --diagnostics=D2
+./plekc api lib/text.plek --format=json
 ./plekc build examples/main.plek -o build/answer
 ./build/answer
 ./plekc run examples/main.plek
 ```
 
 All commands use the same front end. Use `-` for source on stdin. The driver accepts UTF-8 arguments of up to 4,096 bytes each. `check` validates the program and `build` requires an explicit output file. Use regular files in a trusted working directory. Before writing, `build` compares the device and inode of every source and an existing destination. It creates a new executable beside the destination and renames it into place after a successful write. A rejected program leaves the previous file intact.
+
+[`api`](api.md) checks libraries as well as programs and emits the public declarations of the entry file. It accepts a library without `main`.
 
 `run` creates a temporary executable in the current directory, passes through the standard streams, waits for the program, removes the temporary file and returns the program's exit status. The directory must be writable and allow execution. Pass up to 30 program arguments after `--`. An interrupted process can leave a temporary file with a `.plekc-` suffix and its process ID. Run only trusted code.
 
