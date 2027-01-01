@@ -14,7 +14,13 @@
       "properties": {
         "file": { "type": "string", "description": "Source path or built-in module name." },
         "line": { "type": "integer", "minimum": 1, "description": "One-based line." },
-        "column": { "type": "integer", "minimum": 1, "description": "One-based Unicode scalar position. A tab counts as one scalar." }
+        "column": { "type": "integer", "minimum": 1, "description": "One-based Unicode scalar position. A tab counts as one scalar." },
+        "end_line": { "type": "integer", "minimum": 1 },
+        "end_column": { "type": "integer", "minimum": 1, "description": "Exclusive end in Unicode scalars." }
+      },
+      "dependentRequired": {
+        "end_line": ["end_column"],
+        "end_column": ["end_line"]
       }
     },
     "base": {
@@ -34,7 +40,8 @@
         "function": { "type": "string", "minLength": 1 },
         "contract": { "type": "string", "minLength": 1, "description": "Original clause including its keyword." },
         "expected": { "type": "string", "description": "Expected type or syntax." },
-        "received": { "type": "string", "description": "Actual type or token." }
+        "received": { "type": "string", "description": "Actual type or token." },
+        "previous_declaration": { "$ref": "#/$defs/location" }
       },
       "dependentRequired": {
         "expected": ["received"],

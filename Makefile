@@ -41,13 +41,13 @@ test-full update-diagnostics: plekc bootstrap
 # Concatenate test helpers and the selected entry point. Assertions and
 # subprocess management run in the compiled C Plek executable.
 test-native: build/test-stack
-	cat tests/support.plek tests/rejections.plek tests/native.plek > build/test-native.plek
+	cat tests/support.plek tests/json.plek tests/schema.plek tests/rejections.plek tests/native.plek > build/test-native.plek
 	PATH=/nonexistent ./build/plekc-native < build/test-native.plek > build/test-native.tmp
 	chmod +x build/test-native.tmp
 	mv build/test-native.tmp build/test-native
 	@set -eu; work=$$(mktemp -d build/native.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
-	cp -R build/stage[123] bootstrap tests/programs examples "$$work/"; \
+	cp -R build/stage[123] bootstrap tests/programs examples docs "$$work/"; \
 	(cd "$$work" && timeout 90 env PATH=/nonexistent ../test-native); \
 	(cd "$$work" && ulimit -s 1024 && timeout 15 env PATH=/nonexistent ../test-stack)
 
