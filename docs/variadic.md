@@ -34,3 +34,5 @@ fn reduce(op: fn(i32, ...i32) -> i32, items: ...i32) -> i32 {
 - For E0204, the original storage location is the call site for a freshly constructed list and the buffer declaration for a spread. Forwarding through another variadic function preserves that origin.
 
 The [tests](../tests/variadic.plek) cover nested lists, a 4,096-element call, all intervals of a buffer, aligned record copies, function signatures, access permissions and diagnostic evidence.
+
+For [System V variadic imports](ffi.md#variadic-imports), declare an unnamed `...` after the fixed parameters. Those calls have a separate ABI and require `unsafe`.

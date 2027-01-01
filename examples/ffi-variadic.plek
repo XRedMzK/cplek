@@ -1,0 +1,18 @@
+#import from [standard] *
+
+extern "libc.so.6" fn snprintf(out: ptr<u8>, capacity: u64, format: ptr<const u8>, ...) -> i32
+
+fn main() {
+    // A fixed ASCII format with room for its terminating zero.
+    let pattern = "%d %.2f %u"
+    let format: u8[16] = 0
+    for i in 0..str_len(pattern) { format[i] = u8(code_at(pattern, i)) }
+    let out: u8[64] = 0
+    let written = 0
+    unsafe {
+        written = snprintf(&mut out, u64(len(out)), &format, i8(-7), fp32(1.25), u32(42))
+    }
+    if written < 0 || written >= len(out) { exit_process(1) }
+    for i in 0..written { write_byte(i32(out[i])) }
+    write_byte(10)
+}

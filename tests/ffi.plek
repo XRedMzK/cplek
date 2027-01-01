@@ -369,7 +369,99 @@ private fn aligned_abi() {
     run_probe("#import from [standard] *\n#import from <st-memory> *\nrecord Line repr(C) align(16) { x:i64 }\nextern \"libplekprobe.so\" fn probe(cb:fn(Line,i64)->Line,line:Line,n:i64)->Line\nfn adjust(a:Line,n:i64)->Line{let p=&a\nif !is_aligned(p,16){exit_process(1)}\na.x+=n\nreturn a}\nfn main(){unsafe{let r=probe(&adjust,Line{x:13},29)\nprint(r.x)}}", "42\n")
 }
 
+private fn variadic_abi() {
+    begin("System V variadic imports and exact vector counts")
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/ffi-variadic.plek")
+        run("empty", 0)
+        expect_file("out", "-7 1.25 42\n")
+        expect_file("err", "")
+    }
+    argument("./plekc")
+    argument("api")
+    argument("examples/ffi-variadic.plek")
+    run("empty", 0)
+    expect_file("out", "extern \"libc.so.6\" fn snprintf(out: ptr<u8>, capacity: u64, format: ptr<const u8>, ...) -> i32\n")
+
+    // Return the incoming vector count unchanged. Vary arity at the
+    // same declaration, including nested calls and a stack overflow arg.
+    start_probe()
+    machine("c3")
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(...) -> u8\nfn main(){unsafe{print(probe())\nprint(probe(1,2,3))\nprint(probe(1.0,probe(2.0,3.0,4.0),2.0))\nprint(probe(1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,9.0))}}", "0\n0\n2\n8\n")
+    start_probe()
+    verify("3c02")               // al counts the fixed float and promoted double
+    verify("83ff05")             // fixed i32
+    verify("83fef9")             // i8(-7) -> int
+    verify("81faff000000")       // u8(255)
+    verify("81f90080ffff")       // i16(-32768)
+    verify("4181f8ffff0000")     // u16(65535)
+    verify("4183f901")           // true
+    verify("f30f2cc083f803")     // fixed fp32 remains fp32
+    verify("f20f2cc183f804")     // trailing fp32 reaches xmm1 as fp64
+    machine("b801000000c3")
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(n:i32,f:fp32,...)->bool\nfn main(){unsafe{print(probe(5,3.0,i8(-7),u8(255),i16(-32768),u16(65535),true,fp32(4.0)))}}", "true\n")
+
+    begin("variadic register spills, records, hidden results and callbacks")
+    start_probe()
+    verify("3c08")
+    verify("f20f2c44240883f809")
+    verify("837c241010")
+    machine("b801000000c3")
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(first:i32,...)->bool\nfn main(){unsafe{print(probe(1,2,3,4,5,6,1.0,2.0,3.0,4.0,5.0,6.0,7.0,8.0,fp32(9),i8(16)))}}", "true\n")
+    start_probe()
+    // A mixed record spilling from the integer bank leaves xmm0 available.
+    verify("3c01")
+    verify("837c24080b")
+    verify("f20f2c44241083f807")
+    verify("f20f2cc083f804")
+    machine("b801000000c3")
+    run_probe("#import from [standard] *\nrecord Pair repr(C){x:i64,y:fp64}\nextern \"libplekprobe.so\" fn probe(n:i32,...)->bool\nfn main(){unsafe{print(probe(1,2,3,4,5,6,Pair{x:11,y:7.0},fp32(4)))}}", "true\n")
+    start_probe()
+    machine("488937f20f114708488957104889f8c3")
+    run_probe("#import from [standard] *\nrecord Triple repr(C){x:i64,y:fp64,z:i64}\nextern \"libplekprobe.so\" fn probe(n:i64,...)->Triple\nfn main(){unsafe{let r=probe(-19,fp32(1.25),i64(5000000000))\nprint(r.x)\nprint(r.y)\nprint(r.z)}}", "-19\n1.25\n5000000000\n")
+    start_probe()
+    machine("4889f889f7ffe0") // call the fixed callback on the variadic int
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn(i32)->i32,...)->i32\nfn twice(x:i32)->i32{return x*2}\nfn main(){unsafe{print(probe(&twice,u8(21)))}}", "42\n")
+    start_probe()
+    machine("8b068907c3") // copy *rsi to *rdi
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(...)\nfn main(){let a:i32=42\nlet b:i32=0\nlet p:ptr<const i32>=&a\nunsafe{probe(&mut b,p)}\nprint(b)}", "42\n")
+    start_probe()
+    machine("89f8c3") // the record must have been copied before change
+    run_probe("#import from [standard] *\nrecord Pair repr(C){x:i32,y:i32}\nextern \"libplekprobe.so\" fn probe(...)->i32\nfn change(p:ptr<Pair>)->i32{unsafe{p[0].x=0}\nreturn 1}\nfn main(){let p=Pair{x:42,y:1}\nunsafe{print(probe(p,change(&mut p)))}\nprint(p.x)}", "42\n0\n")
+
+    begin("foreign ellipsis and unsupported variadic arguments")
+    save("invalid-vararg.plek", "#import from [standard] *\nextern \"m.so\" fn f(n:i32,...)\nfn main(){unsafe{f(1,2.0,\"text\")}}")
+    detailed_flags()
+    argument("check")
+    argument("invalid-vararg.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0131")
+    expect("argument_index", "2")
+    expect("variadic_index", "1")
+    expect("received", "str")
+    must_reject("extern \"m.so\" fn f(cb:fn(i32,...))\nfn main(){}", "E0131")
+    must_reject("fn f(...){}\nfn main(){}", "E0144")
+    must_reject("extern \"m.so\" fn f(...,x:i32)\nfn main(){}", "E0131")
+    must_reject("extern \"m.so\" fn f(...)\nfn main(){f(1,2)}", "E0128")
+    must_reject("extern \"m.so\" fn f(x:i32,...)\nfn main(){unsafe{f(u8(1),2)}}", "E0102")
+    must_reject("extern \"m.so\" fn f(...)\nfn main(){unsafe{f(1,)}}", "E0131")
+    must_reject("extern \"m.so\" fn f(...)\nfn main(){let a:i32[2]=0\nunsafe{f(...a)}}", "E0131")
+    must_reject("#import from [standard] *\nextern \"m.so\" fn f(...)\nfn main(){unsafe{f(\"text\")}}", "E0131")
+    must_reject("extern \"m.so\" fn f(...)\nrecord R{x:i32}\nfn main(){unsafe{f(R{x:1})}}", "E0131")
+    must_reject("extern \"m.so\" fn f(...)\nfn noop(){}\nfn main(){unsafe{f(noop())}}", "E0131")
+    must_reject("extern \"m.so\" fn f(...)\nfn main(){let x=1\nunsafe{f(&x,&mut x)}}", "E0123")
+    must_reject("extern \"m.so\" fn f(p:ptr<i32>,...)\nfn main(){let x=1\nunsafe{f(&mut x,&x)}}", "E0123")
+    must_reject("extern \"m.so\" fn f(...)\nfn main(){let const x=1\nunsafe{f(&mut x)}}", "E0127")
+    must_reject("extern \"m.so\" fn f(...)\nfn main(){let x:i32[2]=0\nunsafe{f(&x[2])}}", "E0204")
+    must_reject("#import from <st-memory> *\nextern \"m.so\" fn f(...)\nfn main(){let p:ptr<u8>=malloc(1)\nunsafe{free(p)\nf(p)}}", "E0208")
+}
+
 fn ffi_tests() {
+    variadic_abi()
     aligned_abi()
     float_abi()
     callback_abi()

@@ -110,10 +110,11 @@ var bodies: i32[4097] = 0
 var arg_start: i32[8193] = 0
 var arity: i32[8193] = 0
 var arg_names: i32[8192] = 0
-var arg_types: i32[24576] = 0
+var arg_types: i32[32768] = 0
+var variadic_foreign: bool[4097] = false
 // Parameter modes: 0 value, 1/2 read/write view, 3/4 read/write pointer, 5 callback, 6 variadic view.
-var arg_mode: i32[24576] = 0
-var arg_slot: i32[8192] = 0
+var arg_mode: i32[32768] = 0
+var arg_slot: i32[32768] = 0
 var arg_slots: i32[8193] = 0
 var loans: i32 = 0
 var loan_id: i32[131072] = 0
@@ -1062,10 +1063,8 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 next_key("maximum_alignment")
                 decimal(maximum_alignment)
             }
-            if same_text(code, "E0102") {
-                operand_sources(evidence.left_id, evidence.right_id)
-                variadic_evidence()
-            }
+            if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
+            variadic_evidence()
             if uncovered_kind < 0 { enum_header(-uncovered_kind) }
             if tagged(uncovered_kind) { union_details(uncovered_kind - record_base) }
             if failed_union != 0 { union_details(failed_union) }
@@ -4407,11 +4406,15 @@ fn read_library() -> i32 {
     return t
 }
 
+fn foreign_value(kind: i32) -> bool {
+    if integer(kind) || floating(kind) || kind == 2 { return true }
+    return kind > record_base && kind <= record_base + 4096 && c_layout[kind - record_base] != 0
+}
+
 fn foreign_type(t: i32, kind: i32, mode: i32) {
     if mode == 6 { foreign_error(t, "a typed variadic parameter uses the native calling convention") }
     if mode == 1 || mode == 2 { foreign_error(t, "pass a pointer and a separate length instead of a view") }
-    if kind == 0 || integer(kind) || floating(kind) || kind == 2 { return }
-    if kind > record_base && c_layout[kind - record_base] != 0 { return }
+    if kind == 0 || foreign_value(kind) { return }
     foreign_error(t, "expected a number, bool, repr(C) record or pointer to compatible storage")
 }
 
@@ -4453,8 +4456,8 @@ var parameter_count: i32 = 0
 
 // A native function type has its own call-graph node. Kinds -1..-4096
 // belong to enums. A smaller kind is the negated signature node number.
-// Parameter storage has three regions of 8192 slots each: declarations,
-// interned types and a stack for parsing nested signatures.
+// Four regions of 8192 slots each hold declarations, interned types,
+// nested native signatures and concrete foreign call signatures.
 var signature_count: i32 = 0
 var signature_end: i32 = 8192
 var parameter_top: i32 = 16384
@@ -4513,7 +4516,7 @@ fn native_type() -> i32 {
         let more = true
         while more {
             let param = parameter_type()
-            if parameter_top == len(arg_types) { limit("function parameter limit") }
+            if parameter_top == 24576 { limit("function parameter limit") }
             arg_types[parameter_top] = param.kind
             arg_mode[parameter_top] = param.mode
             parameter_top += 1
@@ -4619,6 +4622,7 @@ fn callback_type(a: i32) {
             if parameter_count >= 8192 { limit("callback parameter limit") }
             let t = pos
             if at("fn") { foreign_error(t, "nested callbacks are unsupported") }
+            if at("...") { foreign_error(t, "a callback needs a fixed signature") }
             let param = parameter_type()
             foreign_type(t, param.kind, param.mode)
             parameter_pool[parameter_count] = param
@@ -4640,11 +4644,18 @@ fn callback_type(a: i32) {
 fn signature(library: i32) {
     let t = identifier()
     let id = bind(t, 0)
+    variadic_foreign[id] = false
     expect("(")
     arg_start[id] = arguments
     if at(")") == false {
         let more = true
         while more {
+            if eat("...") {
+                if library == 0 { variadic_error(pos - 1, "name the final parameter and give its element type") }
+                if !at(")") { foreign_error(pos, "the foreign ellipsis must be last") }
+                variadic_foreign[id] = true
+                break
+            }
             if arguments >= 8192 { limit("parameter limit") }
             arg_names[arguments] = identifier()
             expect(":")
@@ -6471,25 +6482,31 @@ fn pointer_binding(t: i32, wanted: i32, readonly: bool) {
 }
 
 fn pointer_argument(target: i32, mode: i32, wanted: i32) {
+    let kind = pass_pointer(target, mode, wanted)
+}
+
+fn pass_pointer(target: i32, mode: i32, wanted: i32) -> i32 {
     let taking = eat("&")
     let writing = eat("mut")
     if writing != (mode == 2) { pointer_error(pos, "use mut exactly for writable pointer arguments") }
     let site = identifier()
     let id = lookup(site)
+    let kind = types[id]
     if taking {
-        require_at(site, take_address(site, id, mode, false), wanted)
+        kind = take_address(site, id, mode, false)
     } else {
         if lengths[id] > -2 { pointer_error(site, "pass a pointer or take an address with &") }
         pointer_permission(site, id, mode)
         check_owner(id, site, false, true)
-        require_at(site, types[id], wanted)
         if diagnostic_level >= 2 { push_origin(id) }
         buffer_length(id)
         ins("50")
         buffer_base(id)
         ins("50")
     }
+    if wanted != 0 { require_at(site, kind, wanted) }
     borrow_argument(site, id, mode, target)
+    return kind
 }
 
 fn invalid_view(t: i32, reason: str) {
@@ -6830,6 +6847,96 @@ fn pack_argument(t: i32, id: i32, a: i32) {
     ins("50")
 }
 
+// The last 8192 parameter entries form a stack for concrete foreign
+// calls. Nested argument expressions can themselves invoke the same import.
+var variable_top: i32 = 24576
+record CallShape { start: i32, count: i32, slots: i32 }
+
+fn declared_shape(id: i32) -> CallShape {
+    return CallShape { start:arg_start[id], count:arity[id], slots:arg_slots[id] }
+}
+
+fn check_variable_type(site: i32, kind: i32, index: i32, prefix: i32, pointer: bool) {
+    if foreign_value(kind) { return }
+    failed_argument = index
+    failed_element = index - prefix
+    let reason = "invalid foreign variadic value"
+    if pointer { reason = "invalid foreign variadic pointer target" }
+    report(site, "E0131", "INVALID_FFI", reason, "number, bool or repr(C) record", type_name(kind))
+}
+
+fn variable_argument(t: i32, index: i32, prefix: i32) -> Parameter {
+    let site = pos
+    if at("...") { foreign_error(site, "a foreign argument list cannot spread a view") }
+    if at(")") || at(",") { foreign_error(site, "expected a foreign argument") }
+    let pointer = at("&") || at("mut")
+    if !pointer && letter(source[first[pos]]) && (matches(pos + 1, ")") || matches(pos + 1, ",")) {
+        pointer = lengths[find(pos)] <= -2
+    }
+    if pointer {
+        let mode = 1
+        if at("mut") || (at("&") && matches(pos + 1, "mut")) { mode = 2 }
+        let element = pass_pointer(-t, mode, 0)
+        check_variable_type(site, element, index, prefix, true)
+        return Parameter { kind:element, mode:mode + 2 }
+    }
+
+    let kind = expression(1)
+    check_variable_type(site, kind, index, prefix, false)
+    if kind > record_base {
+        let offset = local_copy(kind)
+    } else {
+        // Apply the C default argument promotions only to this suffix.
+        if kind == 12 { kind = float_cast(site, kind, 13) }
+        if kind == 2 || (kind >= 5 && kind <= 8) {
+            normalize_scalar(kind)
+            kind = 1
+        }
+    }
+    ins("50")
+    return Parameter { kind:kind, mode:0 }
+}
+
+fn variadic_import(t: i32, id: i32) {
+    let start = variable_top
+    if arity[id] > len(arg_types) - start { limit("foreign call parameter limit") }
+    let slots = arg_slots[id]
+    for a in arg_start[id]..arg_start[id] + arity[id] {
+        arg_mode[variable_top] = arg_mode[a]
+        arg_types[variable_top] = arg_types[a]
+        arg_slot[variable_top] = arg_slot[a]
+        variable_top += 1
+    }
+    while !at(")") {
+        if variable_top > start { expect(",") }
+        if variable_top == len(arg_types) { limit("foreign call parameter limit") }
+        let param = variable_argument(t, variable_top - start, arity[id])
+        slots += parameter_slots(param.mode)
+        arg_mode[variable_top] = param.mode
+        arg_types[variable_top] = param.kind
+        arg_slot[variable_top] = slots
+        variable_top += 1
+    }
+    expect(")")
+
+    // Use this site's own adapter. The declaration, its fixed parameter
+    // table and the GOT slot are shared and never reshaped by a call.
+    call_edge(id, 0, 0)
+    ins("e8")
+    let target = hole()
+    ins("e9")
+    let skip = hole()
+    resolve(target)
+    foreign_adapter(id, CallShape { start:start, count:variable_top-start, slots:slots })
+    resolve(skip)
+    variable_top = start
+    if types[id] > record_base { slots += 1 }
+    if slots != 0 {
+        ins("4881c4")
+        word(slots * 8)
+    }
+}
+
 fn invocation(t: i32, id: i32) -> i32 {
     // A hidden slot before the arguments points to the caller's result.
     if types[id] > record_base {
@@ -6873,9 +6980,13 @@ fn invocation(t: i32, id: i32) -> i32 {
         }
         i = i + 1
     }
-    expect(")")
+    if id <= symbol_limit && variadic_foreign[id] {
+        variadic_import(t, id)
+    } else {
+        expect(")")
+        emit_call(id)
+    }
     loans = saved
-    emit_call(id)
     return types[id]
 }
 
@@ -8674,8 +8785,8 @@ fn normalize_scalar(kind: i32) {
 
 // Locations 0..5 denote integer registers, 6..13 denote xmm0..xmm7.
 // Negative locations encode a stack offset as -1-offset.
-var abi_place: i32[8192] = 0
-var abi_second: i32[8192] = 0
+var abi_place: i32[32768] = 0
+var abi_second: i32[32768] = 0
 
 fn abi_size(kind: i32, mode: i32) -> i32 {
     if mode != 0 || kind <= record_base { return 8 }
@@ -8690,9 +8801,7 @@ fn abi_parts(kind: i32, mode: i32) -> i32 {
     return 2
 }
 
-var abi_boundary: i32 = 16
-
-fn abi_result(id: i32) -> i32 { return 16 + 8 * arg_slots[id] }
+record AbiFrame { stack_bytes: i32, boundary: i32, vectors: i32 }
 
 fn abi_sse(kind: i32, mode: i32, part: i32) -> bool {
     if mode != 0 { return false }
@@ -8700,13 +8809,13 @@ fn abi_sse(kind: i32, mode: i32, part: i32) -> bool {
     return (integer_fields[kind - record_base] & (255 << (part * 8))) == 0
 }
 
-fn abi_classify(id: i32) -> i32 {
-    abi_boundary = 16
+fn abi_classify(id: i32, shape: CallShape) -> AbiFrame {
+    let abi_boundary = 16
     let gp = 0
     let sse = 6
     if abi_size(types[id], 0) > 16 { gp = 1 }
     let used = 0
-    for a in arg_start[id]..arg_start[id] + arity[id] {
+    for a in shape.start..shape.start + shape.count {
         let span = abi_size(arg_types[a], arg_mode[a])
         if span <= 16 {
             // Reserve both banks tentatively. A spilled record consumes
@@ -8738,7 +8847,7 @@ fn abi_classify(id: i32) -> i32 {
         abi_place[a] = -1 - used
         used += span
     }
-    return align_up(used, abi_boundary)
+    return AbiFrame { stack_bytes:align_up(used, abi_boundary), boundary:abi_boundary, vectors:sse-6 }
 }
 
 // Small results use rax/rdx and xmm0/xmm1 independently. The native
@@ -8774,11 +8883,11 @@ fn abi_record_result(kind: i32, callback: bool) {
     }
 }
 
-fn foreign_argument(id: i32, a: i32) {
+fn foreign_argument(base: i32, a: i32) {
     let location = abi_place[a]
     let kind = arg_types[a]
     ins("488b85")
-    word(abi_result(id) - 8 * arg_slot[a])
+    word(base - 8 * arg_slot[a])
     if arg_mode[a] == 0 && kind > record_base {
         // The caller already took a private, eight-byte-rounded snapshot.
         let span = abi_size(kind, 0)
@@ -8807,9 +8916,9 @@ fn foreign_argument(id: i32, a: i32) {
     }
 }
 
-fn foreign_adapter(id: i32) {
-    locations[id] = pc
-    let stack_bytes = abi_classify(id)
+fn foreign_adapter(id: i32, shape: CallShape) {
+    let plan = abi_classify(id, shape)
+    let base = 16 + 8 * shape.slots
     let result_size = abi_size(types[id], 0)
     ins("554889e541564157") // frame, saved r14 and r15
     ins("ff3425")
@@ -8818,24 +8927,25 @@ fn foreign_adapter(id: i32) {
     word(active_adapter)
     ins("500fae5de0") // save the C Plek MXCSR at rbp-32
     ins("4881e4") // align before reserving stack arguments
-    word(-abi_boundary)
-    if stack_bytes > 0 {
+    word(-plan.boundary)
+    if plan.stack_bytes > 0 {
         ins("4881ec")
-        word(stack_bytes)
+        word(plan.stack_bytes)
     }
     ins("4c39f4")
     stack_guard(names[id], 131, "E0206 STACK_LIMIT_EXCEEDED")
     // Stack copies use rsi, rdi and rcx. Finish them before loading registers.
-    for a in arg_start[id]..arg_start[id] + arity[id] {
-        if abi_place[a] < 0 { foreign_argument(id, a) }
+    for a in shape.start..shape.start + shape.count {
+        if abi_place[a] < 0 { foreign_argument(base, a) }
     }
     if result_size > 16 {
         ins("488bbd") // hidden destination in rdi
-        word(abi_result(id))
+        word(base)
     }
-    for a in arg_start[id]..arg_start[id] + arity[id] {
-        if abi_place[a] >= 0 { foreign_argument(id, a) }
+    for a in shape.start..shape.start + shape.count {
+        if abi_place[a] >= 0 { foreign_argument(base, a) }
     }
+    if variadic_foreign[id] { constant(plan.vectors) } // System V requires the count in al
     ins("ff1425") // call qword ptr [GOT slot]
     word(got_slot[id])
     ins("0fae55e0") // restore the caller's rounding and exception state
@@ -8843,7 +8953,7 @@ fn foreign_adapter(id: i32) {
     word(active_adapter)
     if types[id] > record_base {
         ins("488bbd")
-        word(abi_result(id))
+        word(base)
         if result_size <= 16 { abi_record_result(types[id], false) }
         ins("4889f8") // C Plek returns the address of the result slot
     } else {
@@ -8873,7 +8983,7 @@ fn callback_copy(a: i32) -> bool {
 }
 
 fn callback_adapter(id: i32, foreign_call: i32) {
-    let stack_bytes = abi_classify(id)
+    let plan = abi_classify(id, declared_shape(id))
     let result_size = abi_size(types[id], 0)
     ins("554889e5534154415541564157") // rbp, rbx, r12..r15
     ins("4151415051525657") // spill r9..rdi, consecutive slots from rbp-88
@@ -9082,7 +9192,10 @@ fn main() {
     let id = 1
     while id <= globals {
         if bodies[id] > 0 { compile_function(id) }
-        if bodies[id] < 0 { foreign_adapter(id) }
+        if bodies[id] < 0 && !variadic_foreign[id] {
+            locations[id] = pc
+            foreign_adapter(id, declared_shape(id))
+        }
         id = id + 1
     }
     check_loans()
