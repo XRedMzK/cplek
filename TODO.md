@@ -2,6 +2,33 @@
 
 Record a small example and its impact when a language feature makes the compiler or its tests harder to write. These notes describe observations. Proposed syntax still needs a design review. See also [the original feedback](https://github.com/XRedMzK/cplek/issues/15).
 
+## C feature backlog
+
+Track the capabilities available to C Plek programs. The baseline is the [v0.6.0 native compiler](https://github.com/XRedMzK/cplek/blob/v0.6.0/docs/bootstrap.md). Keep the compiler, runtime and tests native to C Plek. C interoperability must remain optional for programs and independent of the bootstrap.
+
+| C capability | C Plek in v0.6.0 | Priority | Work to verify |
+| --- | --- | --- | --- |
+| Pointers | Missing | Critical | Specify typed pointers, mutability, nullability, lifetimes and valid access. Test bounds and escaping references. |
+| `malloc` / `free` | Missing | Critical | Provide native allocation and release with explicit ownership. Test allocation failure, size overflow, alignment, double release and use after release. |
+| `struct` | Partial via [`record`](docs/reviewable-code.md#records) | High | Support nested records, arguments and returns by value. Specify field layout and copying. |
+| `union` | Missing | High | Define shared storage, active members, access rules and layout. |
+| `enum` | Missing | High | Define named variants, discriminants, conversions and exhaustive handling. |
+| Function pointers | Missing | High | Type-check indirect calls and callbacks against their signatures. |
+| Variadic functions | Missing | Medium | Define argument types, counts and calling conventions. |
+| Bitfields | Missing | Medium | Specify bit order, width, layout and checked writes. |
+| `goto` | Missing | Low | Define label scope and reject jumps that bypass initialization or cleanup. |
+| `switch` / `case` | Missing | Medium | Check duplicate cases, defaults, exhaustiveness and fallthrough. |
+| `do` / `while` | Missing | Low | Test the mandatory first iteration, `break` and `continue`. |
+| Macros | Missing | High | Specify expansion, name capture and diagnostics that retain the invocation site. |
+| `volatile` | Missing | High | Specify observable accesses and test the emitted loads and stores. |
+| Atomics | Missing | High | Define memory ordering and test load, store and read-modify-write operations. |
+| SIMD | Missing | High | Specify lane types and compare results and errors against scalar operations. |
+| Inline assembly | Missing | High | Require explicit operands, clobbers and memory effects. Inspect generated instructions. |
+| Alignment control | Missing | High | Specify alignment for storage and fields. Test layout, padding and invalid requests. |
+| C ABI / FFI | Missing | Critical | Start with Linux x86-64 System V. Verify arguments, returns, layouts, callbacks and ownership across the boundary. Keep foreign libraries out of the compiler build. |
+
+Checked `view i32` parameters already borrow buffers. Programs still lack general pointers. The string arena retains its allocations for the entire process lifetime. The native emitter's internal instructions and stack alignment are implementation details.
+
 ## Standard library
 
 - [ ] **Native sorting library.** Implement the algorithms in C Plek, starting with ascending in-place sorts over `mut view i32`. Support whole arrays and slices. Use the same calling convention for every algorithm and document stability, worst-case time and extra storage.
