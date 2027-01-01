@@ -155,13 +155,13 @@
       "properties": {
         "selector_type": false, "missing": false,
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
-        "allocation": false, "released_at": false, "requested_bytes": false,
+        "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false,
         "module": false, "function": false, "contract": false, "call": false, "return_site": false
       }
     },
     "D1": {
       "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
-      "properties": { "sources": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false }
+      "properties": { "sources": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
@@ -210,6 +210,9 @@
         "received_declaration": { "$ref": "#/$defs/location" },
         "callback_parameter": { "type": "integer", "minimum": 0, "description": "First mismatched callback parameter, zero-based." },
         "released_at": { "$ref": "#/$defs/location" },
+        "requested_alignment": { "type": "integer", "minimum": 0 },
+        "minimum_alignment": { "type": "integer", "minimum": 1 },
+        "maximum_alignment": { "const": 4096 },
         "requested_bytes": { "type": "integer" },
         "radix": { "enum": [2, 16] },
         "literal": { "type": "string", "minLength": 3 },
@@ -236,6 +239,9 @@
         "callback_parameter": ["expected_declaration", "received_declaration"],
         "radix": ["literal"],
         "literal": ["radix"],
+        "requested_alignment": ["minimum_alignment", "maximum_alignment"],
+        "minimum_alignment": ["requested_alignment", "maximum_alignment"],
+        "maximum_alignment": ["requested_alignment", "minimum_alignment"],
         "requested_elements": ["element_bytes", "max_elements", "byte_limit"],
         "index": ["length", "declaration"],
         "length": ["index", "declaration"],

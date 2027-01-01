@@ -1,0 +1,28 @@
+#import from [standard] *
+#import from <st-memory> *
+
+// Each row starts on a 64-byte boundary. Its samples start at offset 32.
+record Row align(64) {
+    id: u32
+    sample: fp64 align(32)
+}
+
+fn update(row: Row, gain: fp64) -> Row
+    ensures result.id == row.id
+{
+    row.sample *= gain
+    return row
+}
+
+fn main() {
+    let rows: Row[2] = Row { id: 7, sample: 0.25 }
+    rows[1] = update(rows[0], 5.0)
+    let row = &rows[1]
+    let sample = &rows[1].sample
+    print(sizeof(Row))
+    print(alignof(Row))
+    print(offsetof(Row, sample))
+    print(is_aligned(row, 64))
+    print(is_aligned(sample, 32))
+    print(rows[1].sample)
+}

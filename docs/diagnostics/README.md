@@ -92,3 +92,7 @@ Run `make update-diagnostics`, review the diff and run `make test`. The [native 
 E0215 (`FLOAT_LITERAL_RANGE`) reports a decimal literal that rounds to infinity. D2 includes its spelling with sign, target type, rounding rule and a decimal string describing the largest finite magnitude.
 
 E0216 (`FLOAT_TO_INTEGER`) reports an invalid [floating-point conversion](../floats.md#conversions). The literal checker and generated code use the same fields at D2. `source_type` and `raw_bits` preserve the complete input, including a non-finite value. `target_type`, `lower_bound`, `upper_bound`, `rounding` and `store_performed` describe the rejected conversion. Interpret `raw_bits` as an unsigned integer of the source width. A JSON reader that converts all numbers to binary64 can lose low bits. When available, `sources` identifies the operand declaration.
+
+## Alignment diagnostics
+
+E0130 (`INVALID_LAYOUT`) identifies invalid [alignment requests](../layout.md#explicit-alignment). For a numeric request outside the permitted range or with multiple bits set, D2 adds `requested_alignment`, `minimum_alignment` and `maximum_alignment`, in bytes. For a field, D1 and D2 include its name. For example, `time: u64 align(4)` requires at least eight bytes of alignment on this target.

@@ -1,0 +1,150 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+#import from [support] *
+#import from [schema] *
+#import from [json] *
+#import from [diagnostics] *
+#import from [rejections] *
+
+private record Row align(64) { x: u32, y: i32 align(32) }
+private record Group { first: i32, row: Row }
+private union Maybe { None, Some: Row }
+private var pages: u8[2] align(4096) = 0
+private var rows: Row[2] align(256) = Row { x: 1, y: 5 }
+
+private fn check_row(p: ptr<const Row>, expected: i32) {
+    check(is_aligned(p, 64), "pointer has record alignment")
+    unsafe { check(p[0].y == expected, "pointer points at the right row") }
+}
+
+private fn descend(n: i32, row: Row, values: mut view i32) -> Row
+    requires n >= 0
+    ensures result.y == row.y + n
+{
+    // One return precedes the declaration that raises frame alignment.
+    if n == 0 { return row }
+    let slot: u8 align(4096) = 12
+    let address = &slot
+    check(is_aligned(address, 4096), "realigned frame")
+    check_row(&row, row.y)
+    row.y += 1
+    values[0] += 1
+    let next = descend(n - 1, row, mut values)
+    check(slot == 12 && next.y == row.y + n - 1, "caller slots survive recursion")
+    return next
+}
+
+private fn check_buffers(data: view Row) {
+    for i in 0..len(data) {
+        let field_ptr = &data[i].y
+        check(is_aligned(field_ptr, 32), "field alignment across a borrowed slice")
+        check_row(&data[i], 5)
+    }
+}
+
+private fn alignment_runtime() {
+    begin("storage alignment, stride, snapshots, nested records and postconditions")
+    check(alignof(Row) == 64 && sizeof(Row) == 64 && offsetof(Row, y) == 32, "row layout")
+    check(alignof(Group) == 64 && sizeof(Group) == 128 && offsetof(Group, row.y) == 96, "nested layout")
+    check(sizeof(Maybe) == 128 && alignof(Maybe) == 64, "union padding")
+    let global_ptr = &pages
+    let adjacent = &pages[1]
+    check(is_aligned(global_ptr, 4096) && !is_aligned(adjacent, 2), "base request preserves byte stride")
+    let first = &rows
+    check(is_aligned(first, 256), "global record array")
+    check_buffers(rows)
+    let local: Row[4] align(512) = rows[0]
+    let base = &local[0]
+    check(is_aligned(base, 512), "local record array")
+    check_buffers(local[1..4])
+    let group_value = Group { first: 7, row: local[1] }
+    check_row(&group_value.row, 5)
+    let item = Maybe.Some(group_value.row)
+    switch item {
+        case Maybe.None { fail("missing payload") }
+        case Maybe.Some(row) { check_row(&row, 5) }
+    }
+    let data: i32[2] align(128) = 0
+    let invoke = &descend
+    let result = invoke(16, rows[1], mut data[1..2])
+    check_row(&result, 21)
+    check(data[1] == 16 && data[0] == 0 && rows[1].y == 5, "mutable view and immutable copy")
+    let heap: ptr<Row> = malloc(4 * sizeof(Row), rows[1])
+    check_buffers(heap)
+    unsafe {
+        check(realloc(mut heap, 129 * sizeof(Row), heap[1]), "grow aligned records")
+        check_buffers(heap)
+        free(heap)
+    }
+}
+
+private fn alignment_grid() {
+    begin("every power of two through one page in default and D2 mode")
+    let fd = writer("alignment-grid.plek")
+    write_text(fd, "#import from [standard] *\n#import from <st-memory> *\nfn main(){\n")
+    for shift in 0..13 {
+        let n: u32 = 1 << shift
+        write_text(fd, "if true {let items:u8[5] align(")
+        write_u32(fd, n)
+        write_text(fd, ")=0\nlet p=&items\nif !is_aligned(p,")
+        write_u32(fd, n)
+        write_text(fd, "){exit_process(1)}}\n")
+    }
+    write_text(fd, "}\n")
+    close_file(fd)
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("alignment-grid.plek")
+        run("empty", 0)
+        expect_file("out", "")
+        expect_file("err", "")
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/alignment.plek")
+        run("empty", 0)
+        expect_file("out", "64\n64\n32\ntrue\ntrue\n1.25\n")
+        expect_file("err", "")
+    }
+}
+
+fn alignment_tests() {
+    alignment_runtime()
+    alignment_grid()
+    begin("alignment limits and public layout evidence")
+    must_reject("var data:i32 align(2)=0\nfn main(){}", "E0130")
+    must_reject("fn main(){let a:u8[16] align(3)=0}", "E0130")
+    must_reject("fn main(){let a:i64 align(0)=0}", "E0130")
+    must_reject("fn main(){let a:i8 align(-1)=0}", "E0130")
+    must_reject("fn main(){let a:i8 align(8192)=0}", "E0130")
+    must_reject("fn main(){let a:i8 align(8) align(16)=0}", "E0130")
+    must_reject("record R align(8){x:i32 align(16)}\nfn main(){}", "E0130")
+    must_reject("record R align(128){x:i32}\nvar r:R align(64)=R{x:0}\nfn main(){}", "E0130")
+    must_reject("record R align(4096){x:i32}\nvar a:R[65537]=R{x:1}\nfn main(){}", "E0121")
+    save("weak.plek", "record Bad repr(C) { x:u8, time:u64 align(4) }")
+    detailed_flags()
+    argument("api")
+    argument("weak.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0130")
+    expect("field", "time")
+    expect("requested_alignment", "4")
+    expect("minimum_alignment", "8")
+    expect("maximum_alignment", "4096")
+    missing("minimum_alignment")
+    detailed_flags()
+    argument("api")
+    argument("examples/alignment.plek")
+    run("empty", 0)
+    read_report("out")
+    let row = head[field(report, "exports")]
+    expect_field(row, "signature", "record Row align(64) { id: u32, sample: fp64 align(32) }")
+    let layout = field(row, "layout")
+    expect_field(layout, "size", "64")
+    expect_field(layout, "alignment", "64")
+    let sample_field = link[head[field(layout, "fields")]]
+    expect_field(sample_field, "alignment", "32")
+    expect_field(sample_field, "offset", "32")
+}

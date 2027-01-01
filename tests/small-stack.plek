@@ -61,6 +61,15 @@ fn main() {
     expect_file("out", "")
     expect_file("err", "E0206 STACK_LIMIT_EXCEEDED at line 1, column 4\n")
 
+    begin("alignment padding counts against the stack budget")
+    save("aligned.plek", "#import from [standard] *\nfn descend(n:i32)->i32{\nlet page:u8 align(4096)=0\nif n==0{return i32(page)}\nreturn descend(n-1)}\nfn main(){let n=descend(500)}")
+    argument("./stage3")
+    child("aligned.plek", "aligned", true, 0)
+    argument("./aligned")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", "E0206 STACK_LIMIT_EXCEEDED at line 2, column 4\n")
+
     begin("re-entry through a system library inherits the original stack floor")
     save("callback.plek", "extern \"libc.so.6\" fn qsort(a:ptr<i32>,n:u64,w:u64,cb:fn(ptr<const i32>,ptr<const i32>)->i32)\nfn compare(a:ptr<const i32>,b:ptr<const i32>)->i32{let local:i32[70000]=0\nreturn 0}\nfn main(){let data:i32[70000]=0\nunsafe{qsort(&mut data,2,4,&compare)}}")
     argument("./stage3")

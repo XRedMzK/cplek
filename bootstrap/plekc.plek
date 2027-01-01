@@ -1044,6 +1044,14 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
         if diagnostic_level >= 2 {
             if same_text(code, "E0201") || same_text(code, "E0202") { arithmetic_details() }
             float_diagnostics(t)
+            if bad_alignment >= 0 {
+                next_key("requested_alignment")
+                decimal(bad_alignment)
+                next_key("minimum_alignment")
+                decimal(minimum_alignment)
+                next_key("maximum_alignment")
+                decimal(maximum_alignment)
+            }
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
             if uncovered_kind < 0 { enum_header(-uncovered_kind) }
             if tagged(uncovered_kind) { union_details(uncovered_kind - record_base) }
@@ -3243,16 +3251,62 @@ fn align_up(value: i32, alignment: i32) -> i32 {
     return (value + alignment - 1) / alignment * alignment
 }
 
+// Linux mappings and all supported storage classes can guarantee up to
+// a page. An object request changes its base, never the element stride.
+var const maximum_alignment: i32 = 4096
+var bad_alignment: i32 = -1
+var minimum_alignment: i32 = 0
+var explicit_field: i32[4096] = 0
+var record_extent: i32[4097] = 0
+
+fn natural_alignment(kind: i32) -> i32 {
+    if kind > record_base { return record_alignment[kind - record_base] }
+    return element_bytes(kind)
+}
+
+fn alignment_request() -> i32 {
+    if !eat("align") { return 0 }
+    expect("(")
+    if !digit(source[first[pos]]) || float_token[pos] {
+        layout_error(pos, "alignment requires an integer literal")
+    }
+    let value = literal(1, false).lo
+    expect(")")
+    if at("align") { layout_error(pos, "duplicate alignment request") }
+    return value
+}
+
+fn effective_alignment(site: i32, requested: i32, required: i32, member: i32) -> i32 {
+    if site == 0 { return required }
+    if requested < required || requested > maximum_alignment || (requested & (requested - 1)) != 0 {
+        field_problem = member
+        bad_alignment = requested
+        minimum_alignment = required
+        layout_error(site, "alignment must be a power of two from the natural alignment through 4096")
+    }
+    return requested
+}
+
+fn storage_alignment(kind: i32) -> i32 {
+    let site = pos + 2
+    if !at("align") { return natural_alignment(kind) }
+    return effective_alignment(site, alignment_request(), natural_alignment(kind), 0)
+}
+
 // A nested value carries its full stride, including tail padding.
 // Its alignment can be much smaller than its size.
 fn place_field(id: i32, f: i32) {
     let kind = field_type[f]
     let size = element_bytes(kind)
-    let alignment = size
-    if kind > record_base { alignment = record_alignment[kind - record_base] }
+    let alignment = natural_alignment(kind)
     if c_layout[id] == 0 {
         if size < 4 { size = 4 }
         if alignment < 4 { alignment = 4 }
+    }
+    if at("align") {
+        let site = pos + 2
+        alignment = effective_alignment(site, alignment_request(), alignment, field_token[f])
+        explicit_field[f] = alignment
     }
     if alignment > record_alignment[id] { record_alignment[id] = alignment }
     field_offset[f] = align_up(record_bytes[id], alignment)
@@ -3261,6 +3315,11 @@ fn place_field(id: i32, f: i32) {
         layout_error(pos - 1, "record exceeds the 256 MiB storage limit")
     }
     record_bytes[id] = field_offset[f] + size
+    // Tail padding contributes no INTEGER or SSE return slot.
+    record_extent[id] = record_bytes[id]
+    if kind > record_base && c_layout[id] != 0 {
+        record_extent[id] = field_offset[f] + record_extent[kind - record_base]
+    }
     if c_layout[id] != 0 && record_bytes[id] <= 16 && !floating(kind) {
         let mask = 1
         if kind > record_base { mask = integer_fields[kind - record_base] }
@@ -3811,6 +3870,9 @@ fn record_declaration() {
         expect(")")
         c_layout[id] = 1
     }
+    let request_site = 0
+    if at("align") { request_site = pos + 2 }
+    let requested = alignment_request()
     expect("{")
     while at("}") == false {
         if fields >= 4096 { limit("record field limit") }
@@ -3838,6 +3900,7 @@ fn record_declaration() {
         field_end()
     }
     if field_count[id] == 0 { problem(t, "E0124", "INVALID_RECORD", "empty record") }
+    record_alignment[id] = effective_alignment(request_site, requested, record_alignment[id], 0)
     record_bytes[id] = align_up(record_bytes[id], record_alignment[id])
     expect("}")
 }
@@ -3900,12 +3963,58 @@ fn global_field(kind: i32) {
     pos = pos + 1
 }
 
-// All local record storage, including temporaries, is covered by the
-// function's stack guard. An expression produces an address in rax.
-fn reserve_cells(cells: i32) -> i32 {
-    frame += (cells + 1) / 2 * 8
+// The common frame uses the incoming eight-byte alignment. Stronger
+// requests move the frame base at entry and keep positive offsets valid
+// by copying the incoming argument slots, including the hidden result.
+var frame_alignment: i32 = 8
+var returns_at: i32[131072] = 0
+var return_count: i32 = 0
+
+fn reserve_aligned(cells: i32, alignment: i32) -> i32 {
+    if alignment > frame_alignment { frame_alignment = alignment }
+    frame = align_up(frame + (cells + 1) / 2 * 8, alignment)
     if frame > storage_limit { limit("local storage limit") }
     return -frame
+}
+
+fn reserve_cells(cells: i32) -> i32 { return reserve_aligned(cells, 8) }
+
+fn branch_at(site: i32, destination: i32) {
+    image[site] = 233
+    patch(site + 1, destination - site - 5)
+}
+
+fn finish_frame(id: i32, size: i32, body: i32) {
+    if frame_alignment == 8 {
+        patch(size, frame)
+        leave_function()
+        return
+    }
+    // A return may precede the first aligned declaration. Redirect all
+    // five-byte epilogues to recover the original rbp before leave/ret.
+    for i in 0..return_count { branch_at(returns_at[i], pc) }
+    ins("488b6d00") // mov rbp, [rbp]
+    leave_function()
+    // Replace the seven-byte sub rsp,imm32 with a jump to this setup.
+    branch_at(size - 3, pc)
+    let slots = arg_slots[id]
+    if types[id] > record_base { slots += 1 }
+    ins("4c8d95") // lea r10,[rbp - space for the incoming slots]
+    word(-16 - 8 * slots)
+    ins("4981e2")
+    word(-frame_alignment)
+    ins("498da2") // lea rsp,[r10 - frame]
+    word(-frame)
+    ins("4c39f4")
+    guard(130, size + 4) // original stack check reports E0206 before a write
+    ins("49892a") // [r10] = rbp
+    if slots != 0 {
+        ins("488d7510498d7a10b9") // rsi = rbp+16, rdi = r10+16
+        word(slots)
+        ins("f348a5")
+    }
+    ins("4c89d5")
+    jump(233, body)
 }
 
 fn local_address(offset: i32) {
@@ -3928,7 +4037,7 @@ fn copy_record(kind: i32, copies: i32) {
 }
 
 fn reserve_record(kind: i32) -> i32 {
-    return reserve_cells((element_bytes(kind) + 3) / 4)
+    return reserve_aligned((element_bytes(kind) + 3) / 4, natural_alignment(kind))
 }
 
 fn local_copy(kind: i32) -> i32 {
@@ -4094,13 +4203,14 @@ fn record_binding(t: i32, kind: i32, immutable: bool, global: bool) {
     let n = 1
     let array = eat("[")
     if array { n = array_length(kind) }
+    let alignment = storage_alignment(kind)
     expect("=")
     let layout = kind - record_base
     let stride = record_bytes[layout]
     let size = n * stride
     let location = 0
     if global {
-        global_bytes = align_up(global_bytes, record_alignment[layout])
+        global_bytes = align_up(global_bytes, alignment)
         if size > storage_limit - global_bytes { limit("global storage limit") }
         location = 268435456 + global_bytes
         global_bytes += size
@@ -4110,7 +4220,7 @@ fn record_binding(t: i32, kind: i32, immutable: bool, global: bool) {
             copy_record(kind, n)
         }
     } else {
-        location = reserve_cells((size + 3) / 4)
+        location = reserve_aligned((size + 3) / 4, alignment)
         local_address(location)
         assign_record(kind, n)
     }
@@ -4141,12 +4251,15 @@ fn global_binding() {
     if immutable { fixed[id] = 1 }
     let size = 4
     if wide(kind) || kind == 13 || function_kind(kind) { size = 8 }
-    global_bytes = align_up(global_bytes, size)
+    let boundary = size
     if eat("[") {
         if immutable { problem(pos - 1, "E0121", "INVALID_BUFFER", "constant buffer") }
         lengths[id] = array_length(kind)
         size = (lengths[id] * element_bytes(kind) + 3) / 4 * 4
     }
+    let alignment = storage_alignment(kind)
+    if alignment > boundary { boundary = alignment }
+    global_bytes = align_up(global_bytes, boundary)
     if size > storage_limit - global_bytes { limit("global storage limit") }
     locations[id] = 268435456 + global_bytes
     global_bytes = global_bytes + size
@@ -4845,9 +4958,11 @@ fn api_layout(id: i32) {
         decimal(field_offset[f])
         next_key("size")
         decimal(element_bytes(field_type[f]))
-        if field_type[f] > record_base {
+        if explicit_field[f] != 0 || field_type[f] > record_base {
             next_key("alignment")
-            decimal(record_alignment[field_type[f] - record_base])
+            if explicit_field[f] != 0 { decimal(explicit_field[f]) } else {
+                decimal(natural_alignment(field_type[f]))
+            }
         }
         message("}")
     }
@@ -7214,11 +7329,12 @@ fn local_binding() {
     }
     if eat("[") {
         let n = array_length(annotation)
+        let alignment = storage_alignment(annotation)
         expect("=")
         if annotation >= 0 { zero_initializer(annotation) }
         // Evaluate a function initializer before making the array visible.
         let cells = (n * element_bytes(annotation) + 3) / 4
-        let location = reserve_cells(cells)
+        let location = reserve_aligned(cells, alignment)
         if function_kind(annotation) { function_fill(annotation, location, n) }
         let buffer = bind(t, annotation)
         if immutable { fixed[buffer] = 1 }
@@ -7238,6 +7354,11 @@ fn local_binding() {
         ins("31c0f3ab")            // xor eax,eax, rep stosd
         return
     }
+    let alignment = 8
+    if at("align") {
+        if annotation == 0 { layout_error(pos, "aligned locals require an explicit type") }
+        alignment = storage_alignment(annotation)
+    }
     expect("=")
     let start = pos
     let kind = typed(1, annotation)
@@ -7254,7 +7375,7 @@ fn local_binding() {
         return
     }
     remember(id)
-    locations[id] = reserve_cells(2)
+    locations[id] = reserve_aligned(2, alignment)
     access(id, kind, true)
 }
 
@@ -7726,6 +7847,8 @@ fn statement() -> bool {
         end_line()
         check_results(globals + arity[current], site, "return")
         release_scope(globals + arity[current])
+        returns_at[return_count] = pc
+        return_count += 1
         leave_function()
         return true
     }
@@ -7822,6 +7945,16 @@ fn abi_size(kind: i32, mode: i32) -> i32 {
     return align_up(element_bytes(kind), 8)
 }
 
+// A 16-byte record may consist of a single eightbyte plus tail
+// padding. Padding has NO_CLASS and consumes no register.
+fn abi_parts(kind: i32, mode: i32) -> i32 {
+    if mode != 0 || kind <= record_base { return 1 }
+    if record_extent[kind - record_base] <= 8 { return 1 }
+    return 2
+}
+
+var abi_boundary: i32 = 16
+
 fn abi_result(id: i32) -> i32 { return 16 + 8 * arg_slots[id] }
 
 fn abi_sse(kind: i32, mode: i32, part: i32) -> bool {
@@ -7831,6 +7964,7 @@ fn abi_sse(kind: i32, mode: i32, part: i32) -> bool {
 }
 
 fn abi_classify(id: i32) -> i32 {
+    abi_boundary = 16
     let gp = 0
     let sse = 6
     if abi_size(types[id], 0) > 16 { gp = 1 }
@@ -7842,7 +7976,7 @@ fn abi_classify(id: i32) -> i32 {
             // neither bank, even if its first eightbyte would have fit.
             let g = gp
             let x = sse
-            for part in 0..span / 8 {
+            for part in 0..abi_parts(arg_types[a], arg_mode[a]) {
                 let location = g
                 if abi_sse(arg_types[a], arg_mode[a], part) {
                     location = x
@@ -7858,10 +7992,16 @@ fn abi_classify(id: i32) -> i32 {
                 continue
             }
         }
+        if arg_mode[a] == 0 && arg_types[a] > record_base {
+            let alignment = natural_alignment(arg_types[a])
+            if alignment > abi_boundary { abi_boundary = alignment }
+            used = align_up(used, alignment)
+        }
+        if span > storage_limit - used { limit("foreign argument storage limit") }
         abi_place[a] = -1 - used
         used += span
     }
-    return align_up(used, 16)
+    return align_up(used, abi_boundary)
 }
 
 // Small results use rax/rdx and xmm0/xmm1 independently. The native
@@ -7870,7 +8010,10 @@ fn abi_record_result(kind: i32, callback: bool) {
     if callback { ins("4989c2") } // keep the result address in r10
     let gp = 0
     let sse = 0
-    for part in 0..abi_size(kind, 0) / 8 {
+    if !callback && abi_size(kind, 0) == 16 && abi_parts(kind, 0) == 1 {
+        ins("48c7470800000000") // clear the unused high eightbyte
+    }
+    for part in 0..abi_parts(kind, 0) {
         if abi_sse(kind, 0, part) {
             if callback {
                 ins("f3410f7e") // movq xmmN, [r10 + offset]
@@ -7911,7 +8054,7 @@ fn foreign_argument(id: i32, a: i32) {
         } else {
             ins("4989c2498b02") // r10 = snapshot, rax = first eightbyte
             abi_register(location)
-            if span == 16 {
+            if abi_parts(kind, 0) == 2 {
                 ins("498b4208")
                 abi_register(abi_second[a])
             }
@@ -7937,7 +8080,8 @@ fn foreign_adapter(id: i32) {
     ins("48892c25")
     word(active_adapter)
     ins("500fae5de0") // save the C Plek MXCSR at rbp-32
-    ins("4883e4f0") // align before reserving stack arguments
+    ins("4881e4") // align before reserving stack arguments
+    word(-abi_boundary)
     if stack_bytes > 0 {
         ins("4881ec")
         word(stack_bytes)
@@ -7984,8 +8128,10 @@ fn spill_offset(location: i32) -> i32 {
     return -152 + 8 * (location - 6)
 }
 
-fn mixed_pair(a: i32) -> bool {
-    return abi_place[a] >= 0 && abi_size(arg_types[a], arg_mode[a]) == 16 &&
+fn callback_copy(a: i32) -> bool {
+    if abi_place[a] < 0 || arg_mode[a] != 0 || arg_types[a] <= record_base { return false }
+    if natural_alignment(arg_types[a]) == 16 { return true }
+    return abi_size(arg_types[a], 0) == 16 &&
         spill_offset(abi_second[a]) != spill_offset(abi_place[a]) + 8
 }
 
@@ -8001,7 +8147,7 @@ fn callback_adapter(id: i32, foreign_call: i32) {
     ins("4d8b73f84d8b7bf0") // r14 and r15 saved by foreign_adapter
     let pairs = 0
     for a in arg_start[id]..arg_start[id] + arity[id] {
-        if mixed_pair(a) { pairs += 1 }
+        if callback_copy(a) { pairs += 1 }
     }
     ins("488d8424")
     word(-8 * arg_slots[id] - 48 - 72 - 16 * pairs)
@@ -8014,12 +8160,16 @@ fn callback_adapter(id: i32, foreign_call: i32) {
         word(spill_offset(6 + i))
     }
     ins("0fae9d60ffffff410fae53e0") // stmxcsr [rbp-160], ldmxcsr [r11-32]
-    // Mixed-class records are split between the two banks. Rejoin each
-    // pair in a private slot before pushing native arguments.
+    // Join mixed banks and realign 16-byte records before pushing
+    // arguments. rbp-160 and each following snapshot are 16-byte aligned.
     for a in arg_start[id]..arg_start[id] + arity[id] {
-        if mixed_pair(a) {
-            ins("ffb5")
-            word(spill_offset(abi_second[a]))
+        if callback_copy(a) {
+            if abi_parts(arg_types[a], 0) == 2 {
+                ins("ffb5")
+                word(spill_offset(abi_second[a]))
+            } else {
+                ins("6a00")
+            }
             ins("ffb5")
             word(spill_offset(abi_place[a]))
         }
@@ -8035,7 +8185,7 @@ fn callback_adapter(id: i32, foreign_call: i32) {
     for a in arg_start[id]..arg_start[id] + arity[id] {
         let offset = spill_offset(abi_place[a])
         if arg_mode[a] == 0 && arg_types[a] > record_base {
-            if mixed_pair(a) {
+            if callback_copy(a) {
                 snapshot -= 16
                 offset = snapshot
             }
@@ -8133,6 +8283,8 @@ fn compile_function(id: i32) {
     current = id
     has_owners = false
     frame = 0
+    frame_alignment = 8
+    return_count = 0
     let i = 0
     while i < arity[id] {
         let a = arg_start[id] + i
@@ -8151,6 +8303,7 @@ fn compile_function(id: i32) {
     let size = hole()
     ins("4c39f4")          // cmp rsp,r14 before touching any local slot
     stack_guard(names[id], 131, "E0206 STACK_LIMIT_EXCEEDED")
+    let body_start = pc
     while eat("requires") { contract_check(1) }
     post = 0
     if at("ensures") {
@@ -8179,8 +8332,7 @@ fn compile_function(id: i32) {
     if types[id] != 0 {
         if returns == false { problem(names[id], "E0107", "MISSING_RETURN", "missing return") }
     }
-    patch(size, frame)
-    leave_function()
+    finish_frame(id, size, body_start)
     symbols = globals
 }
 

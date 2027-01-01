@@ -349,7 +349,28 @@ private fn float_abi() {
     run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn(fp32),x:fp32)->i32\nfn show(x:fp32){print(fp_bits(x+0.000000059604644775390625))}\nfn main(){unsafe{print(probe(&show,1.0))}\nshow(1.0)}", "1065353216\n16384\n1065353216\n")
 }
 
+private fn aligned_abi() {
+    begin("System V tail padding, stack boundaries and aligned callback copies")
+    start_probe()
+    // Tail padding of a single u64 consumes no second register.
+    machine("488d0437c3")
+    run_probe("#import from [standard] *\nrecord Line repr(C) align(16) { x:u64 }\nextern \"libplekprobe.so\" fn probe(line:Line,n:u64)->Line\nfn main(){unsafe{let r=probe(Line{x:17},25)\nprint(r.x)}}", "42\n")
+    start_probe()
+    // Seven integers force one spill before the 64-byte-aligned record.
+    verify("488d442408a93f000000")
+    machine("488b44240848034424484803842488000000c3")
+    run_probe("#import from [standard] *\nrecord Line repr(C) align(64) { x:i64 }\nextern \"libplekprobe.so\" fn probe(a:i32,b:i32,c:i32,d:i32,e:i32,f:i32,g:i64,line:Line,h:i64)->i64\nfn main(){unsafe{print(probe(1,2,3,4,5,6,9,Line{x:23},10))}}", "42\n")
+    start_probe()
+    verify("488d442408a9ff0f0000")
+    machine("488b442408c3")
+    run_probe("#import from [standard] *\nrecord Page repr(C) align(4096) { x:i64 }\nextern \"libplekprobe.so\" fn probe(data:Page)->i64\nfn main(){unsafe{print(probe(Page{x:42}))}}", "42\n")
+    start_probe()
+    machine("4989fb4889f74889d641ffe3")
+    run_probe("#import from [standard] *\n#import from <st-memory> *\nrecord Line repr(C) align(16) { x:i64 }\nextern \"libplekprobe.so\" fn probe(cb:fn(Line,i64)->Line,line:Line,n:i64)->Line\nfn adjust(a:Line,n:i64)->Line{let p=&a\nif !is_aligned(p,16){exit_process(1)}\na.x+=n\nreturn a}\nfn main(){unsafe{let r=probe(&adjust,Line{x:13},29)\nprint(r.x)}}", "42\n")
+}
+
 fn ffi_tests() {
+    aligned_abi()
     float_abi()
     callback_abi()
     record_abi()
