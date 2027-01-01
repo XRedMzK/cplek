@@ -240,6 +240,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Named scalar states.** [Enums](docs/enums.md) give each state a distinct type and checked code. API snapshots expose implicit renumbering.
+- [ ] **Recoverable tag parsing.** In `State(read_byte())` an unknown code currently stops the program. A parser needs to retain the offending code and keep reading. Add a fallible conversion with exhaustive handling alongside [typed errors](https://github.com/XRedMzK/cplek/issues/61).
+
 - [x] **Typed arrays and slices.** [Typed views](tests/programs/typed-views.plek) let the input example store one byte per byte and let functions borrow a record table. Previously the same byte stream occupied four times the payload space in an i32 buffer.
 - [ ] **Byte-oriented I/O.** Passing a `view u8` still requires an explicit conversion per `write_byte` and the command-line reader takes a `mut view i32`. Add checked bulk byte reads and writes with partial counts and recoverable errors.
 

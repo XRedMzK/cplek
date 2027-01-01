@@ -61,7 +61,8 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, `break`, `continue` and explicit mutation.
 - [Typed pointers](docs/memory.md) borrow storage and retain its bounds. Try `./plekc run examples/pointers.plek` to swap a scalar and an array element.
 - [Heap storage](docs/memory.md#owning-a-heap-buffer) uses typed owners with automatic cleanup on scope exit and explicit early release. Try `./plekc run examples/heap.plek` or [grow a buffer as input arrives](examples/grow.plek).
-- [Source modules](docs/modules.md) import functions, records and global bindings with `#import from "math/summary.plek" *`. Try `./plekc run examples/modules/main.plek`.
+- [Source modules](docs/modules.md) import functions, records, enums and global bindings with `#import from "math/summary.plek" *`. Try `./plekc run examples/modules/main.plek`.
+- [Enums](docs/enums.md) give each state a name and a checked `i32` code. Run `./plekc run examples/enums.plek` or inspect the codes with `./plekc api examples/enums.plek`.
 - [Records](docs/reviewable-code.md#records-by-value) group typed fields in one binding or table. Functions accept and return records by value. Choose [`repr(C)`](docs/layout.md) for a System V scalar layout and inspect field offsets with `./plekc api examples/layout.plek --format=json`.
 - [Foreign calls](docs/ffi.md) use explicit `extern` signatures and `unsafe` blocks. On glibc, try [returning a record](examples/ffi-records.plek) or `./plekc run examples/ffi-sort.plek` for a C Plek callback passed to `qsort`. The compiler itself stays static.
 - [Text and decimal input](docs/text.md) use caller-owned buffers and return a status with each result. Try `printf '42\n' | ./plekc run examples/input.plek`.

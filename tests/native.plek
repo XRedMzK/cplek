@@ -12,6 +12,7 @@
 #import from [wide] *
 #import from [literals] *
 #import from [bits] *
+#import from [enums] *
 #import from [layout_tests] *
 #import from [ffi] *
 #import from [rejections] *
@@ -660,6 +661,7 @@ fn main() {
     wide_tests()
     literal_tests()
     bit_tests()
+    enum_tests()
     example("examples/layout.plek", "24\n8\n2\n8\n16\n")
     layout_tests()
     ffi_tests()

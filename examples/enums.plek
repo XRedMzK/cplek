@@ -1,0 +1,19 @@
+#import from [standard] *
+
+enum State { Idle, Ready = 3, Done }
+
+record Job { id: i32, state: State }
+
+fn start(code: i32) -> Job
+    requires code == i32(State.Ready)
+    ensures result.state == State.Ready
+{
+    return Job { id: 17, state: State(code) }
+}
+
+fn main() {
+    let job = start(3)
+    print(job.state)
+    job.state = State.Done
+    print(i32(job.state))
+}

@@ -13,7 +13,9 @@ make check-api
 
 ## What the snapshot contains
 
-The compiler sorts exports by ASCII name. It includes public functions, record fields in layout order and global declarations including their initializers. Function parameters retain their names, types and `mut view` permissions. Preconditions and postconditions retain evaluation order. Comments, whitespace, declaration order, private declarations and function bodies do not affect the output. Each source file has its own public API. The entry point and declarations from imported files are excluded under the [module visibility rules](modules.md).
+The compiler sorts exports by ASCII name. It includes public functions, enums, record fields in layout order and global declarations including their initializers. Function parameters retain their names, types and `mut view` permissions. Preconditions and postconditions retain evaluation order. Comments, whitespace, declaration order, private declarations and function bodies do not affect the output. Each source file has its own public API. The entry point and declarations from imported files are excluded under the [module visibility rules](modules.md).
+
+For [enum declarations](enums.md), the text signature lists every code in decimal, including implicit values. JSON adds `"representation":"i32"` and a `variants` array with `name` and `value` in declaration order. Changing a code or adding a variant triggers review because callers may rely on the current set of values.
 
 For `./plekc api examples/contracts.plek` the text form is
 

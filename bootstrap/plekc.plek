@@ -407,6 +407,10 @@ fn deliver() {
 }
 
 fn type_name(kind: i32) -> str {
+    if kind < 0 {
+        let t = names[-kind]
+        return text_from(source[first[t]..last[t]])
+    }
     if kind == 0 { return "void" }
     if kind == 1 { return "i32" }
     if kind == 2 { return "bool" }
@@ -949,6 +953,18 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 message(received)
             }
         }
+        if failed_enum != 0 {
+            message(" ")
+            emit_name(names[failed_enum])
+            if failed_variant != 0 {
+                message(".")
+                emit_name(failed_variant)
+            } else {
+                message("(")
+                signed_decimal(failed_tag)
+                message(")")
+            }
+        }
         if failed_callback != 0 { callback_types() }
         if str_len(requested_path) != 0 {
             message(" ")
@@ -993,6 +1009,16 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
         if diagnostic_level >= 2 {
             if same_text(code, "E0201") || same_text(code, "E0202") { arithmetic_details() }
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
+            if failed_enum != 0 {
+                enum_header(failed_enum)
+                if failed_variant != 0 {
+                    next_key("variant")
+                    quoted_name(failed_variant)
+                } else {
+                    next_key("discriminant")
+                    signed_decimal(failed_tag)
+                }
+            }
             if failed_owner != 0 { static_memory_details() }
             if bad_shift.target != 0 { shift_details() }
             if oversized_count != 0 {
@@ -2247,6 +2273,89 @@ fn emit_string(t: i32) {
     resolve(skip)
 }
 
+// Share one table between printing and checked dynamic conversions.
+// eax is preserved. A match returns the label in rsi and its size in edx.
+// A miss returns a zero address.
+fn enum_lookup(id: i32) {
+    if enums[id].lookup_code == 0 {
+        ins("e9")
+        let skip = hole()
+        let table = pc
+        for i in enums[id].start..enums[id].start + enums[id].count {
+            word(variants[i].value)
+            let size = hole()
+            embedding = 1
+            emit_name(names[id])
+            message(".")
+            emit_name(variants[i].name)
+            diagnostic_byte(10)
+            embedding = 0
+            patch(size, pc - size - 4)
+        }
+        enums[id].lookup_code = pc
+        ins("be")
+        word(image_base + table)
+        ins("b9")
+        word(enums[id].count)
+        let again = pc
+        ins("3b060f84")
+        let found = hole()
+        ins("8b5604488d741608ffc9")
+        guard(133, again)
+        ins("31f6c3")
+        resolve(found)
+        ins("8b56044883c608c3")
+        resolve(skip)
+    }
+    jump(232, enums[id].lookup_code)
+}
+
+fn enum_guard(t: i32, id: i32) {
+    enum_lookup(id)
+    ins("85f60f85")
+    let ok = hole()
+    ins("4189c1") // keep the invalid discriminant across diagnostic writes
+    let site = fragment()
+    if diagnostic_level < 0 {
+        message("E0214 INVALID_DISCRIMINANT at line ")
+        decimal(line_of[t])
+        message(", column ")
+        decimal(column_of[t])
+    } else {
+        error_prefix(t, "E0214", "INVALID_DISCRIMINANT", "integer does not name an enum variant")
+        if diagnostic_level == 2 {
+            enum_header(id)
+            next_key("discriminant")
+            write_fragment(site)
+            ins("4489c8")
+            jump(232, error_printer)
+            site = fragment()
+        }
+        message("}")
+    }
+    diagnostic_byte(10)
+    write_fragment(site)
+    ins("bf")
+    word(1)
+    terminate()
+    resolve(ok)
+}
+
+fn enum_cast(t: i32, id: i32) -> i32 {
+    require_type(typed(1, 1), 1)
+    expect(")")
+    if known != 0 {
+        for i in enums[id].start..enums[id].start + enums[id].count {
+            if variants[i].value == fact.lo { return -id }
+        }
+        failed_enum = id
+        failed_tag = fact.lo
+        problem(t, "E0214", "INVALID_DISCRIMINANT", "integer does not name an enum variant")
+    }
+    enum_guard(t, id)
+    return -id
+}
+
 fn print_text() {
     ins("8b08488d748808")    // rsi = scalar table + 8 + 4 * length
     ins("8b56fc")           // byte length at rsi - 4
@@ -2400,6 +2509,11 @@ fn read_type() -> i32 {
         need_string()
         return 9
     }
+    let id = find(pos)
+    if enums[id].count != 0 {
+        pos += 1
+        return -id
+    }
     problem(pos, "E0101", "UNKNOWN_TYPE", "unknown type")
     return 0
 }
@@ -2552,7 +2666,7 @@ fn reserved() -> bool {
     if at("len") { return true }
     if at("mut") { return true }
     if at("view") { return true }
-    if at("record") { return true }
+    if at("record") || at("enum") { return true }
     if at("if") { return true }
     if at("else") { return true }
     if number_type(pos) != 0 { return true }
@@ -2585,8 +2699,8 @@ fn zero_initializer(kind: i32) {
 }
 
 fn array_length(kind: i32) -> i32 {
-    if !integer(kind) && kind != 2 && kind <= record_base {
-        problem(pos - 1, "E0121", "INVALID_BUFFER", "expected integer, bool or record elements")
+    if kind >= 0 && !integer(kind) && kind != 2 && kind <= record_base {
+        problem(pos - 1, "E0121", "INVALID_BUFFER", "expected integer, bool, enum or record elements")
     }
     let n = literal(1, false).lo
     if n < 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "empty buffer") }
@@ -2638,6 +2752,164 @@ fn field_end() {
     end_line()
 }
 
+// Scalar enum types have negative symbol IDs. A variant never becomes
+// a free-standing value in a module's namespace.
+record EnumInfo { start: i32, count: i32, lookup_code: i32 }
+record Variant { name: i32, value: i32 }
+var enums: EnumInfo[4097] = EnumInfo { start: 0, count: 0, lookup_code: 0 }
+var variants: Variant[4096] = Variant { name: 0, value: 0 }
+var variant_count: i32 = 0
+var failed_enum: i32 = 0
+var failed_variant: i32 = 0
+var failed_tag: i32 = 0
+
+fn signed_decimal(n: i32) {
+    if n == -2147483648 {
+        message("-2147483648")
+        return
+    }
+    if n < 0 {
+        message("-")
+        n = -n
+    }
+    decimal(n)
+}
+
+fn signed_fact(n: i32) -> Bits {
+    let high = 0
+    if n < 0 { high = -1 }
+    return Bits { lo: n, hi: high }
+}
+
+// Names can come from an imported module outside the active token range.
+fn emit_name(t: i32) {
+    for i in first[t]..last[t] { diagnostic_byte(source[i]) }
+}
+
+fn quoted_name(t: i32) {
+    diagnostic_byte(34)
+    emit_name(t)
+    diagnostic_byte(34)
+}
+
+fn enum_variants(id: i32) {
+    next_key("variants")
+    message("[")
+    for i in enums[id].start..enums[id].start + enums[id].count {
+        if i != enums[id].start { message(",") }
+        message("{")
+        key("name")
+        quoted_name(variants[i].name)
+        next_key("value")
+        signed_decimal(variants[i].value)
+        message("}")
+    }
+    message("]")
+}
+
+fn enum_header(id: i32) {
+    next_key("enum")
+    quoted_name(names[id])
+    next_key("enum_declaration")
+    message("{")
+    json_position(names[id])
+    message("}")
+    enum_variants(id)
+}
+
+fn enum_snapshot(id: i32) {
+    let json = diagnostic_level >= 0
+    if json { diagnostic_byte(34) }
+    message("enum ")
+    emit_name(names[id])
+    message(" { ")
+    for i in enums[id].start..enums[id].start + enums[id].count {
+        if i != enums[id].start { message(", ") }
+        emit_name(variants[i].name)
+        message(" = ")
+        signed_decimal(variants[i].value)
+    }
+    message(" }")
+    if json {
+        diagnostic_byte(34)
+        next_key("representation")
+        json_string("i32")
+        enum_variants(id)
+    }
+}
+
+fn enum_declaration() {
+    let t = identifier()
+    let id = bind(t, 0)
+    enums[id].start = variant_count
+    expect("{")
+    while !at("}") {
+        if variant_count >= 4096 { limit("enum variant limit") }
+        let name = identifier()
+        let value = 0
+        if eat("=") {
+            value = literal(1, eat("-")).lo
+        } else {
+            if enums[id].count != 0 {
+                let previous = variants[variant_count - 1].value
+                if previous == 2147483647 {
+                    problem(name, "E0132", "INVALID_ENUM", "implicit enum value exceeds i32")
+                }
+                value = previous + 1
+            }
+        }
+        for i in enums[id].start..variant_count {
+            if same(name, variants[i].name) {
+                previous_name = variants[i].name
+                problem(name, "E0103", "DUPLICATE_NAME", "duplicate enum variant")
+            }
+            if value == variants[i].value {
+                previous_name = variants[i].name
+                problem(name, "E0132", "INVALID_ENUM", "duplicate enum discriminant")
+            }
+        }
+        variants[variant_count] = Variant { name: name, value: value }
+        variant_count += 1
+        enums[id].count += 1
+        field_end()
+    }
+    if enums[id].count == 0 { problem(t, "E0132", "INVALID_ENUM", "empty enum") }
+    expect("}")
+}
+
+fn variant_index(id: i32) -> i32 {
+    expect(".")
+    let t = identifier()
+    for i in enums[id].start..enums[id].start + enums[id].count {
+        if same(t, variants[i].name) { return i }
+    }
+    failed_enum = id
+    failed_variant = t
+    problem(t, "E0133", "UNKNOWN_VARIANT", "unknown enum variant")
+    return 0
+}
+
+fn qualified_variant(kind: i32) -> i32 {
+    let t = pos
+    let id = find(t)
+    if enums[id].count == 0 {
+        problem(t, "E0132", "INVALID_ENUM", "expected a qualified enum variant")
+    }
+    require_at(t, -id, kind)
+    pos += 1
+    return variant_index(id)
+}
+
+fn enum_fill(kind: i32, destination: i32, n: i32) {
+    let index = qualified_variant(kind)
+    if destination >= 0 { ins("bf") } else { ins("488dbd") }
+    word(destination)
+    constant(variants[index].value)
+    ins("b9")
+    word(n)
+    ins("f3ab")
+}
+
 fn record_declaration() {
     let t = identifier()
     let id = bind(t, 0)
@@ -2684,6 +2956,10 @@ fn require_field(layout: i32, t: i32) -> i32 {
 }
 
 fn global_field(kind: i32) {
+    if kind < 0 {
+        constant(variants[qualified_variant(kind)].value)
+        return
+    }
     if integer(kind) {
         emit_integer(kind, literal(kind, eat("-")))
         return
@@ -2880,10 +3156,15 @@ fn global_binding() {
     global_bytes = global_bytes + size
     expect("=")
     if lengths[id] > 0 {
-        zero_initializer(kind)
+        if kind < 0 { enum_fill(kind, locations[id], lengths[id]) } else { zero_initializer(kind) }
     } else {
-        if integer(kind) {
-            let initial = literal(kind, eat("-"))
+        if integer(kind) || kind < 0 {
+            let initial = Bits { lo: 0, hi: 0 }
+            if kind < 0 {
+                initial = signed_fact(variants[qualified_variant(kind)].value)
+            } else {
+                initial = literal(kind, eat("-"))
+            }
             emit_integer(kind, initial)
             if immutable {
                 has_fact[id] = 1
@@ -3449,7 +3730,7 @@ fn api_snapshot() {
             token_text(api_start[id])
             next_key("signature")
         }
-        api_range(api_start[id], api_end[id])
+        if enums[id].count != 0 { enum_snapshot(id) } else { api_range(api_start[id], api_end[id]) }
         if json && field_count[id] != 0 { api_layout(id) }
         if !json { message("\n") }
         if bodies[id] > 0 {
@@ -3483,11 +3764,15 @@ fn declarations() {
                 expect("fn")
                 signature(library)
             } else {
-                if eat("record") {
-                    record_declaration()
+                if eat("enum") {
+                    enum_declaration()
                 } else {
-                    expect("var")
-                    global_binding()
+                    if eat("record") {
+                        record_declaration()
+                    } else {
+                        expect("var")
+                        global_binding()
+                    }
                 }
             }
             api_start[symbols] = start
@@ -3547,6 +3832,13 @@ fn builtin_call(kind: i32, t: i32) -> i32 {
     if kind == 7 {
         if value == 0 { problem(pos - 1, "E0116", "VALUE_REQUIRED", "cannot print void") }
         if value > record_base { problem(t, "E0113", "INVALID_OPERATION", "print expects a scalar") }
+        if value < 0 {
+            enum_guard(t, -value)
+            constant(1)
+            ins("89c70f0539d0")
+            guard(133, stream)
+            return 0
+        }
         if integer(value) {
             if value == 4 || value == 11 {
                 if value == 4 { ins("89c0") }
@@ -4062,8 +4354,8 @@ fn allocation_arguments(op: i32, owner: i32, kind: i32, resizing: bool) -> bool 
         if resizing && kind > record_base { let temp = local_copy(kind) }
         ins("50")
     } else {
-        if kind == 3 || kind == 9 || kind > record_base {
-            memory_error(op, "supply an initial value for every record, str or char element")
+        if kind < 0 || kind == 3 || kind == 9 || kind > record_base {
+            memory_error(op, "supply an initial value for every enum, record, str or char element")
         }
         ins("6a00")
     }
@@ -4302,7 +4594,7 @@ fn pointer_origin(id: i32) -> i32 {
 }
 
 fn pointer_permission(t: i32, id: i32, mode: i32) {
-    if field_count[id] != 0 || bodies[id] != 0 {
+    if enums[id].count != 0 || field_count[id] != 0 || bodies[id] != 0 {
         pointer_error(t, "expected the address of a stored value")
     }
     if mode == 2 && fixed[id] != 0 { pointer_error(t, "cannot take a writable pointer to read-only storage") }
@@ -4585,9 +4877,17 @@ fn call(t: i32) -> i32 {
         buffer_length(buffer)
         return 1
     }
+    if variant_count != 0 {
+        let enum_id = find(t)
+        if enums[enum_id].count != 0 { return enum_cast(t, enum_id) }
+    }
     let cast = number_type(t)
     if cast != 0 {
         let value = typed(1, cast)
+        if value < 0 && cast == 1 {
+            expect(")")
+            return 1
+        }
         if integer(value) == false { problem(t, "E0110", "INVALID_CONVERSION", "invalid conversion") }
         expect(")")
         if cast != value {
@@ -4691,6 +4991,7 @@ fn checked_index(t: i32, id: i32, star: bool) {
 
 fn subscript(id: i32, mode: i32, star: bool) -> i32 {
     let t = pos - 1
+    if enums[id].count != 0 { problem(t, "E0132", "INVALID_ENUM", "expected an enum value") }
     if field_count[id] != 0 { problem(t, "E0124", "INVALID_RECORD", "expected a record value") }
     if bodies[id] != 0 { problem(t, "E0104", "UNKNOWN_VARIABLE", "function requires a call") }
     if star && lengths[id] > -2 { pointer_error(t, "dereference expects a pointer") }
@@ -4846,7 +5147,7 @@ fn primary(hint: i32) -> i32 {
     if !star && eat("(") {
         let kind = call(t)
         operand_id = 0
-        if number_type(t) == 0 && !layout_query(builtin(t)) { known = 0 }
+        if number_type(t) == 0 && !layout_query(builtin(t)) && (kind >= 0 || enums[find(t)].count == 0) { known = 0 }
         return project(kind)
     }
     if predicate == 2 && !star {
@@ -4856,6 +5157,13 @@ fn primary(hint: i32) -> i32 {
         }
     }
     let id = lookup(t)
+    if !star && enums[id].count != 0 {
+        let index = variant_index(id)
+        fact = signed_fact(variants[index].value)
+        known = 1
+        constant(fact.lo)
+        return -id
+    }
     if !star && field_count[id] != 0 && at("{") && predicate == 0 {
         pos = t
         construct(id, reserve_record(record_base + id))
@@ -5313,8 +5621,8 @@ fn binary(t: i32, order: i32, kind: i32, left_id: i32) -> i32 {
     if wide(kind) { byte(72) }
     ins("89c158")          // right in rcx, left in rax
     if order <= 4 {
-        if kind == 2 {
-            if order != 3 { problem(t, "E0113", "INVALID_OPERATION", "booleans are unordered") }
+        if kind == 2 || kind < 0 {
+            if order != 3 { problem(t, "E0113", "INVALID_OPERATION", "only equality and inequality are defined") }
         } else {
             if kind == 9 { ins("8b40048b4904") } else {
                 if integer(kind) == false { problem(t, "E0113", "INVALID_OPERATION", "invalid comparison") }
@@ -5409,7 +5717,7 @@ fn local_binding() {
     if eat("[") {
         let n = array_length(annotation)
         expect("=")
-        zero_initializer(annotation)
+        if annotation >= 0 { zero_initializer(annotation) }
         let buffer = bind(t, annotation)
         if immutable { fixed[buffer] = 1 }
         lengths[buffer] = n
@@ -5417,6 +5725,10 @@ fn local_binding() {
         // when this declaration is in the body of a loop.
         let cells = (n * element_bytes(annotation) + 3) / 4
         locations[buffer] = reserve_cells(cells)
+        if annotation < 0 {
+            enum_fill(annotation, locations[buffer], n)
+            return
+        }
         ins("488dbd")
         word(-frame)
         ins("b9")
