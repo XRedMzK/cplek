@@ -2,7 +2,7 @@
 DEFAULT_SEED := bootstrap/seed/linux-x86_64
 SEED ?= ./$(DEFAULT_SEED)
 SOURCE := bootstrap/plekc.plek
-.PHONY: all bootstrap verify-seed test test-native test-packages test-sort test-limits check-api update-diagnostics clean
+.PHONY: all bootstrap verify-seed test test-native test-packages test-sort test-vector test-limits check-api update-diagnostics clean
 .DELETE_ON_ERROR:
 
 all: bootstrap
@@ -65,7 +65,17 @@ test-sort: build/test-sort build/test-sort-d2
 	@ulimit -s 1024 && timeout 30 env PATH=/nonexistent ./build/test-sort
 	@ulimit -s 1024 && timeout 30 env PATH=/nonexistent ./build/test-sort-d2
 
-test-native: build/test-native build/api-check test-packages test-sort
+build/test-vector: bootstrap tests/vector_reference.plek tests/support.plek tools/scalar-vector.plek lib/vector.plek
+	PATH=/nonexistent ./plekc build tests/vector_reference.plek -o $@
+
+build/test-vector-d2: bootstrap tests/vector_reference.plek tests/support.plek tools/scalar-vector.plek lib/vector.plek
+	PATH=/nonexistent ./plekc build tests/vector_reference.plek --format=json --diagnostics=D2 -o $@
+
+test-vector: build/test-vector build/test-vector-d2
+	@ulimit -s 1024 && timeout 30 env PATH=/nonexistent ./build/test-vector
+	@ulimit -s 1024 && timeout 30 env PATH=/nonexistent ./build/test-vector-d2
+
+test-native: build/test-native build/api-check test-packages test-sort test-vector
 	@set -eu; work=$$(mktemp -d build/native.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
 	cp -R plekc build/stage[123] build/api-check bootstrap tests/programs examples docs lib api tools "$$work/"; \
@@ -99,4 +109,5 @@ clean:
 	$(RM) build/test-heap
 	$(RM) build/fixtures
 	$(RM) build/test-sort build/test-sort-d2
+	$(RM) build/test-vector build/test-vector-d2
 	$(RM) build/api-check build/text.api build/decimal.api build/input.api build/sort.api build/vector.api

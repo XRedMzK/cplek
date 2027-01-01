@@ -352,6 +352,10 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing native tests
 
+- [x] **Native timing and differential checks.** [The benchmark](tools/vector-bench.plek) uses the monotonic clock and validates every result against scalar code. [CI](tests/vector_reference.plek) exercises both widths in default and D2 builds.
+- [ ] **Reusing numeric helpers.** The vector benchmark duplicates its timing loop for `fp32` and `fp64`. It also needs a private insertion sort for seven `i64` samples because the sort module only supports `i32`. These are small, concrete targets for checked generics.
+- [ ] **Explicit scalar reference.** The test oracle uses `while` to stay outside the packed-loop matcher. Specify a per-function way to disable a named transformation, visible in the report, so the reference remains independent as the optimizer evolves.
+
 - [x] **Package entry points.** The [package runner](tests/packages.plek) exercises the arena text and bounded collections modules, including negative contract tests. Each demo imports its library directly. The original shell commands now launch the native checks.
 - [ ] **Numeric token readers.** A frequency counter had to reject `1-2` and oversized decimal input manually. Factor a streaming integer reader out of the demo and share its range tests with the text module. Preserve the separator for the next field and return the error location with the value.
 

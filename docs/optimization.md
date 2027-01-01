@@ -73,6 +73,21 @@ The packed loop uses unaligned loads for complete groups only. For `n` inputs an
 
 [Reordering sums can change floating-point results](https://llvm.org/docs/Vectorizers.html#reductions). Each product rounds at the declared width. Each addition runs in the original order, without contraction or a tree reduction. The [example](../examples/dot.plek) starts at an unaligned element and includes cancellation and a one-element tail. It prints `2.0` and `10.0`. [Tests](../tests/simd.plek) compare the instruction bytes with the executable and check empty, aliased and shifted views, nonzero starting sums and scalar fallbacks.
 
+### Reproducing the comparison
+
+```sh
+make test-vector
+./plekc explain tools/vector-bench.plek
+./plekc build tools/vector-bench.plek -o build/vector-bench
+./build/vector-bench
+```
+
+The [native benchmark](../tools/vector-bench.plek) compares the public library calls with [independent scalar functions](../tools/scalar-vector.plek). The reference uses a `while` loop with a separate product variable. Check the report for two `ordered_dot_product` entries, both in `lib/vector.plek`. The native suite enforces this separation.
+
+The tool warms each path and width with one call, then measures seven batches of 256 calls on the same 4,099-element inputs. It alternates which implementation goes first and reports the median time per batch in nanoseconds using [the Linux monotonic clock](bootstrap.md#linux-file-and-process-operations). Each measured call includes the length contract, loop control, arithmetic and a bitwise result check. The tool exits with status 1 on a mismatch and 2 on a clock error. A speed ratio here describes two complete implementations on one workload. It also reflects differences in bounds checks and loop overhead. CPU frequency, scheduling and other activity affect timing. CI requires matching results and does not impose a speed threshold.
+
+The [reference suite](../tests/vector_reference.plek) compares both precisions at independently shifted addresses, lengths 0 through 65 and every pair in a set of 14 floating-point bit patterns. It exercises separate multiplication rounding, signed zeros, infinities, subnormals, NaN payloads, and full dense-layer outputs including ReLU. Both compiler configurations run under a 1 MiB stack limit.
+
 ## Proposed user-defined rules
 
 The following sketch shows how a developer or an AI agent could propose a transformation. The [shift expression](integers.md#bitwise-operations) is executable. The `optimization` block remains a design proposal.

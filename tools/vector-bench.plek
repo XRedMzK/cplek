@@ -1,0 +1,104 @@
+#import from [standard] *
+#import from <st-system> *
+#import from "../lib/vector.plek" *
+#import from "scalar-vector.plek" *
+
+// Compare complete checked calls on the same input. A zero duration on
+// a coarse clock is a valid observation and never a test failure.
+fn stamp() -> i64 {
+    let n = monotonic_ns()
+    if n < 0 { exit_process(2) }
+    return n
+}
+
+fn median(samples: mut view i64) -> i64
+    requires len(samples) == 7
+{
+    for i in 1..len(samples) {
+        let v = samples[i]
+        let j = i
+        while j > 0 && samples[j - 1] > v {
+            samples[j] = samples[j - 1]
+            j -= 1
+        }
+        samples[j] = v
+    }
+    return samples[3]
+}
+
+fn measure32(op: fn(view fp32, view fp32) -> fp32, a: view fp32, b: view fp32, expected: u32) -> i64 {
+    let start = stamp()
+    for i in 0..256 {
+        if fp_bits(op(a, b)) != expected { exit_process(1) }
+    }
+    let end = stamp()
+    if end < start { exit_process(2) }
+    return end - start
+}
+
+fn report32() {
+    let a: fp32[4099] align(64) = 0
+    let b: fp32[4099] align(64) = 0
+    for i in 0..len(a) {
+        a[i] = fp32(i % 23 - 11) / 7.0
+        b[i] = fp32(i % 17 - 8) / 11.0
+    }
+    let expected = fp_bits(scalar_fp32(a, b))
+    if fp_bits(dot_fp32(a, b)) != expected { exit_process(1) }
+    let scalar: i64[7] = 0
+    let packed: i64[7] = 0
+    for i in 0..7 {
+        if i % 2 == 0 {
+            scalar[i] = measure32(&scalar_fp32, a, b, expected)
+            packed[i] = measure32(&dot_fp32, a, b, expected)
+        } else {
+            packed[i] = measure32(&dot_fp32, a, b, expected)
+            scalar[i] = measure32(&scalar_fp32, a, b, expected)
+        }
+    }
+    print("fp32 scalar median ns")
+    print(median(mut scalar))
+    print("fp32 ordered SIMD median ns")
+    print(median(mut packed))
+}
+
+fn measure64(op: fn(view fp64, view fp64) -> fp64, a: view fp64, b: view fp64, expected: u64) -> i64 {
+    let start = stamp()
+    for i in 0..256 {
+        if fp_bits(op(a, b)) != expected { exit_process(1) }
+    }
+    let end = stamp()
+    if end < start { exit_process(2) }
+    return end - start
+}
+
+fn report64() {
+    let a: fp64[4099] align(64) = 0
+    let b: fp64[4099] align(64) = 0
+    for i in 0..len(a) {
+        a[i] = fp64(i % 23 - 11) / 7.0
+        b[i] = fp64(i % 17 - 8) / 11.0
+    }
+    let expected = fp_bits(scalar_fp64(a, b))
+    if fp_bits(dot_fp64(a, b)) != expected { exit_process(1) }
+    let scalar: i64[7] = 0
+    let packed: i64[7] = 0
+    for i in 0..7 {
+        if i % 2 == 0 {
+            scalar[i] = measure64(&scalar_fp64, a, b, expected)
+            packed[i] = measure64(&dot_fp64, a, b, expected)
+        } else {
+            packed[i] = measure64(&dot_fp64, a, b, expected)
+            scalar[i] = measure64(&scalar_fp64, a, b, expected)
+        }
+    }
+    print("fp64 scalar median ns")
+    print(median(mut scalar))
+    print("fp64 ordered SIMD median ns")
+    print(median(mut packed))
+}
+
+fn main() {
+    report32()
+    report64()
+}

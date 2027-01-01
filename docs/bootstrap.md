@@ -79,6 +79,7 @@ The standalone compiler supports an explicit `#import from <st-system> *` in add
 | --- | --- |
 | `arg_count()`, `arg_bytes(i, mut dest)` | The argument count includes the executable. Copy argument `i` as raw bytes into a mutable i32 view, returning the byte count without NUL. A short view receives the prefix and returns −1. An invalid index reports E0204. |
 | `process_id()` | Get the current Linux process ID. |
+| `monotonic_ns()` | Read the [monotonic clock](https://man7.org/linux/man-pages/man3/clock_gettime.3.html) in `i64` nanoseconds. Returns a negative Linux error on failure, including −75 if the value cannot fit. |
 | `fork_process()` | Inside `unsafe`, create a child. Returns zero in the child, its positive PID in the parent, or a negative Linux error on failure. |
 | `wait_process(pid)` | Inside `unsafe`, wait for a particular child and reap it. Returns its exit status, 128 plus its signal, or a negative Linux error. Nonpositive PIDs return −22. |
 | `create_executable(path)` | Create a new executable exclusively. Existing files are left untouched. |
@@ -96,3 +97,5 @@ Paths and arguments are `str` without embedded NUL. All file descriptors, status
 Use [`fork_process`](https://man7.org/linux/man-pages/man2/fork.2.html) from a single-threaded program. Both processes continue after the call. The child inherits file descriptors and may share file offsets with the parent. Decide which process will write to each output. End the child branch with `exit_process` or return from `main` to avoid duplicating later work. Use [shared mappings](memory.md#shared-storage) for data that must remain visible to both processes.
 
 The parent should [wait](https://man7.org/linux/man-pages/man2/wait.2.html) once for every successful fork, even after a later failure. `wait_process` blocks and retries interrupted waits. A second wait on a reaped child normally returns −10 (`ECHILD`). A signal exit and a deliberate exit with the same numeric status are indistinguishable. See [the worker example](../examples/workers.plek).
+
+Use `monotonic_ns()` for elapsed time. The compiler emits a direct `clock_gettime(CLOCK_MONOTONIC)` system call. Its origin is unspecified. Two readings can be equal, and the interval excludes suspended time. Check both readings for errors before subtracting. A clock read has effects and is forbidden in a contract. The [vector benchmark](../tools/vector-bench.plek) demonstrates whole-batch timing.
