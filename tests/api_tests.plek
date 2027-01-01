@@ -87,6 +87,10 @@ fn api_tests() {
     expect_file("out", "fn f()\n")
     snapshot("lib/text.plek", "fresh.api")
     check(same_file("api/text.api", "fresh.api"), "reviewed text API")
+    snapshot("lib/decimal.plek", "fresh.api")
+    check(same_file("api/decimal.api", "fresh.api"), "reviewed decimal API")
+    snapshot("lib/input.plek", "fresh.api")
+    check(same_file("api/input.api", "fresh.api"), "reviewed checked input API")
 
     begin("enum snapshots include effective discriminants")
     signature("enum Flag { Off, On = 0x7, Pending }", "old.api")

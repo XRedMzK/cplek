@@ -1,0 +1,8 @@
+enum InputError { EndOfFile = 0, Empty = 1, Digit = 2, Overflow = 3, BufferFull = 4, InvalidUtf8 = 5, TruncatedUtf8 = 6 }
+record ParseError { kind: InputError, offset: i32 }
+fn checked_i32(input: str) -> i32 or ParseError
+fn checked_i32_view(input: view i32) -> i32 or ParseError
+    ensures len(input) > 0 || is_variant(result, Err)
+fn parse_i32_bytes(input: view u8) -> i32 or ParseError
+    ensures len(input) > 0 || is_variant(result, Err)
+fn read_i32(fd: i32, out: mut view i32) -> i32 or ParseError

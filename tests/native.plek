@@ -7,6 +7,7 @@
 #import from [driver] *
 #import from [modules] *
 #import from [text_tests] *
+#import from [input_tests] *
 #import from [api_tests] *
 #import from [memory] *
 #import from [wide] *
@@ -657,6 +658,7 @@ fn main() {
     driver_tests()
     module_tests()
     text_tests()
+    input_tests()
     api_tests()
     example("examples/pointers.plek", "7\n100\n")
     pointer_tests()

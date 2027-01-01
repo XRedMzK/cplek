@@ -67,13 +67,16 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - [Checked results](docs/results.md) require handling both `Ok` and `Err` or forwarding the pair. Try `./plekc run examples/results.plek` for a recoverable division error.
 - [Records](docs/reviewable-code.md#records-by-value) group typed fields in one binding or table. Functions accept and return records by value. Choose [`repr(C)`](docs/layout.md) for a System V scalar layout and inspect field offsets with `./plekc api examples/layout.plek --format=json`.
 - [Foreign calls](docs/ffi.md) use explicit `extern` signatures and `unsafe` blocks. On glibc, try [returning a record](examples/ffi-records.plek) or `./plekc run examples/ffi-sort.plek` for a C Plek callback passed to `qsort`. The compiler itself stays static.
+- [Checked input](docs/input.md) parses byte slices, strings and UTF-8 lines with `i32 or ParseError`. Try `printf '1\nbad\n42\n' | ./plekc run examples/checked-input.plek` to see recovery.
 - [Text and decimal input](docs/text.md) use caller-owned buffers and return a status with each result. Try `printf '42\n' | ./plekc run examples/input.plek`.
 - [Contracts](docs/contracts.md) check `requires` at entry and `ensures` on return. [Diagnostics](docs/diagnostics/README.md) have stable codes and source ranges.
 - [Arena-backed text](packages/text/) and [bounded collections](packages/collections/) are native source modules. Run their demos and contract tests with `make test-packages`.
-- [API snapshots](docs/api.md) show public signatures and contracts. Run `./plekc api lib/text.plek --format=json` for machine-readable output or `make check-api` to compare the text library to its reviewed baseline.
+- [API snapshots](docs/api.md) show public signatures and contracts. Run `./plekc api lib/text.plek --format=json` for machine-readable output or `make check-api` to compare the text, decimal and input modules to their reviewed baselines.
 - The [Linux system module](docs/bootstrap.md#linux-file-and-process-operations) provides file and process operations. [Tests](tests/README.md) run in C Plek.
 
 ## Migration
+
+Starting with v0.13.0, `union` and `is_variant` are reserved. Keep `lib/decimal.plek` beside `lib/text.plek` when copying the library. Existing text signatures are unchanged.
 
 The compiler reserves `enum`, `switch`, `case`, `default` and `do` starting with v0.12.0. Rename previous uses of these words as identifiers.
 

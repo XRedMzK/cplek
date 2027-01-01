@@ -1,0 +1,10 @@
+enum DecimalError { Empty = 0, Digit = 1, Overflow = 2 }
+enum DecimalPhase { Start = 0, Sign = 1, Digits = 2 }
+record DecimalState { phase: DecimalPhase, negative: bool, value: i32 }
+fn decimal_finish(state: DecimalState) -> i32 or DecimalError
+    requires state.value <= 0
+    ensures state.phase == DecimalPhase.Digits || is_variant(result, Err)
+fn decimal_push(state: DecimalState, code: i32) -> DecimalState or DecimalError
+    requires state.value <= 0
+fn decimal_start() -> DecimalState
+    ensures result.phase == DecimalPhase.Start && result.value == 0

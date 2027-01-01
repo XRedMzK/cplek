@@ -240,6 +240,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [ ] **Recoverable descriptor errors.** `read_i32` can recover from invalid text, overflow and insufficient space. `read_from` still traps with E0304 on OS read failures. Give callers a typed error including the operation and errno while preserving the original byte API.
+- [ ] **Selective imports.** The input tests could not use `bytes` or `size` as local names because `[support] *` already exports them. Provide explicit import lists or qualified names and test collisions across direct imports.
+
 - [x] **Checked outcomes.** [The compiler](docs/results.md) rejects missed `Ok` or `Err` arms and tracks local results across joins, early returns, loop exits and forwarding.
 - [ ] **Flow diagnostics.** A lost result on just one arm of an `if` points to the binding and the scope exit. Record a witness path so the user can see which arm missed the obligation without tracing both sides manually.
 - [ ] **Sparse flow tracking.** The current compiler reserves two 129 × 4,097 boolean tables for branch joins. Benchmark a list of live obligations against this baseline before lifting source and nesting limits.
@@ -277,7 +280,7 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Recover precision after a borrow.** The compiler stops recording constant values for a local once a writable address is taken. Recover facts after its last alias leaves scope and the variable receives a new value.
 - [ ] **Expression and statement boundaries.** In `let saved = *left` followed by `*left = *right`, the next line's star can look like multiplication. The parser recognizes direct stores at a newline. A general rule for continuing expressions would simplify new assignment forms.
 
-- [ ] **Fallible results.** Global last-error variables can lose a previous failure between calls. Track typed outcomes with exhaustive handling in [#61](https://github.com/XRedMzK/cplek/issues/61).
+- [x] **Fallible results.** [The input module](docs/input.md) carries a checked `i32 or ParseError` for byte slices, strings and lines. The [API checker](tools/api-check.plek) now uses the checked scalar-view parser.
 - [ ] **Reusable collection algorithms.** Generic functions should allow one search implementation across numeric types and records. Specify equality, iteration and memory ownership before promising a generic API.
 - [x] **Reviewable declarations.** [API snapshots](docs/api.md) expose parameter names and types, record fields, view mutability and ordered contracts. CI compares the text library against a reviewed baseline and the PR base.
 - [ ] **Auditable capabilities.** Keep one machine-readable registry of supported language features and verify examples against the native compiler. Extend API snapshots to report escaping, effects and failure modes. Distinguish inferred facts from unverified allocation and thread-safety guarantees.
