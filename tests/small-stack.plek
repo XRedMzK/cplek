@@ -15,5 +15,28 @@ fn main() {
     run("empty", 1)
     expect_file("out", "")
     expect_file("err", "E0206 STACK_LIMIT_EXCEEDED at line 1, column 4\n")
+    begin("temporary record copies participate in the frame budget")
+    let fd = writer("copies.plek")
+    write_text(fd, "record Big {\n")
+    for i in 0..128 {
+        write_text(fd, "x")
+        write_u32(fd, u32(i))
+        write_text(fd, ":i32\n")
+    }
+    write_text(fd, "}\nfn recurse(a:Big) -> Big { return recurse(a) }\nfn main() { let r = recurse(Big{\n")
+    for i in 0..128 {
+        write_text(fd, "x")
+        write_u32(fd, u32(i))
+        write_text(fd, ":0\n")
+    }
+    write_text(fd, "}) }\n")
+    close_file(fd)
+    argument("./stage3")
+    child("copies.plek", "copies", true, 0)
+    expect_file("err", "")
+    argument("./copies")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", "E0206 STACK_LIMIT_EXCEEDED at line 131, column 4\n")
     done()
 }

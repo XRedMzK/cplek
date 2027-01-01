@@ -58,11 +58,24 @@ fn main() {
 }
 ```
 
-[Record construction](../examples/records.plek) requires every field exactly once. Import `[standard]` for the boolean fields in this example. Separate fields with commas or newlines. Write `let item = Symbol { name: 101, kind: 3, fixed: true }` to infer the record type. A declaration with an explicit type requires that exact constructor.
+[Record construction](../examples/records.plek) requires every field exactly once. Import `[standard]` for the boolean fields in this example. Separate fields with commas or newlines. Write `let item = Symbol { name: 101, kind: 3, fixed: true }` to infer the record type. An explicit type requires a value of that declared type. Two declarations with identical fields still define distinct types.
 
 The compiler checks field types and rejects missing fields with E0126, naming the field and pointing to its declaration. It evaluates all initializer expressions once, in source order, before replacing the destination. An array initializer copies the completed record into each slot. Reusing a table slot through a complete assignment cannot retain an omitted flag.
 
-Record fields currently hold scalar values, including strings and characters. Local and global records, checked arrays of records, field updates and complete replacement are supported. Nested records and passing or returning a record by value remain open. Record arrays cannot masquerade as integer views.
+### Records by value
+
+```c
+fn freeze(item: Symbol) -> Symbol
+    ensures result.fixed && result.name == item.name
+{
+    item.fixed = true
+    return item
+}
+```
+
+In `let saved = freeze(symbols[2])`, the function receives a copy. Changing `item` leaves `symbols[2]` intact. The call returns an independent value. Read a field directly with `freeze(symbols[2]).fixed`. A postcondition sees the original argument and the returned value. Arguments are evaluated left to right, so a later argument can change a global without changing an earlier copy. The [executable tests](../tests/programs/record-values.plek) cover these guarantees with recursion, views and array elements.
+
+Each field occupies one four-byte cell in declaration order on the native target. String and character cells refer to immutable process-lifetime data. The compiler reserves space for local copies and return storage in stack frames checked against the byte budget. Global initializers still require explicit constructors with literal fields. Nested record fields and views of record arrays remain open.
 
 ## Proposed public API check
 
