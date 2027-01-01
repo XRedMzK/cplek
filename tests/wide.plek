@@ -1,0 +1,217 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [schema] *
+#import from [rejections] *
+
+private fn write_unsigned(fd: i32, n: u64) {
+    if n >= 10 { write_unsigned(fd, n / 10) }
+    write_to(fd, 48 + i32(n % 10))
+}
+
+private fn write_signed(fd: i32, n: i64) {
+    if n <= -10 || n >= 10 { write_signed(fd, n / 10) } else {
+        if n < 0 { write_to(fd, 45) }
+    }
+    let d = i32(n % 10)
+    if d < 0 { d = -d }
+    write_to(fd, 48 + d)
+}
+
+// The runner obtains its expected answer with native CPU arithmetic.
+// A program using the portable constant evaluator must then reject a
+// denominator equal to its result minus that answer, including dead code.
+private fn check_difference(fd: i32) {
+    write_text(fd, ")\nlet z = n / d } }")
+    close_file(fd)
+    reject_file("wide.plek")
+    contains("E0202")
+}
+
+private fn unsigned_case(a: u64, op: str, b: u64, expected: u64) {
+    let fd = writer("wide.plek")
+    write_text(fd, "#import from [standard] *\nfn main(){ if false { let n:u64=")
+    write_unsigned(fd, a)
+    write_text(fd, op)
+    write_unsigned(fd, b)
+    write_text(fd, "\nlet d = n - (")
+    write_unsigned(fd, expected)
+    check_difference(fd)
+}
+
+private fn signed_case(a: i64, op: str, b: i64, expected: i64) {
+    let fd = writer("wide.plek")
+    write_text(fd, "#import from [standard] *\nfn main(){ if false { let n:i64=")
+    write_signed(fd, a)
+    write_text(fd, op)
+    write_signed(fd, b)
+    write_text(fd, "\nlet d = n - (")
+    write_signed(fd, expected)
+    check_difference(fd)
+}
+
+private fn compare_wide() {
+    begin("compare native execution and constant evaluation across 64-bit boundaries")
+    let u: u64[12] = 0
+    u[1] = 1
+    u[2] = 2
+    u[3] = 3
+    u[4] = 65537
+    u[5] = 4294967295
+    u[6] = 4294967296
+    u[7] = 4294967297
+    u[8] = 9223372036854775807
+    u[9] = 9223372036854775808
+    u[10] = 9223372036854775809
+    u[11] = 18446744073709551615
+    let top = u[11]
+    for i in 0..len(u) {
+        let a = u[i]
+        for j in 0..len(u) {
+            let b = u[j]
+            if a <= top - b { unsigned_case(a, "+", b, a + b) }
+            if a >= b { unsigned_case(a, "-", b, a - b) }
+            if b == 0 || a <= top / b { unsigned_case(a, "*", b, a * b) }
+            if b != 0 {
+                unsigned_case(a, "/", b, a / b)
+                unsigned_case(a, "%", b, a % b)
+            }
+        }
+    }
+
+    let s: i64[13] = 0
+    s[0] = -9223372036854775808
+    s[1] = -9223372036854775807
+    s[2] = -4294967297
+    s[3] = -2147483648
+    s[4] = -3
+    s[5] = -1
+    s[7] = 1
+    s[8] = 2
+    s[9] = 3
+    s[10] = 2147483647
+    s[11] = 4294967297
+    s[12] = 9223372036854775807
+    let low = s[0]
+    let high = s[12]
+    for i in 0..len(s) {
+        let a = s[i]
+        for j in 0..len(s) {
+            let b = s[j]
+            if (b >= 0 && a <= high - b) || (b < 0 && a >= low - b) {
+                signed_case(a, "+", b, a + b)
+            }
+            if (b >= 0 && a >= low + b) || (b < 0 && a <= high + b) {
+                signed_case(a, "-", b, a - b)
+            }
+            if b == 0 || (b == -1 && a != low) || (b > 0 && a >= low / b && a <= high / b) || (b < -1 && a >= high / b && a <= low / b) {
+                signed_case(a, "*", b, a * b)
+            }
+            if b != 0 {
+                if a != low || b != -1 { signed_case(a, "/", b, a / b) }
+                signed_case(a, "%", b, a % b)
+            }
+        }
+    }
+}
+
+// Substitute spaces for "const" so source coordinates stay identical.
+// Both errors must agree byte for byte, including the operand declarations.
+private fn matching_reports(decls: str, expr: str, code: str) {
+    for mode in 0..2 {
+        let fd = writer("check64.plek")
+        write_text(fd, "var ")
+        if mode == 0 { write_text(fd, "const") } else { write_text(fd, "     ") }
+        write_text(fd, decls)
+        write_text(fd, "\nfn main(){let bad=")
+        write_text(fd, expr)
+        write_text(fd, "}")
+        close_file(fd)
+        detailed_flags()
+        if mode == 0 { argument("check") } else { argument("run") }
+        argument("check64.plek")
+        run("empty", 1)
+        expect_file("out", "")
+        check_report("D2")
+        expect("code", code)
+        if mode == 0 {
+            check(rename_file("err", "constant.json") == 0, "save constant report")
+        } else {
+            check(same_file("constant.json", "err"), "constant and runtime reports agree")
+        }
+    }
+}
+
+private fn exact(decls: str, expr: str, answer: str, bits: str) {
+    matching_reports(decls, expr, "E0201")
+    expect("result", answer)
+    expect("required_bits", bits)
+    expect("write_blocked", "true")
+}
+
+private fn wide_errors() {
+    begin("exact D2 facts cover the entire 128-bit product")
+    let top = " x:u64=18446744073709551615"
+    let low = " x:i64=-9223372036854775808"
+    let high = " x:i64=9223372036854775807"
+    exact(top, "x*x", "340282366920938463426481119284349108225", "128")
+    operands("18446744073709551615", "18446744073709551615")
+    expect("max", "18446744073709551615")
+    expect("min", "0")
+    expect("target", "u64")
+    exact(top, "x+1", "18446744073709551616", "65")
+    exact(top, "x+x", "36893488147419103230", "65")
+    exact(top, "0-x", "-18446744073709551615", "65")
+    exact(top, "-x", "-18446744073709551615", "65")
+    exact(low, "x*x", "85070591730234615865843651857942052864", "128")
+    exact(low, "x*9223372036854775807", "-85070591730234615856620279821087277056", "127")
+    exact(low, "x+x", "-18446744073709551616", "65")
+    exact(low, "x-1", "-9223372036854775809", "65")
+    exact(low, "-x", "9223372036854775808", "65")
+    exact(low, "x/-1", "9223372036854775808", "65")
+    expect("target", "i64")
+    expect("min", "-9223372036854775808")
+    expect("max", "9223372036854775807")
+    exact(high, "x+1", "9223372036854775808", "65")
+    exact(high, "x- -9223372036854775808", "18446744073709551615", "65")
+    exact(top, "i64(x)", "18446744073709551615", "65")
+    exact(top, "u32(x)", "18446744073709551615", "64")
+    exact(low, "u64(x)", "-9223372036854775808", "64")
+    exact(" x:i32=-1", "u64(x)", "-1", "1")
+    exact(" x:i64=4294967296", "u32(x)", "4294967296", "33")
+    exact(" x:i64=-2147483649", "i32(x)", "-2147483649", "33")
+    exact(" x:u64=2147483648", "i32(x)", "2147483648", "33")
+    exact(" x:u64=256", "u8(x)", "256", "9")
+    exact(" x:i64=-32769", "i16(x)", "-32769", "17")
+    matching_reports(" x:u64=0", "18446744073709551615/x", "E0202")
+    operands("18446744073709551615", "0")
+    matching_reports(" x:i64=0", "-9223372036854775808%x", "E0202")
+    check(field(report, "result") == 0 && field(report, "required_bits") == 0, "no invented remainder")
+}
+
+fn wide_tests() {
+    begin("64-bit storage, signed comparisons, contracts, resize and ABI slots")
+    let answer = "-9223372036854775808\n18446744073709551615\n4294967295\n4294967295\n-3074457345618258602\n-2\n0\ntrue\ntrue\ntrue\n-9223372032559808511\n-9223372036854775808\n-1442450945\n0\n18446744073709551613\n0\n255\n4294967295\n4294967295\n-2147483648\n4294967295\n-2\n-2\n65535\n9223372036854775807\n8\n8\n32\ntrue\ntrue\n9223372036854775808\n9223372041149743104\ntrue\n9223372041149743104\n-4294967297\n-1\ntrue\n9223372036854775808\ntrue\n18446744073709551615\n18446744073709551614\n9223372036854775808\n9223372036854775808\n"
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("programs/wide.plek")
+        run("empty", 0)
+        expect_file("out", answer)
+        expect_file("err", "")
+    }
+    must_reject("fn main(){let x:i64=9223372036854775808}", "E0201")
+    must_reject("fn main(){let x:i64=-9223372036854775809}", "E0201")
+    must_reject("fn main(){let x:u64=-1}", "E0201")
+    must_reject("fn main(){let x:u64=1\nlet y=i64(2)+x}", "E0102")
+    must_reject("fn main(){let x:i64=1\nlet y:u64=x}", "E0102")
+    must_reject("fn main(){let x:u64=18446744073709551615\nx+=1}", "E0201")
+    must_reject("fn main(){let x:i64=-9223372036854775808\nx/=-1}", "E0201")
+    must_reject("fn main(){let x:u64=18446744073709551615\nx-=x\nlet y:u64=1/x}", "E0202")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<i64>=malloc(12)}", "E0210")
+    must_reject("fn main(){let x:u64[2]=0\nlet y=x[u64(1)]}", "E0102")
+    wide_errors()
+    compare_wide()
+}

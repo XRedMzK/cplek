@@ -23,7 +23,7 @@ The [source range rules](source-ranges.md) use one-based Unicode scalar position
 
 For [the overflowing addition](../../examples/overflow.plek), the operator is on line 4 at column 19. The `sources` entries point to the declarations of `a` and `b` on lines 2 and 3. Their `operand` indices refer to `[250, 10]`. The exact `result` is 260. Representing it needs 9 unsigned bits. The destination `u8` allows 0 through 255, so `write_blocked` is true.
 
-Use a JSON reader that preserves integer digits. A product can exceed the target width. A conversion or out-of-range literal uses operator `=` and one operand. For a literal with more than 1,024 significant digits, the compiler preserves the exact result and emits `required_bits_omitted` in place of the expensive bit count. Zero divisors have no result or bit count. Folded subexpressions do not claim a single source declaration.
+Use a JSON reader that preserves integer digits. The [64-bit checks](../integers.md#overflow-evidence) can produce an exact product with 128 bits. The [JSON specification, section 6](https://www.rfc-editor.org/rfc/rfc8259#section-6), discusses interoperability limits for readers using binary64. A conversion or out-of-range literal uses operator `=` and one operand. For a literal with more than 1,024 significant digits, the compiler preserves the exact result and emits `required_bits_omitted` in place of the expensive bit count. Zero divisors have no result or bit count. Folded subexpressions do not claim a single source declaration.
 
 ## Runtime diagnostics
 

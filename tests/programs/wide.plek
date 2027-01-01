@@ -1,0 +1,94 @@
+#import from [standard] *
+#import from <st-memory> *
+
+record Entry { left: i8, size: u64, delta: i64, valid: bool }
+var small: u8 = 255
+var max: u64 = 18_446_744_073_709_551_615
+var min: i64 = -9_223_372_036_854_775_808
+var big: u64[3] = 0
+var table: Entry[3] = Entry { left: -1, size: 9223372036854775808, delta: -4294967297, valid: true }
+
+fn adjust(value: i64, by: i64) -> i64
+    requires value < 0 && by > 0
+    ensures result == value + by
+{
+    value += by
+    return value
+}
+
+fn bump(size: ptr<u64>) {
+    unsafe { *size += 4294967296 }
+}
+
+fn save_row(rows: mut view Entry, row: Entry) -> Entry
+    ensures result.size == row.size && result.delta == row.delta
+{
+    rows[0] = row
+    row.size = 0
+    return rows[0]
+}
+
+fn main() {
+    print(min)
+    print(max)
+    print(max / 4294967296)
+    print(max % 4294967296)
+    print(min / 3)
+    print(min % 3)
+    print(min % -1)
+    print(min < 0 && 0 > min && max > 0 && 0 < max)
+    print(max > 9223372036854775807 && max != 4294967295 && max >= max)
+    print(max == 18446744073709551615 && min <= -9223372036854775808)
+    print(adjust(min, 4294967297))
+    let words: i64[4] = 0
+    words[1] = min
+    words[2] = 4294967297
+    words[2] *= -3
+    words[2] /= 2
+    words[2] %= 5000000000
+    print(words[1])
+    print(words[2])
+    print(words[3])
+    big[1] = max
+    big[1] -= 2
+    print(big[1])
+    print(big[2])
+    print(small)
+    print(i64(u32(4294967295)))
+    print(u64(u32(4294967295)))
+    print(i64(i32(-2147483648)))
+    print(u32(max % 4294967296))
+    print(i32(min % 3))
+    print(i8(min % 3))
+    print(u16(max % 65536))
+    print(-adjust(min, 1))
+
+    print(sizeof(i64))
+    print(sizeof(u64))
+    print(sizeof(Entry))
+    let address = &max
+    print(is_aligned(address, 8))
+    let delta = &table[1].delta
+    print(is_aligned(delta, 8))
+    let items: ptr<Entry> = malloc(2 * sizeof(Entry), table[2])
+    let large: ptr<u64> = malloc(3 * sizeof(u64), max)
+    unsafe {
+        bump(&mut items[1].size)
+        print(items[0].size)
+        print(items[1].size)
+        print(realloc(mut items, 256 * sizeof(Entry), items[1]))
+        let value = save_row(mut table[1..3], items[255])
+        print(value.size)
+        print(value.delta)
+        print(value.left)
+        print(value.valid)
+        print(table[2].size)
+        print(realloc(mut large, 4098 * sizeof(u64), 9223372036854775808))
+        large[2] -= 1
+        print(large[1])
+        print(large[2])
+        print(large[3])
+        print(large[4097])
+        free(items)
+    }
+}
