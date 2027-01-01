@@ -63,6 +63,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, [`do`/`while`](examples/do-while.plek), `break`, `continue` and explicit mutation. An [exhaustive switch](examples/switch.plek) lists missing cases at compile time.
 - [Typed pointers](docs/memory.md) borrow storage and retain its bounds. Try `./plekc run examples/pointers.plek` to swap a scalar and an array element.
 - [Atomic operations](docs/atomics.md) support checked integer updates, compare-exchange and explicit memory orders. Try `./plekc run examples/atomics.plek`.
+- Run [four concurrent processes](docs/atomics.md#concurrent-workers) with `./plekc run examples/workers.plek`. They share two counters and publish results through release/acquire flags.
 - [Volatile accesses](docs/memory.md#volatile-access) preserve each evaluated read or write at its declared width. See the [example](examples/volatile.plek).
 - [Heap storage](docs/memory.md#owning-a-heap-buffer) uses typed owners with automatic cleanup on scope exit and explicit early release. Try `./plekc run examples/heap.plek` or [grow a buffer as input arrives](examples/grow.plek).
 - [Source modules](docs/modules.md) import functions, records, enums, unions and global bindings with `#import from "math/summary.plek" *`. Try `./plekc run examples/modules/main.plek`.

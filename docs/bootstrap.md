@@ -78,6 +78,8 @@ The standalone compiler supports an explicit `#import from <st-system> *` in add
 | --- | --- |
 | `arg_count()`, `arg_bytes(i, mut dest)` | The argument count includes the executable. Copy argument `i` as raw bytes into a mutable i32 view, returning the byte count without NUL. A short view receives the prefix and returns −1. An invalid index reports E0204. |
 | `process_id()` | Get the current Linux process ID. |
+| `fork_process()` | Inside `unsafe`, create a child. Returns zero in the child, its positive PID in the parent, or a negative Linux error on failure. |
+| `wait_process(pid)` | Inside `unsafe`, wait for a particular child and reap it. Returns its exit status, 128 plus its signal, or a negative Linux error. Nonpositive PIDs return −22. |
 | `create_executable(path)` | Create a new executable exclusively. Existing files are left untouched. |
 | `same_handle(a, b)` | Compare the device and inode of two open descriptors. Returns a bool. |
 | `rename_file(from, to)`, `remove_file(path)` | Rename a file or unlink a path, returning zero or a negative Linux error. |
@@ -89,3 +91,7 @@ The standalone compiler supports an explicit `#import from <st-system> *` in add
 | `execute(input, output, error)` | Consume the arguments and run the exact path with three open descriptors. Wait for the child and return its exit status, 128 plus its signal, or 127 if execution failed. |
 
 Paths and arguments are `str` without embedded NUL. All file descriptors, statuses and bytes are `i32`. Open operations return a nonnegative descriptor or a negative Linux error. Use distinct descriptors opened by the module for child streams. The child inherits the environment. No shell expansion or PATH search occurs. Other stream failures terminate with E0304.
+
+Use [`fork_process`](https://man7.org/linux/man-pages/man2/fork.2.html) from a single-threaded program. Both processes continue after the call. The child inherits file descriptors and may share file offsets with the parent. Decide which process will write to each output. End the child branch with `exit_process` or return from `main` to avoid duplicating later work. Use [shared mappings](memory.md#shared-storage) for data that must remain visible to both processes.
+
+The parent should [wait](https://man7.org/linux/man-pages/man2/wait.2.html) once for every successful fork, even after a later failure. `wait_process` blocks and retries interrupted waits. A second wait on a reaped child normally returns −10 (`ECHILD`). A signal exit and a deliberate exit with the same numeric status are indistinguishable. See [the worker example](../examples/workers.plek).

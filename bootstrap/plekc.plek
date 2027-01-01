@@ -66,6 +66,7 @@ var predicate: i32 = 0
 var post: i32 = 0
 var fixed: i32[4097] = 0
 var pointed: i32[4097] = 0
+var shared_owner: bool[4097] = false
 var addressed: i32[4097] = 0
 var pointer_extent: i32[4097] = 0
 var address_extent: i32 = 0
@@ -267,7 +268,7 @@ fn options() {
         i += 1
         if str_len(opt) == 0 { usage_error("empty argument") }
         if same_text(opt, "--version") {
-            print("plekc 0.15.0 (Linux x86-64)")
+            print("plekc 0.16.0 (Linux x86-64)")
             exit_process(0)
         }
         if same_text(opt, "--help") || same_text(opt, "-h") {
@@ -2111,6 +2112,8 @@ fn system_name(t: i32) -> i32 {
     if matches(t, "rename_file") { return 20 }
     if matches(t, "remove_file") { return 21 }
     if matches(t, "same_handle") { return 22 }
+    if matches(t, "fork_process") { return 53 }
+    if matches(t, "wait_process") { return 54 }
     return 0
 }
 
@@ -2192,18 +2195,52 @@ fn system_execute() {
     word(127)
     terminate()
     resolve(parent)
-    ins("89c74889e631d24531d2") // wait4(pid, rsp, 0, NULL)
-    constant(61)
-    ins("0f0585c0")
+    wait_child()
+    ins("85c0")
     guard(136, stream)
-    ins("584883c410")          // status, discard remaining arguments
-    ins("89c183e17f")
-    ins("0f84")
+    ins("4883c418")            // discard the three file descriptors
+}
+
+// Positive child PID in eax. Reap only that child and return its exit
+// status, 128 + signal or a negative Linux error. Retry interruptions.
+fn wait_child() {
+    ins("89c76a004889e631d24531d2") // wait4(edi, rsp, 0, NULL)
+    let again = pc
+    constant(61)
+    ins("0f0583f8fc")              // -EINTR
+    guard(132, again)
+    ins("5985c00f88")              // pop status even on error
+    let failed = hole()
+    ins("89c883e07f0f84")
     let normal = hole()
-    ins("8d8180000000")        // 128 + signal
-    ins("e906000000")
+    ins("0580000000e9")
+    let signaled = hole()
     resolve(normal)
-    ins("c1e8080fb6c0")        // WEXITSTATUS
+    ins("0fb6c5")                  // WEXITSTATUS in ch
+    resolve(signaled)
+    resolve(failed)
+}
+
+fn process_call(kind: i32, t: i32) -> i32 {
+    if unsafe_depth == 0 { problem(t, "E0128", "UNSAFE_REQUIRED", "process control requires an unsafe block") }
+    if kind == 53 {
+        expect(")")
+        constant(57)               // fork
+        ins("0f05")
+        return 1
+    }
+    require_type(expression(1), 1)
+    expect(")")
+    // Never let a failed fork become a wait on an unrelated child.
+    ins("85c00f8f")
+    let positive = hole()
+    constant(-22)                  // -EINVAL
+    ins("e9")
+    let invalid = hole()
+    resolve(positive)
+    wait_child()
+    resolve(invalid)
+    return 1
 }
 
 // Pop a view argument without exposing its address to C Plek code.
@@ -2775,6 +2812,7 @@ fn bind(t: i32, kind: i32) -> i32 {
     hidden[symbols] = 0
     unhandled[symbols] = false
     access_mode[symbols] = StorageAccess.Plain
+    shared_owner[symbols] = false
     fixed[symbols] = 0
     pointed[symbols] = 0
     addressed[symbols] = 0
@@ -5439,6 +5477,7 @@ var failed_free: i32 = 0
 
 fn memory_name(t: i32) -> i32 {
     if matches(t, "malloc") { return 24 }
+    if matches(t, "shared_malloc") { return 52 }
     if matches(t, "free") { return 25 }
     if matches(t, "is_null") { return 26 }
     if matches(t, "sizeof") { return 27 }
@@ -5683,22 +5722,32 @@ fn initialize_mapping(kind: i32) {
     if stride == 8 { ins("f348ab") }
 }
 
-fn map_bytes() {
-    // mmap(NULL, esi, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS, -1, 0)
-    ins("31ffba0300000041ba2200000049c7c0ffffffff4531c9")
+fn map_bytes(shared: bool) {
+    // mmap(NULL, esi, PROT_READ|PROT_WRITE, flags|MAP_ANONYMOUS, -1, 0)
+    ins("31ffba0300000041ba")
+    if shared { word(33) } else { word(34) }
+    ins("49c7c0ffffffff4531c9")
     constant(9)
     ins("0f05")
 }
 
 fn allocate(t: i32, kind: i32, readonly: bool) {
     let op = pos
+    let shared = at("shared_malloc")
+    if shared && !integer(kind) && !floating(kind) && kind != 2 {
+        // Only repr(C) records recursively exclude process-local values.
+        if kind <= record_base || kind > record_base + 4096 || c_layout[kind - record_base] == 0 {
+            memory_error(op, "shared storage requires numbers, bool or repr(C) records")
+        }
+    }
+
     pos += 1
     expect("(")
     if diagnostic_level == 2 { push_location(t) }
     let fill = allocation_arguments(op, t, kind, false)
     ins("69742408")
     word(element_bytes(kind))
-    map_bytes()
+    map_bytes(shared)
     ins("4158594885c00f8f") // Linux returns a positive address or -errno
     let success = hole()
     ins("31c031c9")         // failure, including zero bytes, is a null owner
@@ -5712,6 +5761,7 @@ fn allocate(t: i32, kind: i32, readonly: bool) {
     }
     let id = bind(t, kind)
     if readonly { fixed[id] = 1 }
+    shared_owner[id] = shared
     store_pointer(id)
     lengths[id] = -3
     has_owners = true
@@ -5726,6 +5776,7 @@ fn resize_owner(op: i32) {
     let t = identifier()
     let id = lookup(t)
     check_exclusive(id, t)
+    if shared_owner[id] { memory_error(t, "a shared mapping cannot be resized") }
     if fixed[id] != 0 { memory_error(t, "cannot resize read-only storage") }
     check_owner(id, t, false, false)
     expect(",")
@@ -5747,7 +5798,7 @@ fn resize_owner(op: i32) {
     ins("4885ff0f85")
     let existing = hole()
     ins("89d6")
-    map_bytes()                    // a null owner has no old mapping
+    map_bytes(false)               // a null owner has no old mapping
     ins("e9")
     let mapped = hole()
     resolve(existing)
@@ -6060,13 +6111,13 @@ fn atomic_call(op: i32, t: i32) -> i32 {
 }
 
 fn memory_call(kind: i32, t: i32) -> i32 {
+    if kind == 24 || kind == 52 { memory_error(t, "allocation requires a typed pointer declaration") }
     if kind >= 42 { return atomic_call(kind, t) }
     if kind == 40 || kind == 41 { return volatile_call(kind, t) }
     if kind == 29 {
         resize_owner(t)
         return 2
     }
-    if kind == 24 { memory_error(t, "malloc requires a typed pointer declaration") }
     let site = identifier()
     let id = lookup(site)
     if kind == 28 {
@@ -6201,7 +6252,7 @@ fn store_pointer(id: i32) {
 }
 
 fn pointer_binding(t: i32, wanted: i32, readonly: bool) {
-    if at("malloc") {
+    if at("malloc") || at("shared_malloc") {
         if memory_module == 0 { problem(pos, "E0032", "MISSING_IMPORT", "missing st-memory import") }
         allocate(t, wanted, readonly)
         return
@@ -6449,6 +6500,7 @@ fn call(t: i32) -> i32 {
     if kind == 32 { return variant_test(t) }
     if kind >= 33 && kind <= 39 { return float_intrinsic(t, kind) }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
+    if kind == 53 || kind == 54 { return process_call(kind, t) }
     if kind >= 24 { return memory_call(kind, t) }
     if kind != 0 { return builtin_call(kind, t) }
     let id = find(t)

@@ -1,0 +1,19 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+
+// The parent can still inspect the exact byte after a fatal child error.
+fn main() {
+    let cell: ptr<u8> = shared_malloc(1, 250)
+    if is_null(cell) { exit_process(2) }
+    unsafe {
+        let pid = fork_process()
+        if pid < 0 { exit_process(3) }
+        if pid == 0 {
+            let old = atomic_fetch_add(mut cell, 10)
+            exit_process(4)
+        }
+        print(wait_process(pid))
+        print(atomic_load(cell))
+    }
+}

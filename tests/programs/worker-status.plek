@@ -1,0 +1,45 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+
+fn main() {
+    let empty: ptr<u32> = shared_malloc(0)
+    print(is_null(empty))
+    print(len(empty))
+    let state: ptr<i32> = shared_malloc(3 * sizeof(i32), 7)
+    let own: ptr<i32> = malloc(sizeof(i32), 17)
+    if is_null(state) || is_null(own) { exit_process(2) }
+    unsafe {
+        free(empty)
+        let first = fork_process()
+        if first < 0 { exit_process(3) }
+        if first == 0 {
+            *own = 100
+            state[0] = process_id()
+            atomic_store(&mut state[1], 42, release)
+            free(state)
+            exit_process(223)
+        }
+        let second = fork_process()
+        if second == 0 { exit_process(37) }
+
+        // Invalid selectors must leave both children available to reap.
+        print(wait_process(0))
+        print(wait_process(-1))
+        print(wait_process(second))
+        print(wait_process(first))
+        print(wait_process(first))
+        print(atomic_load(&state[1], acquire))
+        print(state[0] == first)
+        print(state[2])
+        print(*own)
+        free(state)
+    }
+    // A symbol slot previously holding a shared owner is reusable.
+    if true {
+        let temporary: ptr<i32> = shared_malloc(4)
+        if is_null(temporary) { exit_process(4) }
+    }
+    let ordinary: ptr<i32> = malloc(4)
+    unsafe { print(realloc(mut ordinary, 8)) }
+}

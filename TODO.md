@@ -239,6 +239,10 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Concurrent process tests.** [Four workers](examples/workers.plek) share aligned storage. Tests check retry behavior, release/acquire publication and the byte left after an overflowing update.
+- [ ] **Worker lifetimes.** In `examples/workers.plek` the parent must remember every PID and clean up on partial failure. Design a scoped task group with checked completion, a bounded wait instead of a polling loop, and distinct exit, signal and system error results.
+- [ ] **Native threads.** Before allowing parallel access to a single address space, isolate stack budgets, call depth, diagnostics and runtime scratch storage per thread. Check which values can cross a thread boundary and prevent a borrowed buffer from expiring before its last user joins.
+
 - [x] **Native atomics.** [Integer and boolean operations](docs/atomics.md) enforce valid ordering combinations and preserve checked arithmetic under updates.
 - [ ] **Typed ordering choices.** Memory orders currently accept contextual names. A typed compile-time parameter would let a library wrapper expose an order without duplicating branches. Diagnose invalid instantiations with both the caller and the operation site.
 
