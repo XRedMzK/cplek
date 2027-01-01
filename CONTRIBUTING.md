@@ -4,6 +4,8 @@ You can open a pull request from a fork without a reviewer, an assigned issue or
 
 For a language change, start with a small example of the proposed syntax and describe what the compiler should accept or reject. A [proposal](https://github.com/XRedMzK/cplek/issues/new?template=proposal.yml) is useful when several designs are possible. You can send fixes, documentation and tests directly.
 
+Follow [High-Level Stability, Low-Level Evolution](docs/stability.md). Document the contract of each new high-level interface and how to verify it. When replacing an implementation, run the same client code and contract tests against both versions. If a guarantee changes, describe the impact on existing callers and how they can migrate.
+
 For an [optimization](docs/optimization.md), show the original expression and its replacement, explain why they agree for every input covered by the rule and include a way to inspect the generated code. Test the boundaries where the rule starts or stops applying.
 
 ## From fork to pull request

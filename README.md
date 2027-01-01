@@ -9,7 +9,15 @@ C Plek is a compiled language for AI-written, human-reviewed code. Its compiler,
 
 **[The bootstrap compiler](bootstrap/plekc.plek) is written in C Plek.** On Linux x86-64, `plekc-native` compiles its own source and other programs in the same subset directly to static ELF. The full compiler, `plekc`, retains the C23 implementation, broader language support and structured diagnostics.
 
-**[Simple Outside, Engineered Inside](docs/optimization.md)** is a C Plek design principle. Write `a / 8` to express division. The compiler may choose a faster calculation if it preserves the language guarantees and lets you inspect the transformation.
+## Design principles
+
+### [Simple Outside, Engineered Inside](docs/optimization.md)
+
+Write `a / 8` to express division. The compiler may choose a faster calculation if it preserves the language guarantees and lets you inspect the transformation.
+
+### [High-Level Stability, Low-Level Evolution](docs/stability.md)
+
+Change the public API last. Every high-level interface needs a testable contract so the implementation can evolve without breaking callers. *Stable Above. Evolving Below.*
 
 ## Quick start
 
