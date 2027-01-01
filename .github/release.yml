@@ -1,0 +1,14 @@
+changelog:
+  categories:
+    - title: Fixes
+      labels: [bug]
+    - title: Language and compiler
+      labels: [enhancement, "area: language", "area: compiler", "area: stdlib"]
+    - title: Diagnostics
+      labels: ["area: diagnostics"]
+    - title: Documentation and examples
+      labels: [documentation]
+    - title: Tests and tooling
+      labels: [tests, "area: tooling", dependencies]
+    - title: Other changes
+      labels: ["*"]

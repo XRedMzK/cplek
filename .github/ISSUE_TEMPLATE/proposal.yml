@@ -1,0 +1,23 @@
+name: Language or tooling proposal
+description: Suggest a feature, a rule or a change to the development tools.
+labels: [proposal]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What is difficult today?
+      description: Describe a specific program or task.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Proposed behavior
+      description: Show a small example and its expected result. Include a rejected case if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: compatibility
+    attributes:
+      label: Compatibility and alternatives
+      description: What would change for existing programs, diagnostics or tools?

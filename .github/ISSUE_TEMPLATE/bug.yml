@@ -1,0 +1,40 @@
+name: Compiler bug
+description: Report incorrect output, a crash or a confusing diagnostic.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a possible vulnerability, use [private reporting](https://github.com/XRedMzK/cplek/security/advisories/new).
+        Remove secrets and personal information from examples and logs.
+  - type: textarea
+    id: example
+    attributes:
+      label: Minimal C Plek program
+      description: Include any local package definitions needed to reproduce the problem.
+      render: text
+  - type: input
+    id: command
+    attributes:
+      label: Command
+      placeholder: ./plekc check main.plek --diagnostics=D2 --format=json
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened?
+      description: Include the error code or a short JSON diagnostic if available.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment and commit
+      placeholder: Linux x86-64, Clang 21, git rev-parse --short HEAD
