@@ -29,6 +29,63 @@ Track the capabilities available to C Plek programs. The baseline is the [v0.6.0
 
 Checked `view i32` parameters already borrow buffers. Programs still lack general pointers. The string arena retains its allocations for the entire process lifetime. The native emitter's internal instructions and stack alignment are implementation details.
 
+## Rust feature backlog
+
+The baseline is [C Plek v0.6.0](https://github.com/XRedMzK/cplek/releases/tag/v0.6.0). These tables track capabilities and priorities. Surface syntax remains open. Shared items such as FFI, SIMD and atomics refer to the same implementation work as the [C backlog](#c-feature-backlog). Macro priorities are specific to each list.
+
+### Types and language features
+
+| Rust capability | C Plek in v0.6.0 | Priority |
+| --- | --- | --- |
+| Generics | Missing | Critical |
+| Traits | Missing | High |
+| Enums with associated data | Missing | High |
+| Pattern matching | Missing | High |
+| `Option<T>` | Missing | Critical |
+| `Result<T, E>` | Missing, see [checked outcomes](https://github.com/XRedMzK/cplek/issues/61) | Critical |
+| Closures | Missing | High |
+| Iterators | Missing, `for` handles integer ranges | High |
+| Associated types | Missing | Medium |
+| Const generics | Missing | Medium |
+| Type inference | Partial for local bindings and contextual literals | High |
+| Modules | Limited to built-in imports, see [source modules](https://github.com/XRedMzK/cplek/issues/58) | Critical |
+| Macros | Missing | Medium |
+
+### Ownership and memory management
+
+This group has no assigned priorities. The [view rules](docs/reviewable-code.md#checked-views-in-the-standalone-compiler) describe the checks currently enforced.
+
+| Rust capability | C Plek in v0.6.0 |
+| --- | --- |
+| Ownership | Partial through borrowed views |
+| Borrow checker | Partial checks for conflicting view arguments and global access |
+| Lifetimes | Limited checks that keep views from escaping their calls |
+| Mutable and immutable references | Partial through `mut view i32` and `view i32` |
+| Smart pointers | Missing |
+| `Box` / `Rc` / `Arc` | Missing |
+| RAII | Missing |
+| `Drop` / destructors | Missing |
+| Custom allocators | Missing |
+| Pinning | Missing |
+| Interior mutability | Missing |
+| Atomic reference counting | Missing |
+
+### Systems programming and concurrency
+
+| Rust capability | C Plek in v0.6.0 | Priority |
+| --- | --- | --- |
+| Unsafe blocks | Missing | High |
+| Raw pointers | Missing | Critical |
+| C FFI | Missing | Critical |
+| Inline assembly | Missing | High |
+| SIMD | Missing | High |
+| Atomics | Missing | High |
+| Multithreading | Missing | Critical |
+| `async` / `await` | Missing | Medium |
+| Memory ordering | Missing | High |
+| `no_std` | Partial in spirit. Programs can omit the standard import. There is no separate build profile. | Medium |
+| Cross-compilation | Missing | High |
+
 ## Standard library
 
 - [ ] **Native sorting library.** Implement the algorithms in C Plek, starting with ascending in-place sorts over `mut view i32`. Support whole arrays and slices. Use the same calling convention for every algorithm and document stability, worst-case time and extra storage.
