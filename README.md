@@ -7,13 +7,13 @@
 
 C Plek is a compiled language for AI-written, human-reviewed code. Its compiler, `plekc`, reports errors with stable identifiers, source locations and suggested fixes. When arithmetic overflows, an agent can read the operands, the exact mathematical result and the limits of the destination type from a single JSON object.
 
-The compiler and runtime are written in **C23**. This prototype targets Linux and uses Clang and LLVM to build native programs.
+The full compiler is written in **C23**. Its [direct native backend](docs/bootstrap.md) can build the bootstrap subset for Linux x86-64 without a C toolchain or libc in the generated program.
 
 **[Simple Outside, Engineered Inside](docs/optimization.md)** is a C Plek design principle. Write `a / 8` to express division. The compiler may choose a faster calculation if it preserves the language guarantees and lets you inspect the transformation.
 
 ## Quick start
 
-You need Git, Make and a C23 compiler with `#embed` and `_BitInt(257)`. The tested setup is Linux x86-64 with Clang 21. You can also build `plekc` itself with `make CC=gcc` using GCC 15. Native compilation of C Plek programs requires `clang` on your `PATH`.
+You need Git, Make and a C23 compiler with `#embed` and `_BitInt(257)`. The tested setup is Linux x86-64 with Clang 21. You can also build `plekc` itself with `make CC=gcc` using GCC 15. The default backend requires `clang` on your `PATH`.
 
 ```sh
 git clone https://github.com/XRedMzK/cplek.git
@@ -42,6 +42,8 @@ The [definition of @float](lib/st-numeric.plek) explicitly allows conversion fro
 ./plekc build examples/main.plek -o examples/main
 ./examples/main
 ```
+
+For an example of direct compilation, run `./plekc run examples/bootstrap.plek --backend=native`. It prints `42`. See [Bootstrapping](docs/bootstrap.md) for the subset and runtime diagnostics.
 
 ## Diagnostics for agents
 
@@ -86,7 +88,7 @@ Combining different primitive types, such as `u8 + u16`, gives `E0102 TYPE_MISMA
 | `D1` | The default level adds the cause, a suggestion when available and the expected and received types for mismatches. |
 | `D2` | Arithmetic errors include operand values and bounds. The `sources` field identifies variable declarations. A successful `check` reports type resolution and conversions in `resolution`. |
 
-With `--format=json`, successful `check` and `build` commands write JSON to stdout. The `run` command reserves stdout for the program. The diagnostic format and level chosen at build time apply to runtime errors as well. Use a JSON reader that preserves large integers.
+With `--format=json`, successful `check` and `build` commands write JSON to stdout. The `run` command reserves stdout for the program. On the default backend, the diagnostic format and level chosen at build time apply to runtime errors as well. Use a JSON reader that preserves large integers.
 
 The [error schema](docs/diagnostics/error.schema.json) covers all three levels. The [integration guide](docs/diagnostics/README.md) includes six complete reports and explains how to handle new fields. Use `code` and `error` for program logic. The wording of `message` and `suggestion` can change.
 
