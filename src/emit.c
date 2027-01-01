@@ -279,7 +279,7 @@ static void postcondition_helper(Emitter *gen, Function *f) {
 void emit(FILE *out, Program *program) {
     Emitter gen = {.out = out};
     fputs(runtime, out);
-    fputs("\n// C Plek program\nstatic unsigned p_depth;\n", out);
+    fputs("\n// C Plek program\n", out);
     for (Variable *v = program->globals; v; v = v->next) {
         fprintf(out, "static %s v%u", ctype(v->type), v->id);
         if (v->length) fprintf(out, "[%u]", v->length);
@@ -294,11 +294,9 @@ void emit(FILE *out, Program *program) {
         if (f->post) postcondition_helper(&gen, f);
         signature(out, f);
         fputs(" {\n", out);
-        fputs("if (++p_depth > 512) p_fail((Diagnostic){.at = ", out);
+        fputs("if (++p_depth > 4096 || (uintptr_t)__builtin_frame_address(0) < p_stack_floor) p_stack_failure(", out);
         site(out, f->name.at);
-        fputs(", .code = \"E0205\", .error = \"CALL_DEPTH_EXCEEDED\","
-              " .message = \"Call depth exceeds 512 active functions.\","
-              " .suggestion = \"Check the stopping condition or use a loop.\"});\n", out);
+        fputs(", p_depth > 4096);\n", out);
         conditions(&gen, f->pre, false);
         if (f->post) {
             for (Variable *v = f->params; v; v = v->next)
@@ -309,6 +307,7 @@ void emit(FILE *out, Program *program) {
         fputs("}\n", out);
     }
     fprintf(out, "int main(void) {\np_json = %d;\np_level = %u;\n", p_json, p_level);
+    fputs("p_stack_start((uintptr_t)__builtin_frame_address(0));\n", out);
     for (Variable *v = program->globals; v; v = v->next) init(&gen, v);
     fprintf(out, "f%u();\nreturn 0;\n}\n", program->main->id);
 }

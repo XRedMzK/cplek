@@ -4,7 +4,7 @@ Record a small example and its impact when a language feature makes the compiler
 
 ## Writing the compiler
 
-- [x] **Runaway recursion.** [The infinite recursion example](tests/programs/endless.plek) used to exit with signal 11 on all three paths. E0205 now reports the function at the call depth limit. Track unusually large stack frames separately from call count.
+- [x] **Runaway recursion.** [The infinite recursion example](tests/programs/endless.plek) used to exit with signal 11 on all three paths. E0205 reports the function at the 4,096-call limit. E0206 covers large frames with a separate byte budget. Moving diagnostic formatting off the normal path reduced the space each recursive call uses.
 - [x] **Agreement on constant arithmetic.** A zero divisor in a dead branch used to pass the standalone compiler. [Shared rejections](tests/rejections.plek) now run under both front ends. Dynamic failures are tested with genuinely unknown operands.
 - [ ] **Checking arithmetic in the compiler.** The seed only understands i32. Checking a u32 expression like `4294967295 / 2` requires hand-written unsigned arithmetic. A checked result API that returns either a value or an error would let the compiler reuse the language's integer operations without terminating itself.
 - [ ] **Language of diagnostics.** The reference compiler mixes Russian messages with English documentation. Keep identifiers stable and use English as the default in all tools.

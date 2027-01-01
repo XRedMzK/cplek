@@ -47,8 +47,19 @@ typedef struct {
 extern bool p_json;
 extern unsigned p_level;
 #else
+#include <sys/resource.h>
 static bool p_json;
 static unsigned p_level = 1;
+static unsigned p_depth;
+static uintptr_t p_stack_floor;
+
+static void p_stack_start(uintptr_t base) {
+    struct rlimit limit;
+    uintptr_t budget = 262144;
+    if (!getrlimit(RLIMIT_STACK, &limit))
+        budget = limit.rlim_cur > 16777216 ? 8388608 : limit.rlim_cur / 2;
+    p_stack_floor = base > budget ? base - budget : 0;
+}
 #endif
 
 static inline Wide p_min(IntType t) {
@@ -194,6 +205,34 @@ static inline void p_related(const char *key, Site at) {
 
 enum { P_CHECKED, P_WRAP, P_SATURATE };
 
+#ifndef PLEKC_DRIVER
+[[noreturn, gnu::noinline, gnu::cold]]
+static void p_stack_failure(Site at, bool depth) {
+    p_fail((Diagnostic){.at = at, .code = depth ? "E0205" : "E0206",
+        .error = depth ? "CALL_DEPTH_EXCEEDED" : "STACK_LIMIT_EXCEEDED",
+        .message = depth ? "Call depth exceeds 4096 active functions." : "The function exceeded the stack budget.",
+        .suggestion = depth ? "Check the stopping condition or use a loop." : "Reduce local storage or use a loop."});
+}
+#endif
+
+// Keep decimal buffers and diagnostic payloads out of every live call frame.
+[[noreturn, gnu::noinline, gnu::cold]]
+static void p_math_failure(Site at, IntType type, char op, Wide a, Wide b, Wide r, bool zero, Sources sources) {
+    Arithmetic detail = {type, op, a, b, r, zero};
+    char message[256], buf[80];
+    if (zero)
+        snprintf(message, sizeof message, "Делитель равен нулю.");
+    else
+        snprintf(message, sizeof message, "Значение %s вне диапазона %.80s.", p_decimal(buf, r), type.name);
+    const char *fix = "Выберите тип с подходящим диапазоном и явно преобразуйте операнды до операции.";
+    if (zero) fix = "Проверьте делитель перед операцией.";
+    else if (!type.sign && r < 0) fix = "Для отрицательного результата используйте знаковый тип.";
+    else if (op == '+') fix = "Расширьте операнды до сложения или выберите wrapping_add либо saturating_add.";
+    p_fail((Diagnostic){.at = at, .code = zero ? "E0202" : "E0201",
+        .error = zero ? "DIVISION_BY_ZERO" : "INTEGER_OVERFLOW",
+        .message = message, .suggestion = fix, .math = &detail, .sources = sources});
+}
+
 static inline Wide p_math(Site at, IntType type, char op, int mode, Wide a, Wide b, Sources sources) {
     Wide r = a;
     bool zero = (op == '/' || op == '%') && !b;
@@ -216,19 +255,7 @@ static inline Wide p_math(Site at, IntType type, char op, int mode, Wide a, Wide
         }
     }
 
-    Arithmetic detail = {type, op, a, b, r, zero};
-    char message[256], buf[80];
-    if (zero)
-        snprintf(message, sizeof message, "Делитель равен нулю.");
-    else
-        snprintf(message, sizeof message, "Значение %s вне диапазона %.80s.", p_decimal(buf, r), type.name);
-    const char *fix = "Выберите тип с подходящим диапазоном и явно преобразуйте операнды до операции.";
-    if (zero) fix = "Проверьте делитель перед операцией.";
-    else if (!type.sign && r < 0) fix = "Для отрицательного результата используйте знаковый тип.";
-    else if (op == '+') fix = "Расширьте операнды до сложения или выберите wrapping_add либо saturating_add.";
-    p_fail((Diagnostic){.at = at, .code = zero ? "E0202" : "E0201",
-        .error = zero ? "DIVISION_BY_ZERO" : "INTEGER_OVERFLOW",
-        .message = message, .suggestion = fix, .math = &detail, .sources = sources});
+    p_math_failure(at, type, op, a, b, r, zero, sources);
 }
 
 typedef struct {

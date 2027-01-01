@@ -3,7 +3,7 @@
 #include "plekc.h"
 
 enum { BASE = 0x400000, DATA = 0x10000000, HEADER = 64 + 2 * 56, LIMIT = 1 << 20 };
-enum { OVERFLOW, DIV_ZERO, BOUNDS, STREAM, DEPTH, TRAPS };
+enum { OVERFLOW, DIV_ZERO, BOUNDS, STREAM, DEPTH, STACK, TRAPS };
 enum { JO = 0x80, JAE = 0x83, JE = 0x84, JNE = 0x85, JS = 0x88 };
 
 typedef struct Call {
@@ -97,15 +97,15 @@ static unsigned trap(Native *g, const char *message) {
     return entry;
 }
 
-static const char *codes[] = {"E0201", "E0202", "E0204", "E0304", "E0205"};
+static const char *codes[] = {"E0201", "E0202", "E0204", "E0304", "E0205", "E0206"};
 static const char *errors[] = {"INTEGER_OVERFLOW", "DIVISION_BY_ZERO", "INDEX_OUT_OF_BOUNDS", "STREAM_IO",
-                               "CALL_DEPTH_EXCEEDED"};
+                               "CALL_DEPTH_EXCEEDED", "STACK_LIMIT_EXCEEDED"};
 
 static void guard(Native *g, int condition, int failure) {
-    if (!p_json && failure == DEPTH) {
+    if (!p_json && (failure == DEPTH || failure == STACK)) {
         OP(0x0f, condition ^ 1);
         unsigned skip = word(g, 0);
-        const char *msg = format("E0205 CALL_DEPTH_EXCEEDED at line %u, column %u\n",
+        const char *msg = format("%s %s at line %u, column %u\n", codes[failure], errors[failure],
                                  g->site.line, g->site.column);
         OP(0xe9); word(g, (unsigned)strlen(msg));
         trap(g, msg);
@@ -386,7 +386,19 @@ void emit_native(FILE *out, Program *p) {
     }
     print_integer(g);
     relative(g, entry, g->pc);
-    OP(0x41, 0xbf); word(g, 512); // r15d holds the remaining user call budget
+    // Keep r15d for call depth and r14 for the lowest allowed stack address.
+    OP(0x41, 0xbf); word(g, 4096);
+    OP(0x41, 0xbe); word(g, 262144); // fallback budget
+    OP(0x48, 0x83, 0xec, 0x10, 0xbf); word(g, 3);
+    OP(0x48, 0x89, 0xe6);
+    constant(g, 97); // getrlimit(RLIMIT_STACK, rsp)
+    OP(0x0f, 0x05, 0x85, 0xc0, 0x0f, JNE);
+    unsigned fallback = word(g, 0);
+    OP(0x4c, 0x8b, 0x34, 0x24, 0x49, 0x81, 0xfe); word(g, 16777216);
+    OP(0x76, 6, 0x41, 0xbe); word(g, 16777216);
+    OP(0x49, 0xd1, 0xee); // half the soft limit, up to 8 MiB
+    relative(g, fallback, g->pc);
+    OP(0x48, 0x83, 0xc4, 0x10, 0x49, 0xf7, 0xde, 0x49, 0x01, 0xe6);
     for (Variable *v = p->globals; v; v = v->next) {
         if (v->length) continue;
         expression(g, v->init);
@@ -413,6 +425,8 @@ void emit_native(FILE *out, Program *p) {
         OP(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec); // frame pointer, reserve locals
         g->frame = 0;
         unsigned frame = word(g, 0);
+        OP(0x4c, 0x39, 0xf4); // cmp rsp,r14 before the first local store
+        guard(g, 0x82, STACK);
         block(g, f->body);
         patch(g, frame, g->frame);
         OP(0x41, 0xff, 0xc7, 0xc9, 0xc3);

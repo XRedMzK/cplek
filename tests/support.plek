@@ -184,6 +184,25 @@ fn child(input: str, output: str, executable: bool, status: i32) {
 
 fn run(input: str, status: i32) { child(input, "out", false, status) }
 
+fn write_u32(fd: i32, n: u32) {
+    if n >= 10 { write_u32(fd, n / 10) }
+    write_to(fd, 48 + i32(n % 10))
+}
+
+fn large_frame(locals: i32) {
+    let fd = writer("large.plek")
+    write_text(fd, "fn recurse() {\n")
+    let i = 0
+    while i < locals {
+        write_text(fd, "let local")
+        write_u32(fd, u32(i))
+        write_text(fd, " = 1\n")
+        i += 1
+    }
+    write_text(fd, "recurse()\n}\nfn main() { recurse() }\n")
+    close_file(fd)
+}
+
 fn little(offset: i32) -> i32 {
     return bytes[offset] + 256 * (bytes[offset + 1] + 256 * (bytes[offset + 2] + 256 * bytes[offset + 3]))
 }

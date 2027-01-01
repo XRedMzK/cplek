@@ -476,15 +476,40 @@ fn trap_handler(start: i32) -> i32 {
     return handler
 }
 
-// r15d is reserved for the number of remaining user calls. The check
-// precedes the frame allocation, and the handler uses no additional stack.
-fn check_depth(t: i32) {
-    ins("41ffcf0f89")    // dec r15d, jns
+// r15d counts remaining calls. r14 holds a conservative floor for rsp.
+// Leave half the soft limit for argv, environment, temporary values and OS
+// overhead. Cap the budget at 8 MiB even if the limit is infinite.
+fn stack_budget() {
+    ins("41bf")
+    word(4096)
+    ins("41be")
+    word(262144)              // fallback if getrlimit is unavailable
+    ins("4883ec10bf")
+    word(3)                   // RLIMIT_STACK
+    ins("4889e6")
+    constant(97)              // getrlimit(RLIMIT_STACK, rsp)
+    ins("0f0585c00f85")
+    let fallback = hole()
+    ins("4c8b34244981fe")     // r14 = rlim_cur
+    word(16777216)
+    ins("760641be")
+    word(16777216)
+    ins("49d1ee")             // shr r14,1
+    resolve(fallback)
+    ins("4883c41049f7de4901e6") // r14 = initial rsp - budget
+}
+
+// Flags come from the depth decrement or the comparison of rsp against r14.
+// Neither error handler touches the stack.
+fn stack_guard(t: i32, branch: i32, reason: str) {
+    ins("0f")
+    byte(branch)
     let ok = hole()
     ins("e9")
     let handler = hole()
     let start = pc
-    ascii("E0205 CALL_DEPTH_EXCEEDED at line ")
+    ascii(reason)
+    ascii(" at line ")
     digits(line_of[t])
     ascii(", column ")
     digits(column_of[t])
@@ -539,8 +564,7 @@ fn begin_image() {
         emit_printer(false)
     }
     resolve(start)
-    ins("41bf")
-    word(512)
+    stack_budget()
 }
 
 fn emit_input(from_fd: bool) {
@@ -1865,9 +1889,12 @@ fn compile_function(id: i32) {
         locations[param] = 8 + 8 * (arity[id] - i)
         i = i + 1
     }
-    check_depth(names[id])
+    ins("41ffcf")          // dec r15d
+    stack_guard(names[id], 137, "E0205 CALL_DEPTH_EXCEEDED")
     ins("554889e54881ec")  // push rbp, mov rbp,rsp, sub rsp,frame
     let size = hole()
+    ins("4c39f4")          // cmp rsp,r14 before touching any local slot
+    stack_guard(names[id], 131, "E0206 STACK_LIMIT_EXCEEDED")
     while eat("requires") { contract_check(1) }
     post = 0
     if at("ensures") {
