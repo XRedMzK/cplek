@@ -19,11 +19,35 @@ The [complete example](../examples/ffi.plek) also clears two bytes in an array. 
 ## What to check in review
 
 1. Match the symbol, parameters and result to the target library's declaration. On this target [`labs`](https://man7.org/linux/man-pages/man3/abs.3.html) uses a signed 64-bit `long`. [`bzero`](https://man7.org/linux/man-pages/man3/bzero.3.html) writes a byte count and returns void. Here its untyped destination is specialized to `ptr<u8>`. Use a single declaration per symbol across the program, including private imports.
-2. Use fixed-width integers, `bool` for C `_Bool`, `fp32` for `float` and `fp64` for `double`. [`repr(C)` records](layout.md) of these fields may cross by value or by pointer. Omit the result type for void. E0131 rejects C Plek strings, characters, native records and views. Pointer results, variadic functions and `long double` are unsupported.
+2. Use fixed-width integers, `bool` for C `_Bool`, `fp32` for `float` and `fp64` for `double`. [`repr(C)` records](layout.md) of these fields may cross by value or by pointer. Omit the result type for void. E0131 rejects C Plek strings, characters, native records and views. Pointer results and `long double` are unsupported. For a variable argument list, see [variadic imports](#variadic-imports).
 3. Put each call in an `unsafe` block. E0128 identifies an unmarked call. The compiler checks argument types, mutability, visibility and conflicting borrows. Callers must also verify library behavior. No runtime type information from the shared object verifies a signature.
 4. Pass `&a` to `ptr<const T>` and `&mut a` to `ptr<T>`. Existing [pointers](memory.md) use `p` or `mut p`. The callee receives the address alone. Supply lengths separately, in the units that the function expects. Ensure the entire range is valid, including for an empty buffer. Keep ownership in the caller. The library must respect read-only access and valid field values, finish all access before returning and never retain, resize or free the storage. An incorrect declaration or an out-of-bounds foreign operation can corrupt memory or crash the process.
 
 A typical module makes `extern` private and publishes a wrapper with checked lengths and explicit effects. [API snapshots](api.md) include a public declaration's library and signature.
+
+## Variadic imports
+
+Place a bare `...` last in an `extern` declaration. The [example](../examples/ffi-variadic.plek) calls [`snprintf`](https://man7.org/linux/man-pages/man3/snprintf.3.html) with a fixed, zero-terminated ASCII format, checks the returned length and prints `-7 1.25 42`. Try `./plekc run examples/ffi-variadic.plek` on glibc.
+
+```c
+extern "libc.so.6" fn snprintf(out: ptr<u8>, capacity: u64, format: ptr<const u8>, ...) -> i32
+```
+
+An imported variadic call requires `unsafe`. The fixed prefix uses ordinary type and borrow checks. The caller must match the trailing types and count to the library protocol. In particular, a format string must agree with the arguments **after** promotion. Never treat untrusted input as a foreign format string. A C Plek `str` does not supply a C string. Supply a live buffer and the terminator required by the callee.
+
+| Value in the trailing list | Passed representation on Linux x86-64 |
+| --- | --- |
+| `bool`, `i8`, `u8`, `i16`, `u16` | `i32` with the same mathematical value |
+| `fp32` | `fp64`, after the original binary32 rounding |
+| `i32`, `u32`, `i64`, `u64`, `fp64` | Original type |
+| `repr(C)` record | By-value snapshot, including the original field widths |
+| `&item`, `&mut item`, `p`, `mut p` | One address, subject to the same borrowing, pointee and lifetime restrictions as a named foreign pointer |
+
+These [default argument promotions](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3096.pdf#page=94) apply only after the fixed arguments. Use an explicit cast when the library expects a different width. A call may supply zero trailing arguments. A single import can serve multiple call shapes, including nested calls. Up to 8,192 parameter slots are available to concrete signatures under construction, counting the fixed prefix and nested argument lists.
+
+The compiler emits an adapter per call site with the register and stack placement for those concrete argument types. It sets `al` to the number of vector registers actually used, from zero to eight, including fixed parameters as specified in the [System V AMD64 ABI](https://jyywiki.cn/OS/manuals/sysv-abi.pdf#page=54). [Independent probes](../tests/ffi.plek) read the count, registers and stack slots and test records, callbacks and hidden return destinations.
+
+Foreign calls reject native list spreads, bare strings, enums, native function values and native record layouts. Callbacks still require fixed signatures. Use a [typed native variadic parameter](variadic.md) for a C Plek function that accepts individual values and views.
 
 ## Returning and passing records
 
