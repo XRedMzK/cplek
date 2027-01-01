@@ -1,0 +1,201 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [schema] *
+#import from [json] *
+#import from [rejections] *
+
+private record Sample { x: fp32, y: fp64 }
+private union Measurement { None, Data: Sample }
+private var data_set: Sample[2] = Sample { x: -0.5, y: 1.234_5e+2 }
+private var const tiny: fp32 = 1.401298464324817e-45
+private var const tiniest: fp64 = 4.9406564584124654e-324
+
+private fn decimals() {
+    check(fp_bits(fp32(0.1)) == 0x3dcc_cccd, "binary32 tenth")
+    check(fp_bits(0.1) == 0x3fb9_9999_9999_999a, "binary64 tenth")
+    check(fp_bits(3.141592653589793) == 0x4009_21fb_5444_2d18, "binary64 pi")
+    check(fp_bits(fp32(3.141592653589793)) == 0x4049_0fdb, "binary32 pi")
+    check(fp_bits(fp32(3.402823466e38)) == 0x7f7f_ffff, "largest binary32")
+    check(fp_bits(1.7976931348623157E+308) == 0x7fef_ffff_ffff_ffff, "largest binary64")
+    check(fp_bits(tiny) == 1 && fp_bits(tiniest) == 1, "least subnormal")
+    check(fp_bits(2.2250738585072014e-308) == 0x0010_0000_0000_0000, "least normal")
+    check(fp_bits(2.2250738585072011e-308) == 0x000f_ffff_ffff_ffff, "greatest subnormal")
+    check(fp_bits(2.4703282292062327e-324) == 0 && fp_bits(2.4703282292062328e-324) == 1, "zero midpoint")
+    check(fp_bits(-1e-99999999999) == 0x8000_0000_0000_0000, "negative underflow")
+    check(fp_bits(fp32(-0e9999999999999)) == 0x8000_0000, "negative zero")
+    check(1_2.5_0e-0_1 == 1.25, "fraction and exponent separators")
+    check(fp_bits(fp32(1.000000059604644775390625)) == 0x3f80_0000, "lower even")
+    check(fp_bits(fp32(1.000000178813934326171875)) == 0x3f80_0002, "upper even")
+    check(fp_bits(fp32(1.00000005960464477539062500001)) == 0x3f80_0001, "no double rounding")
+    check(fp_bits(1.00000000000000011102230246251565404236316680908203125) == 0x3ff0_0000_0000_0000, "binary64 midpoint")
+    check(fp_bits(1.00000000000000011102230246251565404236316680908203126) == 0x3ff0_0000_0000_0001, "binary64 above midpoint")
+    let fd = writer("long-float.plek")
+    write_text(fd, "#import from [standard] *\nfn main(){print(fp_bits(fp32(1.000000059604644775390625")
+    for i in 0..4000 { write_to(fd, 48) }
+    write_text(fd, "1)))\nprint(fp_bits(12")
+    for i in 0..4000 { write_to(fd, 48) }
+    write_text(fd, "e-4000))}")
+    close_file(fd)
+    argument("./plekc")
+    argument("run")
+    argument("long-float.plek")
+    run("empty", 0)
+    expect_file("out", "1065353217\n4622945017495814144\n")
+}
+
+private fn ieee_ops() {
+    let z: fp32 = -0.0
+    check(z == 0.0 && fp_bits(-z) == 0, "signed zero equality and negation")
+    check(fp_bits(1.0 / z) == 0xff80_0000, "negative infinity")
+    let infinity = 1.0 / 0.0
+    check(is_infinite(infinity) && is_infinite(-infinity) && !is_finite(infinity), "classify infinities")
+    check(is_finite(tiniest) && is_finite(z) && is_finite(-1.0), "classify finite values")
+    let nan = infinity - infinity
+    check(is_nan(nan) && !is_infinite(nan) && !is_finite(nan), "classify NaN")
+    check(nan != nan && !(nan == nan) && !(nan < 2.0) && !(2.0 <= nan), "unordered comparisons")
+    check(!(nan > -1.0) && !(1.0 >= nan) && nan != 0.0, "unordered reverse comparisons")
+    let snan = fp32_from_bits(0x7f80_0001)
+    check(is_nan(snan) && !(snan <= z) && snan != z, "unordered binary32")
+    check(fp_bits(snan) == 0x7f80_0001, "NaN payload survives storage")
+    check(is_nan(sqrt(-1.0)) && sqrt(4.0) == 2.0, "square root")
+    check(fp_bits(sqrt(z)) == 0x8000_0000, "square root preserves negative zero")
+    check(is_infinite(fp32(3.4e38) * 2.0) && is_infinite(1e308 * 2.0), "overflow")
+    check(fp_bits(tiny / 2.0) == 0 && fp_bits(tiniest * 1.5) == 2, "gradual underflow")
+    let single: fp32 = 16777216.0
+    check(single + 1.0 == single && single + 3.0 == 16777220.0, "round each add")
+    let double = 9007199254740992.0
+    check(double + 1.0 == double && double + 3.0 == 9007199254740996.0, "binary64 rounding")
+    let exact = fp64(single) + 1.0
+    check(exact == 16777217.0 && fp32(exact) == single, "width conversion")
+    for e in 0..2048 {
+        let bits = u64(e) << 52
+        let v = fp64_from_bits(bits)
+        check(fp_bits(v) == bits && fp_bits(-v) == (bits | 0x8000_0000_0000_0000), "all binary64 exponent fields")
+        check(is_infinite(v) == (e == 2047), "infinity exponent")
+        if e > 0 && e < 2047 { check(fp_bits(v * 2.0) == (u64(e + 1) << 52), "binary64 doubling") }
+    }
+    for e in 0..256 {
+        let bits = u32(e) << 23
+        let v = fp32_from_bits(bits)
+        check(fp_bits(v) == bits && fp_bits(-v) == (bits | 0x8000_0000), "all binary32 exponent fields")
+        check(is_finite(v) == (e < 255), "finite exponent")
+        if e > 0 && e < 255 { check(fp_bits(v * 2.0) == (u32(e + 1) << 23), "binary32 doubling") }
+    }
+}
+
+private fn scale_sample(s: Sample, a: mut view fp32) -> Sample
+    requires len(a) > 0 && is_finite(s.y)
+    ensures result.y == s.y + 0.5
+{
+    a[0] += s.x
+    s.x *= 2.0
+    s.y += 0.5
+    return s
+}
+
+private fn float_storage() {
+    check(sizeof(fp32) == 4 && sizeof(fp64) == 8 && alignof(fp64) == 8, "widths")
+    check(sizeof(Sample) == 16 && offsetof(Sample, y) == 8, "aligned aggregate")
+    let op: fn(Sample, mut view fp32) -> Sample = &scale_sample
+    let a: fp32[4] = 0.0
+    let s = op(data_set[1], mut a[1..3])
+    check(s.x == -1.0 && s.y == 123.95 && data_set[1].y == 123.45, "value and entry snapshots")
+    check(a[0] == 0.0 && a[1] == -0.5 && a[2] == 0.0, "fp32 view stride")
+    let value = Measurement.Data(s)
+    switch value {
+        case Measurement.None { fail("missing value") }
+        case Measurement.Data(v) { check(v.y == s.y, "tagged payload") }
+    }
+    let p: ptr<fp64> = malloc(16, 0.125)
+    unsafe {
+        p[1] /= -0.5
+        p[0] -= 0.125
+        check(realloc(mut p, 32768, p[1]), "float reallocation")
+        check(p[0] == 0.0 && p[1] == -0.25 && p[4095] == -0.25, "float stride and growth")
+        free(p)
+    }
+}
+
+private fn conversions() {
+    for n in 0..65536 {
+        let x = i16(n - 32768)
+        let y = u16(n)
+        check(i16(fp32(x)) == x && i16(fp64(x)) == x, "signed 16-bit round trip")
+        check(u16(fp32(y)) == y && u16(fp64(y)) == y, "unsigned 16-bit round trip")
+    }
+    let min: i64 = -9223372036854775808
+    let max: u64 = 18446744073709551615
+    check(fp_bits(fp64(max)) == 0x43f0_0000_0000_0000 && fp_bits(fp32(max)) == 0x5f80_0000, "round UINT64_MAX")
+    check(i64(fp32(min)) == min && i64(fp64(min)) == min, "valid signed minimum")
+    check(u64(18446744073709549568.0) == max - 2047, "largest binary64 below 2^64")
+    check(u64(fp32(9223372036854775808.0)) == 9223372036854775808, "unsigned high half")
+    check(u32(4294967295.0) == 4294967295 && i32(-2147483648.0) == -2147483648, "32-bit boundaries")
+    check(i8(-128.99) == -128 && u8(255.99) == 255 && u8(-0.9) == 0, "truncate before checking")
+}
+
+private fn float_failure(src: str, action: str, code: str) {
+    save("float-error.plek", src)
+    detailed_flags()
+    argument(action)
+    argument("float-error.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", code)
+}
+
+fn floating_tests() {
+    begin("correct rounding, subnormals, decimal exponents and long sticky tails")
+    decimals()
+    begin("IEEE arithmetic, comparisons, special values and sqrt")
+    ieee_ops()
+    begin("float storage, contracts, indirection and all 16-bit conversions")
+    float_storage()
+    conversions()
+    begin("invalid numeric syntax, widths, conversions and D2")
+    float_failure("fn main(){let x:fp32=-3.5e38}", "check", "E0215")
+    expect("target_type", "fp32")
+    expect("decimal_literal", "-3.5e38")
+    expect("rounding", "nearest_even")
+    missing("decimal_literal")
+    for mode in 0..2 {
+        if mode == 0 {
+            float_failure("#import from [standard] *\nfn main(){let value:fp32=256.0\nif false {let n=u8(value)}}", "check", "E0216")
+        } else {
+            float_failure("fn test(value:fp32){let n=u8(value)}\nfn main(){test(256.0)}", "run", "E0216")
+        }
+        expect("source_type", "fp32")
+        expect("target_type", "u8")
+        expect("raw_bits", "1132462080")
+        expect("lower_bound", "0")
+        expect("upper_bound", "255")
+        expect("rounding", "toward_zero")
+        expect("store_performed", "false")
+        expect_field(head[field(report, "sources")], "name", "value")
+        missing("raw_bits")
+    }
+    float_failure("fn main(){let n=i64(1.0/0.0)}", "run", "E0216")
+    expect("raw_bits", "9218868437227405312")
+    float_failure("fn f(x:fp64)->u64{return u64(x)}\nfn main(){let n=f(18446744073709551616.0)}", "run", "E0216")
+    expect("upper_bound", "18446744073709551615")
+    float_failure("fn main(){let n=u64(0.0/0.0)}", "run", "E0216")
+    float_failure("fn main(){let n=i64(9223372036854775808.0)}", "check", "E0216")
+    float_failure("fn main(){let n=u32(-1.01)}", "check", "E0216")
+    must_reject("fn main(){let x=1e+}", "E0004")
+    must_reject("fn main(){let x=1._2}", "E0004")
+    must_reject("fn main(){let x=1.2e_3}", "E0004")
+    must_reject("fn main(){let x=1.0e2_}", "E0004")
+    must_reject("fn main(){let x=1e999999999999}", "E0215")
+    must_reject("fn main(){let x:i32=1.0}", "E0102")
+    must_reject("fn main(){let x:fp32=0.1\nlet y:fp64=x}", "E0102")
+    must_reject("fn main(){let x=1\nlet y=x+1.25}", "E0102")
+    must_reject("fn main(){let x=1.0%0.5}", "E0113")
+    must_reject("fn main(){let x=1.0<<1}", "E0113")
+    must_reject("fn main(){let x=~2.0}", "E0113")
+    must_reject("fn main(){let a:i32[1.0]=0}", "E0010")
+    must_reject("fn main(){let x=fp_bits(1)}", "E0113")
+    must_reject("fn main(){let x=sqrt(1)}", "E0113")
+}

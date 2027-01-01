@@ -1,0 +1,12 @@
+#import from [standard] *
+
+fn main() {
+    let x: fp32 = 0.1
+    let y: fp64 = 0.1
+    print(fp_bits(x))
+    print(fp_bits(y))
+    print(fp32_from_bits(0x3dcc_cccd) == x)
+    print(fp_bits(-0.0))
+    print(is_infinite(1.0 / 0.0))
+    print(is_nan(sqrt(-1.0)))
+}
