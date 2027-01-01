@@ -193,14 +193,14 @@ static inline void p_related(const char *key, Site at) {
 
 [[noreturn]] static inline void p_precondition(Site at, const char *fn, const char *text, Site call) {
     p_fail((Diagnostic){.at = at, .code = "E0401", .error = "PRECONDITION_FAILED",
-        .message = "Нарушено предусловие функции.", .function = fn, .contract = text,
-        .suggestion = "Проверьте аргументы вызова и условие requires.", .call = call});
+        .message = "Function precondition failed.", .function = fn, .contract = text,
+        .suggestion = "Check the arguments and the requires clause.", .call = call});
 }
 
 [[noreturn]] static inline void p_postcondition(Site at, const char *fn, const char *text, Site returned_at) {
     p_fail((Diagnostic){.at = at, .code = "E0402", .error = "POSTCONDITION_FAILED",
-        .message = "Нарушено постусловие функции.", .function = fn, .contract = text,
-        .suggestion = "Проверьте возвращаемое значение и условие ensures.", .return_site = returned_at});
+        .message = "Function postcondition failed.", .function = fn, .contract = text,
+        .suggestion = "Check the return value and the ensures clause.", .return_site = returned_at});
 }
 
 enum { P_CHECKED, P_WRAP, P_SATURATE };
@@ -221,13 +221,13 @@ static void p_math_failure(Site at, IntType type, char op, Wide a, Wide b, Wide 
     Arithmetic detail = {type, op, a, b, r, zero};
     char message[256], buf[80];
     if (zero)
-        snprintf(message, sizeof message, "Делитель равен нулю.");
+        snprintf(message, sizeof message, "The divisor is zero.");
     else
-        snprintf(message, sizeof message, "Значение %s вне диапазона %.80s.", p_decimal(buf, r), type.name);
-    const char *fix = "Выберите тип с подходящим диапазоном и явно преобразуйте операнды до операции.";
-    if (zero) fix = "Проверьте делитель перед операцией.";
-    else if (!type.sign && r < 0) fix = "Для отрицательного результата используйте знаковый тип.";
-    else if (op == '+') fix = "Расширьте операнды до сложения или выберите wrapping_add либо saturating_add.";
+        snprintf(message, sizeof message, "Value %s is outside the range of %.80s.", p_decimal(buf, r), type.name);
+    const char *fix = "Choose a type with enough range and convert the operands before the operation.";
+    if (zero) fix = "Check the divisor before the operation.";
+    else if (!type.sign && r < 0) fix = "Use a signed type for a negative result.";
+    else if (op == '+') fix = "Widen the operands before addition or use wrapping_add or saturating_add.";
     p_fail((Diagnostic){.at = at, .code = zero ? "E0202" : "E0201",
         .error = zero ? "DIVISION_BY_ZERO" : "INTEGER_OVERFLOW",
         .message = message, .suggestion = fix, .math = &detail, .sources = sources});
@@ -266,9 +266,9 @@ typedef struct {
 static inline size_t p_index(Site at, int32_t index, size_t length) {
     if (index >= 0 && (size_t)index < length) return (size_t)index;
     char message[160];
-    snprintf(message, sizeof message, "Индекс %d вне диапазона при длине %zu.", index, length);
+    snprintf(message, sizeof message, "Index %d is out of bounds for length %zu.", index, length);
     p_fail((Diagnostic){.at = at, .code = "E0204", .error = "INDEX_OUT_OF_BOUNDS",
-        .message = message, .suggestion = "Проверьте, что 0 <= индекс < длина."});
+        .message = message, .suggestion = "Check that 0 <= index < length."});
 }
 
 static inline int32_t p_read_byte(Site at) {
@@ -276,7 +276,7 @@ static inline int32_t p_read_byte(Site at) {
     if (byte != EOF) return byte;
     if (feof(stdin)) return -1;
     p_fail((Diagnostic){.at = at, .code = "E0304", .error = "STREAM_IO",
-        .message = "Не удалось прочитать байт."});
+        .message = "Could not read a byte."});
 }
 
 static inline unsigned p_byte(Site at, int32_t value) {
@@ -286,7 +286,7 @@ static inline unsigned p_byte(Site at, int32_t value) {
 static inline void p_write_byte(Site at, FILE *out, int32_t value) {
     if (fputc((int)p_byte(at, value), out) == EOF || fflush(out))
         p_fail((Diagnostic){.at = at, .code = "E0304", .error = "STREAM_IO",
-            .message = "Не удалось записать байт."});
+            .message = "Could not write a byte."});
 }
 
 static inline int32_t p_code_at(Site at, PString s, int32_t index) {

@@ -5,8 +5,8 @@ static bool digit(char c) { return isdigit((unsigned char)c); }
 static bool letter(char c) { return isalpha((unsigned char)c) || c == '_'; }
 
 [[noreturn]] static void invalid_utf8(Site at) {
-    error(at, "E0002", "INVALID_SOURCE", "Некорректная последовательность UTF-8.",
-          "Сохраните исходник в UTF-8.");
+    error(at, "E0002", "INVALID_SOURCE", "Invalid UTF-8 sequence.",
+          "Save the source as UTF-8.");
 }
 
 // Locations count Unicode scalars, including inside literals and comments.
@@ -48,8 +48,8 @@ static uint32_t read_char(Lexer *l) {
         case '\'': case '"': case '\\': return c;
         }
     }
-    error(at, "E0003", "INVALID_ESCAPE", "Неизвестная escape-последовательность.",
-          "Доступны \\n, \\r, \\t, \\0, \\\\, \\\" и \\'.");
+    error(at, "E0003", "INVALID_ESCAPE", "Unknown escape sequence.",
+          "Use \\n, \\r, \\t, \\0, \\\\, \\\" or \\'.");
 }
 
 static void digits(Lexer *l) {
@@ -57,8 +57,8 @@ static void digits(Lexer *l) {
         advance(l);
         if (*l->cursor == '_') {
             if (!digit(l->cursor[1]))
-                error(l->at, "E0004", "INVALID_NUMBER", "Разделитель без следующей цифры.",
-                      "Ставьте _ только между цифрами.");
+                error(l->at, "E0004", "INVALID_NUMBER", "Expected a digit after the separator.",
+                      "Use _ only between digits.");
             advance(l);
         }
     } while (digit(*l->cursor));
@@ -79,7 +79,7 @@ Token lex(Lexer *l) {
         if (!letter(c)) {
             advance(l);
             if (!letter(*l->cursor))
-                error(t.at, "E0005", "INVALID_NAME", "Ожидается имя после префикса.", NULL);
+                error(t.at, "E0005", "INVALID_NAME", "Expected a name after the prefix.", NULL);
         }
         while (letter(*l->cursor) || digit(*l->cursor)) advance(l);
     } else if (digit(c)) {
@@ -91,8 +91,8 @@ Token lex(Lexer *l) {
             digits(l);
         }
         if (letter(*l->cursor) || *l->cursor == '.')
-            error(l->at, "E0004", "INVALID_NUMBER", "Неверная запись числа.",
-                  "Используйте десятичную запись, например 3.14 или 1_000.");
+            error(l->at, "E0004", "INVALID_NUMBER", "Invalid number.",
+                  "Use decimal notation such as 3.14 or 1_000.");
         char *number = allocate((size_t)(l->cursor - start) + 1);
         t.text = number;
         for (; start < l->cursor; ++start) if (*start != '_') *number++ = *start;
@@ -103,22 +103,22 @@ Token lex(Lexer *l) {
         Lexer begin = *l;
         while (*l->cursor != c) {
             if (!*l->cursor || *l->cursor == '\n' || *l->cursor == '\r')
-                error(t.at, "E0006", "UNCLOSED_LITERAL", "Литерал не закрыт.", "Закройте кавычки.");
+                error(t.at, "E0006", "UNCLOSED_LITERAL", "Unclosed literal.", "Close the quotation marks.");
             read_char(l);
             t.length++;
         }
         advance(l);
         if (t.kind == CHARACTER && t.length != 1)
-            error(t.at, "E0007", "INVALID_CHAR", "В char должен быть один символ Unicode.",
-                  "Для строки используйте двойные кавычки.");
+            error(t.at, "E0007", "INVALID_CHAR", "A char must contain exactly one Unicode scalar.",
+                  "Use double quotes for a string.");
         t.chars = allocate((t.length + 1) * sizeof(uint32_t));
         for (size_t i = 0; i < t.length; ++i) t.chars[i] = read_char(&begin);
     } else {
         advance(l);
         bool logical = (c == '&' || c == '|') && *l->cursor == c;
         if (!logical && !strchr("(){}[],.:+-*/%=<>!", c))
-            error(t.at, "E0008", "INVALID_TOKEN", format("Недопустимый символ %s.", slice(start, (size_t)(l->cursor - start))),
-                  c == ';' ? "Разделяйте инструкции переводом строки." : NULL);
+            error(t.at, "E0008", "INVALID_TOKEN", format("Invalid character %s.", slice(start, (size_t)(l->cursor - start))),
+                  c == ';' ? "Separate statements with a newline." : NULL);
         t.kind = SYMBOL;
         if (logical || (c == '-' && *l->cursor == '>') ||
             (strchr("+-*/%=<>!", c) && *l->cursor == '=')) advance(l);

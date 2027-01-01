@@ -21,16 +21,16 @@ typedef struct {
 
 [[noreturn]] static void unsupported(Site at, const char *reason) {
     error(at, "E0305", "UNSUPPORTED_NATIVE", reason,
-          "Проверьте ограничения нативного подмножества или выберите --backend=c.");
+          "Check the native subset limits or use --backend=c.");
 }
 
 static void type(Type *t, Site at) {
     if (t->kind != UNIT && t->kind != BOOL && t->kind != STR && !eq(t->name.text, "i32"))
-        unsupported(at, "Нативная сборка поддерживает i32, bool и str.");
+        unsupported(at, "The native backend supports i32, bool and str.");
 }
 
 static void bytes(Native *g, const uint8_t *data, size_t n) {
-    if (n > LIMIT - g->pc) unsupported(g->site, "Размер ELF превысил 1 МиБ.");
+    if (n > LIMIT - g->pc) unsupported(g->site, "The ELF image exceeds 1 MiB.");
     memcpy(g->image + g->pc, data, n);
     g->pc += (unsigned)n;
 }
@@ -123,14 +123,14 @@ static void guard(Native *g, int condition, int failure) {
     char *message = NULL;
     size_t size;
     FILE *stream = open_memstream(&message, &size);
-    if (!stream) unsupported(g->site, "Недостаточно памяти для диагностики.");
+    if (!stream) unsupported(g->site, "Out of memory while preparing a diagnostic.");
     fprintf(stream, "{\"code\":\"%s\",\"error\":\"%s\",\"file\":", codes[failure], errors[failure]);
     p_quote(stream, g->site.file);
     fprintf(stream, ",\"line\":%u,\"column\":%u}\n", g->site.line, g->site.column);
-    if (fclose(stream)) unsupported(g->site, "Ошибка создания диагностики.");
+    if (fclose(stream)) unsupported(g->site, "Could not create the diagnostic.");
     if (size + 39 > LIMIT - g->pc) {
         free(message);
-        unsupported(g->site, "Размер ELF превысил 1 МиБ.");
+        unsupported(g->site, "The ELF image exceeds 1 MiB.");
     }
     OP(0xe9); word(g, (unsigned)size);
     trap(g, message);
@@ -267,7 +267,7 @@ static void expression(Native *g, Expr *e) {
         break;
     case BINARY:
         if (e->mode != P_CHECKED || e->fn)
-            unsupported(at, "Поддерживается только проверяемая арифметика i32.");
+            unsupported(at, "Only checked i32 arithmetic is supported.");
         expression(g, e->left);
         if (short_circuit(e)) {
             OP(0x85, 0xc0, 0x0f, eq(e->op, "||") ? JNE : JE);
@@ -285,7 +285,7 @@ static void expression(Native *g, Expr *e) {
         expression(g, e->left); // Only i32 -> i32 can pass both type checks.
         break;
     case PRINT:
-        if (e->left->type->kind != INTEGER) unsupported(at, "Нативный print принимает i32.");
+        if (e->left->type->kind != INTEGER) unsupported(at, "The native print function requires i32.");
         expression(g, e->left);
         OP(0xe8); word(g, g->print - g->pc - 4);
         break;
@@ -373,7 +373,7 @@ void emit_native(FILE *out, Program *p) {
     for (Variable *v = p->globals; v; v = v->next) {
         type(v->type, v->name.at);
         unsigned size = v->length ? v->length * 4 : 4;
-        if (size > DATA - globals) unsupported(v->name.at, "Для глобальных данных доступно 256 МиБ.");
+        if (size > DATA - globals) unsupported(v->name.at, "Global storage is limited to 256 MiB.");
         g->offset[v->id] = DATA + globals;
         globals += size;
     }
@@ -410,7 +410,7 @@ void emit_native(FILE *out, Program *p) {
     for (Function *f = p->functions; f; f = f->next) {
         g->site = f->name.at;
         if (f->pre || f->post || f->owner)
-            unsupported(g->site, "Контракты и пользовательские операторы пока требуют --backend=c.");
+            unsupported(g->site, "Contracts and custom operators currently require --backend=c.");
         type(f->result, g->site);
         g->offset[f->id] = (int)g->pc;
         int offset = 8;

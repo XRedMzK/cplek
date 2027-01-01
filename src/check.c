@@ -72,12 +72,12 @@ static Type *lookup(Checker *c, const char *name) {
 static Type *resolve(Checker *c, Token token) {
     Type *t = lookup(c, token.text);
     if (t) return t;
-    const char *fix = "Укажите тип с фиксированной разрядностью или объявите object @имя.";
-    if (eq(token.text, "bool")) fix = "Добавьте #import from <st-bool> *";
-    else if (eq(token.text, "str") || eq(token.text, "char")) fix = "Добавьте #import from <st-string> *";
+    const char *fix = "Use a fixed-width type or declare object @name.";
+    if (eq(token.text, "bool")) fix = "Add #import from <st-bool> *";
+    else if (eq(token.text, "str") || eq(token.text, "char")) fix = "Add #import from <st-string> *";
     else if (eq(token.text, "@int") || eq(token.text, "@float") || eq(token.text, "@double"))
-        fix = "Добавьте #import from <st-numeric> *";
-    error(token.at, "E0101", "UNKNOWN_TYPE", format("Тип %s не объявлен.", token.text), fix);
+        fix = "Add #import from <st-numeric> *";
+    error(token.at, "E0101", "UNKNOWN_TYPE", format("Unknown type %s.", token.text), fix);
 }
 
 static Type *builtin(Checker *c, Site at, const char *name) {
@@ -87,17 +87,17 @@ static Type *builtin(Checker *c, Site at, const char *name) {
 static bool numeric(const Type *t) { return t->kind == INTEGER || t->kind == FLOAT; }
 
 [[noreturn]] static void duplicate(Token name) {
-    error(name.at, "E0103", "DUPLICATE_NAME", format("Имя %s уже занято.", name.text),
-          "Уберите повторное объявление или выберите другое имя.");
+    error(name.at, "E0103", "DUPLICATE_NAME", format("The name %s is already in use.", name.text),
+          "Remove the duplicate declaration or choose a different name.");
 }
 
 [[noreturn]] static void mismatch(Site at, Type *expected, Type *received, Sources operands) {
-    const char *fix = "Используйте значение ожидаемого типа.";
+    const char *fix = "Use a value of the expected type.";
     if (numeric(expected) && numeric(received))
-        fix = "Приведите операнды к одному типу явно или задайте прямое правило convert для объекта.";
+        fix = "Convert the operands to the same type explicitly or declare a direct convert rule on the object.";
     p_fail((Diagnostic){.at = at, .code = "E0102", .error = "TYPE_MISMATCH",
             .expected = expected->name.text, .received = received->name.text,
-            .message = "Типы не совпадают.", .suggestion = fix, .sources = operands});
+            .message = "Types do not match.", .suggestion = fix, .sources = operands});
 }
 
 static Rule *conversion(Type *to, Type *from) {
@@ -133,8 +133,8 @@ static void define_types(Checker *c) {
             if (eq(t->name.text, other->name.text)) duplicate(t->name);
         Type *base = resolve(c, t->storage);
         if (!numeric(base))
-            error(t->storage.at, "E0109", "INVALID_STORAGE", "Ожидается числовой тип хранения.",
-                  "Укажите целое число фиксированной ширины, fp32 или fp64.");
+            error(t->storage.at, "E0109", "INVALID_STORAGE", "Expected a numeric storage type.",
+                  "Use a fixed-width integer, fp32 or fp64.");
         t->kind = base->kind;
         t->bits = base->bits;
         t->sign = base->sign;
@@ -143,15 +143,15 @@ static void define_types(Checker *c) {
         for (Rule *r = t->rules; r; r = r->next) {
             Type *from = resolve(c, r->source);
             if (from == t || r != conversion(t, from))
-                error(r->source.at, "E0108", "AMBIGUOUS_RULE", "Правило преобразования повторяется.",
-                      "Оставьте один прямой путь между двумя типами.");
+                error(r->source.at, "E0108", "AMBIGUOUS_RULE", "Duplicate conversion rule.",
+                      "Keep one direct conversion between the two types.");
             if (!convertible(t, from))
-                error(r->source.at, "E0110", "INVALID_CONVERSION", "Такое преобразование не поддерживается.",
-                      "Проверьте тип хранения объекта и тип источника.");
+                error(r->source.at, "E0110", "INVALID_CONVERSION", "Unsupported conversion.",
+                      "Check the storage type of the object and the source type.");
             if (!r->checked && t->kind == INTEGER &&
                 (p_min(int_type(from)) < p_min(int_type(t)) || p_max(int_type(from)) > p_max(int_type(t))))
-                error(r->source.at, "E0110", "INVALID_CONVERSION", "Диапазон источника шире диапазона объекта.",
-                      "Замените implicit на checked.");
+                error(r->source.at, "E0110", "INVALID_CONVERSION", "The source range exceeds the range of the object.",
+                      "Replace implicit with checked.");
         }
     }
 }
@@ -177,8 +177,8 @@ static int builtin_id(const char *s) {
 }
 
 [[noreturn]] static void impure(Site at) {
-    error(at, "E0120", "INVALID_CONTRACT", "Условие контракта должно быть чистым.",
-          "Используйте параметры, литералы и встроенные операции без побочных эффектов.");
+    error(at, "E0120", "INVALID_CONTRACT", "Contract conditions must be pure.",
+          "Use parameters, literals and built-in operations without side effects.");
 }
 
 static void signatures(Checker *c, const char *file) {
@@ -191,20 +191,20 @@ static void signatures(Checker *c, const char *file) {
         for (Variable *v = f->params; v; v = v->next) v->type = resolve(c, v->annotation);
         if (eq(name, "main")) {
             if (f->params || f->result != c->unit)
-                error(f->name.at, "E0111", "INVALID_MAIN", "Неверная сигнатура точки входа.",
-                      "Используйте fn main() без параметров и возвращаемого значения.");
+                error(f->name.at, "E0111", "INVALID_MAIN", "Invalid entry point signature.",
+                      "Use fn main() with no parameters or return value.");
             c->program->main = f;
         }
         if (f->owner) {
             Variable *a = f->params;
             if (!a || !a->next || a->next->next || a->type != f->owner ||
                 a->next->type != f->owner || f->result != f->owner)
-                error(f->name.at, "E0112", "INVALID_OPERATOR", "Неверная сигнатура operator +.",
-                      "Оба операнда и результат должны иметь тип объекта.");
+                error(f->name.at, "E0112", "INVALID_OPERATOR", "Invalid signature for operator +.",
+                      "Both operands and the result must have the object's type.");
         }
     }
     if (!c->program->main)
-        error((Site){file, 1, 1}, "E0111", "MISSING_MAIN", "Нет точки входа.", "Добавьте fn main() { }.");
+        error((Site){file, 1, 1}, "E0111", "MISSING_MAIN", "Missing entry point.", "Add fn main() { }.");
 }
 
 static void bind(Checker *c, Variable *v) {
@@ -221,8 +221,8 @@ static void bind(Checker *c, Variable *v) {
 static Variable *variable(Checker *c, Token name) {
     for (Variable *v = c->scope; v; v = v->outer)
         if (eq(v->name.text, name.text)) return v;
-    error(name.at, "E0104", "UNKNOWN_VARIABLE", format("Переменная %s не объявлена.", name.text),
-          "Проверьте имя и область видимости объявления.");
+    error(name.at, "E0104", "UNKNOWN_VARIABLE", format("Unknown variable %s.", name.text),
+          "Check the spelling and scope of the declaration.");
 }
 
 static void check_expr(Checker *c, Expr *e, Type *hint);
@@ -265,8 +265,8 @@ static void literal(Checker *c, Expr *e, Type *hint, bool negative) {
         for (const char *s = t.text; *s; ++s) {
             n = n * 10 + (*s - '0');
             if (n >= ((Wide)1 << 128) && s[1])
-                error(t.at, "E0201", "INTEGER_OVERFLOW", "Литерал превышает 128 бит.",
-                      "Уменьшите значение литерала.");
+                error(t.at, "E0201", "INTEGER_OVERFLOW", "The literal exceeds 128 bits.",
+                      "Use a smaller literal.");
         }
         e->type = type;
         e->known = true;
@@ -277,8 +277,8 @@ static void literal(Checker *c, Expr *e, Type *hint, bool negative) {
         e->type = hint && hint->kind == FLOAT ? hint : c->fp64;
         e->real = e->type->bits == 32 ? strtof(t.text, NULL) : strtod(t.text, NULL);
         if (!isfinite(e->real))
-            error(t.at, "E0203", "FLOAT_OVERFLOW", "Литерал выходит за диапазон типа.",
-                  "Уменьшите значение или выберите более широкий тип.");
+            error(t.at, "E0203", "FLOAT_OVERFLOW", "The literal is outside the range of its type.",
+                  "Use a smaller value or a wider type.");
         if (negative) e->real = -e->real;
         break;
     case STRING: e->type = builtin(c, t.at, "str"); break;
@@ -310,8 +310,8 @@ static void arithmetic(Checker *c, Expr *e, Type *hint) {
     if (!target && a->type != b->type) {
         Rule *to_a = conversion(a->type, b->type), *to_b = conversion(b->type, a->type);
         if (to_a && to_b)
-            error(e->token.at, "E0108", "AMBIGUOUS_RULE", "Для операции подходят два типа.",
-                  "Укажите целевой объект в аннотации или явно преобразуйте операнды.");
+            error(e->token.at, "E0108", "AMBIGUOUS_RULE", "Two types match this operation.",
+                  "Specify the target object in a type annotation or convert the operands explicitly.");
         if (!to_a && !to_b) mismatch(e->token.at, a->type, b->type, sources(a, b));
         target = to_a ? a->type : b->type;
     }
@@ -323,26 +323,26 @@ static void arithmetic(Checker *c, Expr *e, Type *hint) {
     if (compare) {
         if (!numeric(t) && t->kind != CHAR &&
             !(t->kind == BOOL && (eq(e->op, "==") || eq(e->op, "!="))))
-            error(e->token.at, "E0113", "INVALID_OPERATION", "Эти значения нельзя сравнить.", NULL);
+            error(e->token.at, "E0113", "INVALID_OPERATION", "These values cannot be compared.", NULL);
         e->type = builtin(c, e->token.at, "bool");
     } else {
         if (!numeric(t) || (t->kind != INTEGER && (*e->op == '%' || intrinsic(e->token.text))))
-            error(e->token.at, "E0113", "INVALID_OPERATION", "Операция недоступна для этого типа.",
-                  "Проверьте типы операндов.");
+            error(e->token.at, "E0113", "INVALID_OPERATION", "This operation is unavailable for this type.",
+                  "Check the operand types.");
         e->type = t;
         if (t->add && *e->op == '+' && !intrinsic(e->token.text)) {
             if (c->predicate) impure(e->token.at);
             e->fn = t->add;
             if (!c->fn)
-                error(e->token.at, "E0117", "GLOBAL_CALL", "Оператор вызывает функцию при инициализации.",
-                      "Перенесите вызов в main.");
+                error(e->token.at, "E0117", "GLOBAL_CALL", "This operator calls a function during global initialization.",
+                      "Move the call into main.");
             if (c->fn == e->fn)
-                error(e->token.at, "E0114", "RECURSIVE_OPERATOR", "Оператор вызывает сам себя.",
-                      "Используйте checked_add, wrapping_add или saturating_add.");
+                error(e->token.at, "E0114", "RECURSIVE_OPERATOR", "The operator calls itself.",
+                      "Use checked_add, wrapping_add or saturating_add.");
         } else if (t->kind == INTEGER) {
             if ((*e->op == '/' || *e->op == '%') && b->known && !b->value && !a->known)
-                error(e->token.at, "E0202", "DIVISION_BY_ZERO", "Делитель равен нулю.",
-                      "Проверьте делитель перед операцией.");
+                error(e->token.at, "E0202", "DIVISION_BY_ZERO", "The divisor is zero.",
+                      "Check the divisor before the operation.");
             if (a->known && b->known) {
                 e->known = true;
                 e->value = p_math(e->token.at, int_type(t), *e->op, e->mode, a->value,
@@ -354,19 +354,19 @@ static void arithmetic(Checker *c, Expr *e, Type *hint) {
 }
 
 [[noreturn]] static void arity(Token call) {
-    error(call.at, "E0115", "ARGUMENT_COUNT", format("Неверное число аргументов %s.", call.text),
-          "Сверьте вызов с сигнатурой функции.");
+    error(call.at, "E0115", "ARGUMENT_COUNT", format("Wrong number of arguments for %s.", call.text),
+          "Compare the call with the function signature.");
 }
 
 static void builtin_call(Checker *c, Expr *e, int id) {
     Token name = e->token;
     bool string = id == STR_LEN || id == CODE_AT;
     if (!(string ? c->program->string : c->program->io))
-        error(name.at, "E0032", "MISSING_IMPORT", "Для функции нужен стандартный модуль.",
-              string ? "Добавьте #import from <st-string> *" : "Добавьте #import from <st-io> *");
+        error(name.at, "E0032", "MISSING_IMPORT", "This function requires a standard module.",
+              string ? "Add #import from <st-string> *" : "Add #import from <st-io> *");
     if (!c->fn)
-        error(name.at, "E0117", "GLOBAL_CALL", "Вызов функции в глобальном инициализаторе.",
-              "Перенесите вызов в main.");
+        error(name.at, "E0117", "GLOBAL_CALL", "A global initializer cannot call a function.",
+              "Move the call into main.");
     Expr *arg = e->left;
     if (id != READ_BYTE) {
         if (!arg) arity(name);
@@ -407,22 +407,22 @@ static void call(Checker *c, Expr *e, Type *hint) {
         builtin_call(c, e, builtin_id(name.text));
     } else if (eq(name.text, "print")) {
         if (!c->program->io)
-            error(name.at, "E0032", "MISSING_IMPORT", "Для print нужен модуль st-io.",
-                  "Добавьте #import from <st-io> *");
+            error(name.at, "E0032", "MISSING_IMPORT", "The print function requires st-io.",
+                  "Add #import from <st-io> *");
         if (!arg || arg->next) arity(name);
         check_expr(c, arg, NULL);
         if (arg->type == c->unit)
-            error(arg->token.at, "E0116", "VALUE_REQUIRED", "У аргумента нет значения.", NULL);
+            error(arg->token.at, "E0116", "VALUE_REQUIRED", "The argument has no value.", NULL);
         e->kind = PRINT;
         e->type = c->unit;
     } else {
         Function *fn = find_function(c, name.text);
         if (!fn)
-            error(name.at, "E0105", "UNKNOWN_FUNCTION", format("Функция %s не объявлена.", name.text),
-                  "Проверьте имя функции или преобразования типа.");
+            error(name.at, "E0105", "UNKNOWN_FUNCTION", format("Unknown function %s.", name.text),
+                  "Check the function name or type conversion.");
         if (!c->fn)
-            error(name.at, "E0117", "GLOBAL_CALL", "Вызов функции в глобальном инициализаторе.",
-                  "Перенесите вызов в main.");
+            error(name.at, "E0117", "GLOBAL_CALL", "A global initializer cannot call a function.",
+                  "Move the call into main.");
         Variable *v = fn->params;
         for (; arg && v; arg = arg->next, v = v->next) require(c, arg, v->type);
         if (arg || v) arity(name);
@@ -435,9 +435,9 @@ static void call(Checker *c, Expr *e, Type *hint) {
 
 static void check_index(Checker *c, Variable *v, Token name, Expr *index) {
     if (index && !v->length)
-        error(name.at, "E0121", "INVALID_BUFFER", "Индекс допустим только для буфера.", NULL);
+        error(name.at, "E0121", "INVALID_BUFFER", "Only a buffer can be indexed.", NULL);
     if (!index && v->length)
-        error(name.at, "E0121", "INVALID_BUFFER", "Укажите индекс элемента буфера.", NULL);
+        error(name.at, "E0121", "INVALID_BUFFER", "Provide a buffer index.", NULL);
     if (!index) return;
     require(c, index, c->i32);
     if (index->known) p_index(name.at, (int32_t)index->value, v->length);
@@ -445,8 +445,8 @@ static void check_index(Checker *c, Variable *v, Token name, Expr *index) {
 
 static void check_expr(Checker *c, Expr *e, Type *hint) {
     if (++c->depth > 256)
-        error(e->token.at, "E0011", "TOO_DEEP", "Слишком длинное выражение.",
-              "Выделите часть выражения в отдельную переменную.");
+        error(e->token.at, "E0011", "TOO_DEEP", "The expression is too long.",
+              "Store part of the expression in a separate variable.");
     switch (e->kind) {
     case LITERAL: literal(c, e, hint, false); break;
     case NAME: case INDEX:
@@ -468,7 +468,7 @@ static void check_expr(Checker *c, Expr *e, Type *hint) {
         check_expr(c, e->left, hint);
         e->type = e->left->type;
         if (!numeric(e->type))
-            error(e->token.at, "E0113", "INVALID_OPERATION", "Ожидается число после минуса.", NULL);
+            error(e->token.at, "E0113", "INVALID_OPERATION", "Expected a number after the minus sign.", NULL);
         if (e->left->known) {
             e->known = true;
             e->value = p_math(e->token.at, int_type(e->type), '-', P_CHECKED, 0, e->left->value,
@@ -501,12 +501,12 @@ static void declaration(Checker *c, Variable *v) {
     Type *hint = v->annotation.text ? resolve(c, v->annotation) : NULL;
     if (v->length && (hint != c->i32 || v->init->kind != LITERAL ||
                       v->init->token.kind != NUMBER || !eq(v->init->token.text, "0")))
-        error(v->name.at, "E0121", "INVALID_BUFFER", "Буфер требует тип i32 и нулевой инициализатор.",
-              "Пример объявления буфера — var data: i32[1024] = 0");
+        error(v->name.at, "E0121", "INVALID_BUFFER", "A buffer requires i32 elements and a zero initializer.",
+              "Try var data: i32[1024] = 0");
     require(c, v->init, hint);
     if (v->init->type == c->unit)
-        error(v->name.at, "E0116", "VALUE_REQUIRED", "Инициализатор не возвращает значение.",
-              "Запишите выражение с результатом.");
+        error(v->name.at, "E0116", "VALUE_REQUIRED", "The initializer has no value.",
+              "Use an expression that produces a value.");
     v->type = v->init->type;
     bind(c, v);
     set_value(v, v->init);
@@ -524,8 +524,8 @@ static bool check_block(Checker *c, Stmt *s) {
     bool returns = false;
     for (; s; s = s->next) {
         if (returns)
-            error(s->token.at, "E0118", "UNREACHABLE", "Инструкция после безусловного возврата.",
-                  "Удалите недостижимый код.");
+            error(s->token.at, "E0118", "UNREACHABLE", "Unreachable statement after an unconditional return.",
+                  "Remove the unreachable code.");
         switch (s->kind) {
         case LET:
             declaration(c, s->var);
@@ -533,16 +533,16 @@ static bool check_block(Checker *c, Stmt *s) {
         case ASSIGN:
             s->var = variable(c, s->token);
             if (s->var->constant)
-                error(s->token.at, "E0106", "CONST_ASSIGNMENT", "Запись в const запрещена.",
-                      "Используйте новую переменную или снимите const в объявлении.");
+                error(s->token.at, "E0106", "CONST_ASSIGNMENT", "Cannot assign to a const binding.",
+                      "Use a new variable or remove const from the declaration.");
             check_index(c, s->var, s->token, s->index);
             require(c, s->expr, s->var->type);
             if (!s->index) set_value(s->var, s->expr);
             break;
         case RETURN:
             if ((c->fn->result == c->unit) == (s->expr != NULL))
-                error(s->token.at, "E0107", "INVALID_RETURN", "Возврат не соответствует сигнатуре.",
-                      c->fn->result == c->unit ? "Уберите значение после return." : "Верните значение.");
+                error(s->token.at, "E0107", "INVALID_RETURN", "The return statement does not match the function signature.",
+                      c->fn->result == c->unit ? "Remove the value after return." : "Return a value.");
             if (s->expr) require(c, s->expr, c->fn->result);
             if (c->fn->post) check_postconditions(c->fn, s->expr, s->token.at);
             returns = true;
@@ -550,8 +550,8 @@ static bool check_block(Checker *c, Stmt *s) {
         case EVAL:
             check_expr(c, s->expr, NULL);
             if (s->expr->type != c->unit)
-                error(s->token.at, "E0119", "UNUSED_VALUE", "Результат выражения потерян.",
-                      "Сохраните результат, верните его или передайте в print.");
+                error(s->token.at, "E0119", "UNUSED_VALUE", "Unused expression result.",
+                      "Store the result, return it or pass it to print.");
             break;
         case IF: case WHILE: {
             if (s->kind == WHILE) forget_mutable(c);
@@ -577,8 +577,8 @@ static void check_contracts(Checker *c, Function *f) {
     for (Variable *v = f->params; v; v = v->next)
         if (eq(v->name.text, "result"))
             error(v->name.at, "E0120", "INVALID_CONTRACT",
-                  "В ensures имя result обозначает результат функции.",
-                  "Переименуйте параметр result.");
+                  "In ensures, result refers to the return value.",
+                  "Rename the parameter called result.");
     // Only postconditions see this binding. The body keeps its own scope.
     f->returned = NEW(Variable);
     f->returned->name = (Token){.at = f->returns.at, .text = "result"};
@@ -611,8 +611,8 @@ void check(Program *program, const char *file, bool report) {
         c.fn = f;
         c.scope = f->scope;
         if (!check_block(&c, f->body) && f->result != c.unit)
-            error(f->name.at, "E0107", "MISSING_RETURN", "Не все пути возвращают значение.",
-                  "Добавьте return для каждого пути выполнения.");
+            error(f->name.at, "E0107", "MISSING_RETURN", "Some paths do not return a value.",
+                  "Add a return on every execution path.");
     }
     program->symbols = c.next_id;
     if (report) report_success(&c);
