@@ -57,6 +57,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 ## Language reference
 
 - Use [signed and unsigned integers](docs/integers.md) of 8, 16, 32 or 64 bits, `bool`, `char` and `str`. Use [binary and hexadecimal literals](examples/literals.plek) such as `0b1111_0000` and `0xFF`. Arithmetic, casts and indexing are checked. Logical operators short-circuit.
+- [Bitwise operators](docs/integers.md#bitwise-operations) keep the declared width. Try `./plekc run examples/bits.plek` for RGB channels and flags. Invalid shifts report E0213 with the count and allowed range at D2.
 - [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, `break`, `continue` and explicit mutation.
 - [Typed pointers](docs/memory.md) borrow storage and retain its bounds. Try `./plekc run examples/pointers.plek` to swap a scalar and an array element.
 - [Heap storage](docs/memory.md#owning-a-heap-buffer) uses typed owners with automatic cleanup on scope exit and explicit early release. Try `./plekc run examples/heap.plek` or [grow a buffer as input arrives](examples/grow.plek).

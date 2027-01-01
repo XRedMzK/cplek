@@ -25,7 +25,7 @@ Run [this program](../examples/contracts.plek) with the [stream interface](boots
 
 - Write zero or more `requires` clauses followed by zero or more `ensures` clauses after the signature and before the opening brace. Each clause contains one expression. Line breaks are optional. These words introduce clauses only in that position. Existing identifiers keep their meaning elsewhere.
 - Each predicate must have type `bool`. Import `<st-bool>` or `[standard]` as for an `if` condition. Normal type, conversion and arithmetic rules apply.
-- Predicates can use literals, the function's parameters, comparisons, built-in arithmetic, numeric conversions and view lengths. They cannot read globals or body locals, assign variables, print, call user functions. A predicate must be safe to repeat without changing program state.
+- Predicates can use literals, the function's parameters, comparisons, built-in arithmetic, [bitwise operations](integers.md#bitwise-operations), numeric conversions and view lengths. They cannot read globals or body locals, assign variables, print, call user functions. A predicate must be safe to repeat without changing program state.
 - In an `ensures` expression, `result` is the value being returned, with the declared return type. Parameter names refer to their values on entry, even if the body reassigns them. A function with postconditions cannot name a parameter `result`. The name has no special meaning outside postconditions.
 - Procedures without a return value can use `requires` only. The entry point cannot have contracts.
 

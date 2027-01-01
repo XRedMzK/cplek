@@ -42,7 +42,7 @@ For inputs `7`, `8` and `9`, the program prints `0`, `1` and `1`. These values t
 
 ## Proposed user-defined rules
 
-The following sketch shows how a developer or an AI agent could propose a transformation. Both `optimization` blocks and `>>` expressions are proposed syntax. The current parser rejects them.
+The following sketch shows how a developer or an AI agent could propose a transformation. The [shift expression](integers.md#bitwise-operations) is executable. The `optimization` block remains a design proposal.
 
 ```text
 optimization unsigned_division {

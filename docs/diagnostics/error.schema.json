@@ -109,9 +109,25 @@
         }
       ]
     },
+    "shift": {
+      "required": ["target", "operator", "count_type", "bit_width", "min_count", "max_count", "shift_count", "write_blocked"],
+      "properties": {
+        "target": { "type": "string" },
+        "operator": { "enum": ["<<", ">>"] },
+        "count_type": { "type": "string" },
+        "bit_width": { "enum": [8, 16, 32, 64] },
+        "min_count": { "const": 0 },
+        "max_count": { "enum": [7, 15, 31, 63] },
+        "shift_count": { "$ref": "#/$defs/integer" },
+        "operands": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/integer" } },
+        "write_blocked": { "const": true },
+        "result": false
+      }
+    },
     "noArithmetic": {
       "properties": {
         "target": false, "operator": false, "operands": false, "min": false,
+        "count_type": false, "bit_width": false, "min_count": false, "max_count": false, "shift_count": false,
         "max": false, "write_blocked": false, "result": false, "required_bits": false, "required_bits_omitted": false
       }
     },
@@ -192,7 +208,11 @@
       ],
       "if": { "properties": { "code": { "const": "E0201" } } },
       "then": { "$ref": "#/$defs/arithmetic" },
-      "else": { "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }] }
+      "else": {
+        "if": { "properties": { "code": { "const": "E0213" } } },
+        "then": { "$ref": "#/$defs/shift" },
+        "else": { "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }] }
+      }
     }
   }
 }

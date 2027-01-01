@@ -43,6 +43,20 @@ The check succeeds. Running the program reports E0201 at the plus sign in `add`.
 
 For a duplicate name, `previous_declaration` identifies the original binding. For a D2 array or view index failure, `index`, `length` and `declaration` give the attempted index, visible length and original backing declaration. Empty slices have zero length. Some other runtime failures, including stream and contract failures, still report plain text.
 
+## Invalid shift counts
+
+E0213 (`INVALID_SHIFT_COUNT`) points to the operator, including the full span of a compound assignment. D2 gives the left `target` type, `operator`, `bit_width`, `count_type`, `shift_count`, inclusive `min_count` and `max_count`, and `write_blocked`. When both values are known, `operands` contains the left value and the count. If a static check fails with an unknown left value, it omits that pair. An invalid shift never has a `result`.
+
+```c
+var n: u64 = 4294967296
+fn main() {
+    let x: i32 = -9
+    x <<= n
+}
+```
+
+Run with `--format=json --diagnostics=D2`. The count is larger than 31 although its low 32 bits are zero. Changing `var` to `var const` moves the same failure to compile time. See [bitwise operations](../integers.md#bitwise-operations).
+
 ## Foreign call diagnostics
 
 An [external call](../ffi.md) outside `unsafe` reports E0128. Unsupported declarations and callback mismatches report E0131 (`INVALID_FFI`). For incompatible callback signatures, D1 and D2 include `expected` and `received` in the same spelling used by `plekc api`. D2 also identifies the parameter of the foreign function in `expected_declaration` and the supplied C Plek function in `received_declaration`. When parameter types or mutability differ, `callback_parameter` is the zero-based index of the first mismatch. For a result type or arity mismatch there is no such index. A dynamic loader failure before entry is reported by the host.
