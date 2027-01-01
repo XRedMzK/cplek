@@ -18,7 +18,7 @@ typedef struct {
     Lexer lexer;
     Token token;
     unsigned previous_line, depth;
-    const char *directory;
+    const char *directory, *previous_end;
 } Parser;
 
 static void enter(Parser *p) {
@@ -32,6 +32,7 @@ static bool is(Parser *p, const char *s) { return eq(p->token.text, s); }
 static Token take(Parser *p) {
     Token old = p->token;
     p->previous_line = old.at.line;
+    p->previous_end = p->lexer.cursor;
     p->token = lex(&p->lexer);
     return old;
 }
@@ -234,6 +235,20 @@ static Function *function(Parser *p, Type *owner) {
     }
     expect(p, ")");
     if (accept(p, "->")) f->returns = type_name(p);
+    Contract **pre = &f->pre;
+    while (is(p, "requires")) {
+        Token keyword = take(p);
+        if (owner || eq(f->name.text, "main"))
+            error(keyword.at, "E0120", "INVALID_CONTRACT",
+                  "Контракты недоступны для main и операторов.", NULL);
+        Contract *clause = NEW(Contract);
+        clause->at = keyword.at;
+        clause->predicate = expression(p, 0);
+        // Keep the original spelling, including grouping and digit separators.
+        clause->text = slice(keyword.start, (size_t)(p->previous_end - keyword.start));
+        *pre = clause;
+        pre = &clause->next;
+    }
     f->body = block(p);
     Program *prog = p->program;
     if (prog->last_function) prog->last_function->next = f;

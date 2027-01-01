@@ -1,0 +1,11 @@
+#import from [standard] *
+
+fn divide(a: u32, b: u32) -> u32
+    requires b != 0
+{
+    return a / b
+}
+
+fn main() {
+    print(divide(8, 2))
+}

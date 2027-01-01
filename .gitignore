@@ -4,6 +4,7 @@
 /examples/packages/main
 /examples/neuron
 /examples/counter
+/examples/contracts
 __pycache__/
 /examples/pixel
 /info.md

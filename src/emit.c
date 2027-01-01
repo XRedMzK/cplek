@@ -21,14 +21,20 @@ static const char *ctype(Type *t) {
     abort();
 }
 
-// Only generated numeric IDs become C identifiers. Quote paths byte for byte.
-static void site(FILE *out, Site at) {
-    fputs("(Site){\"", out);
-    for (const unsigned char *s = (const unsigned char *)at.file; *s; ++s) {
+// Only generated numeric IDs become C identifiers. Quote source text and paths byte for byte.
+static void c_string(FILE *out, const char *text) {
+    fputc('"', out);
+    for (const unsigned char *s = (const unsigned char *)text; *s; ++s) {
         if (*s >= 32 && *s < 127 && *s != '"' && *s != '\\') fputc(*s, out);
         else fprintf(out, "\\%03o", *s);
     }
-    fprintf(out, "\",%u,%u}", at.line, at.column);
+    fputc('"', out);
+}
+
+static void site(FILE *out, Site at) {
+    fputs("(Site){", out);
+    c_string(out, at.file);
+    fprintf(out, ",%u,%u}", at.line, at.column);
 }
 
 static void math_call(FILE *out, Expr *e, char op) {
@@ -123,6 +129,10 @@ static void expression(Emitter *gen, Expr *e) {
     case PRINT: print_value(out, e->left); break;
     case CALL:
         fprintf(out, "f%u(", e->fn->id);
+        if (e->fn->pre) {
+            site(out, e->token.at);
+            if (e->left) fputc(',', out);
+        }
         for (Expr *arg = e->left; arg; arg = arg->next)
             fprintf(out, "%st%u", arg == e->left ? "" : ",", arg->id);
         fputc(')', out);
@@ -176,10 +186,23 @@ static void block(Emitter *gen, Stmt *s) {
 
 static void signature(FILE *out, Function *f) {
     fprintf(out, "static %s f%u(", ctype(f->result), f->id);
-    if (!f->params) fputs("void", out);
+    if (f->pre) fputs(f->params ? "Site called_at, " : "Site called_at", out);
+    else if (!f->params) fputs("void", out);
     for (Variable *v = f->params; v; v = v->next)
         fprintf(out, "%s%s v%u", v == f->params ? "" : ", ", ctype(v->type), v->id);
     fputc(')', out);
+}
+
+static void preconditions(Emitter *gen, Function *f) {
+    FILE *out = gen->out;
+    for (Contract *clause = f->pre; clause; clause = clause->next) {
+        expression(gen, clause->predicate);
+        fprintf(out, "if (!t%u) p_precondition(", clause->predicate->id);
+        site(out, clause->at);
+        fprintf(out, ",\"%s\",", f->name.text);
+        c_string(out, clause->text);
+        fputs(",called_at);\n", out);
+    }
 }
 
 void emit(FILE *out, Program *program) {
@@ -195,6 +218,7 @@ void emit(FILE *out, Program *program) {
     for (Function *f = program->functions; f; f = f->next) {
         signature(out, f);
         fputs(" {\n", out);
+        preconditions(&gen, f);
         block(&gen, f->body);
         fputs("}\n", out);
     }

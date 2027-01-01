@@ -71,7 +71,7 @@ Token lex(Lexer *l) {
         while (*l->cursor && *l->cursor != '\n') advance(l);
     }
     const char *start = l->cursor;
-    Token t = {.at = l->at, .text = "<eof>"};
+    Token t = {.at = l->at, .text = "<eof>", .start = start};
     char c = *start;
     if (!c) return t;
     if (letter(c) || c == '@' || c == '#') {

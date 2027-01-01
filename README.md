@@ -97,6 +97,16 @@ The [error schema](docs/diagnostics/error.schema.json) covers all three levels. 
 - **Arithmetic** supports `+`, `-`, `*`, `/`, integer remainder `%`, comparisons and compound assignment. Integer division truncates toward zero. The compiler checks known integer values statically. Generated code checks dynamic operations for overflow, division by zero and out-of-range conversions.
 - **Conversions** such as `u16(a)` and `fp64(x)` work between integers, from integers to floating point and from `fp32` to `fp64`. Floating-point operations can round and do not use the integer overflow rules.
 
+### Function contracts
+
+The [division example](examples/contracts.plek) places `requires b != 0` between the function signature and the opening brace. Import `<st-bool>` or `[standard]` for the predicate. The compiler rejects a known zero during checking. For a dynamic divisor, the generated program checks the condition before entering the body. A violation reports `E0401 PRECONDITION_FAILED`. Use D2 to locate both the clause and the call.
+
+```sh
+./plekc run examples/contracts.plek
+```
+
+The example prints `4`. See the [contract design](docs/contracts.md) for scope and evaluation order.
+
 ### Decimal literals
 
 Use one underscore between digits to improve readability. A decimal point needs a digit on each side. The compiler reports the first invalid separator or token.
@@ -152,7 +162,7 @@ make test
 
 Without `-o`, build artifacts go next to the source file. The [integration tests](tests/test_plekc.py) and [example comparisons](tests/test_diagnostics.py) use Python 3 and its standard library. CI also validates JSON Schema. Install `python3-jsonschema` with Draft 2020-12 support to run those checks locally.
 
-The current prototype supports hosted programs. Contracts, general-purpose arrays, pointers, `fp16`, `bf16`, `fp128`, memory and register tracing at D3–D4, a package manager and bare-metal targets are outside this version.
+The current prototype supports hosted programs. General-purpose arrays, pointers, `fp16`, `bf16`, `fp128`, memory and register tracing at D3–D4, a package manager and bare-metal targets are outside this version.
 
 ## Contributing
 
