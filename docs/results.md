@@ -37,6 +37,10 @@ Switch immediately or store a result in an immutable local with `let answer = di
 
 These checks require an explicit decision at each exit. They cannot establish whether the response to an error is appropriate. For example, `case Err(_) {}` deliberately ignores a failure. Review that arm as a policy choice.
 
+## Input without sentinel values
+
+The [checked input module](input.md) returns `i32 or ParseError` for bytes, strings, scalar slices and physical lines. A valid `-1`, an invalid digit, overflow and end of file all have distinct outcomes.
+
 ## Review and diagnostics
 
 The [API snapshot](api.md) includes both payload types in the signature. JSON supplies `outcome.must_handle` and `outcome.layout` with tags, offsets, types and sizes. The [native tests](../tests/outcomes.plek) cover nested payloads, identical types, forwarding, branch joins, loop transfers and cross-file locations.

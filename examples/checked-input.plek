@@ -1,0 +1,16 @@
+#import from [standard] *
+#import from "../lib/input.plek" *
+
+fn main() {
+    let line: i32[80] = 0
+    while true {
+        switch read_i32(0, mut line) {
+            case Ok(n) { print(n) }
+            case Err(error) {
+                if error.kind == InputError.EndOfFile { return }
+                print(error.kind)
+                print(error.offset)
+            }
+        }
+    }
+}

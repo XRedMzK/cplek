@@ -1,0 +1,203 @@
+#import from [standard] *
+#import from <st-system> *
+#import from "../lib/input.plek" *
+#import from "../lib/decimal.plek" *
+#import from "../lib/text.plek" *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [schema] *
+
+// Independent two-byte grammar. Only a digit or a sign may precede the
+// last digit. No input of this length can overflow.
+private fn byte_pairs() {
+    let a: u8[4] = 0
+    a[0] = 123
+    a[3] = 231
+    for first in 0..256 {
+        a[1] = u8(first)
+        let digit = first >= 48 && first < 58
+        let valid_first = digit || first == 43 || first == 45
+        for second in 0..256 {
+            a[2] = u8(second)
+            let valid = valid_first && second >= 48 && second < 58
+            switch parse_i32_bytes(a[1..3]) {
+                case Ok(n) {
+                    let expected = second - 48
+                    if digit { expected += (first - 48) * 10 }
+                    if first == 45 { expected = -expected }
+                    check(valid && n == expected, "two-byte decimal")
+                }
+                case Err(e) {
+                    let bad = 0
+                    if valid_first { bad = 1 }
+                    check(!valid && e.kind == InputError.Digit && e.offset == bad, "two-byte failure")
+                }
+            }
+        }
+    }
+    check(a[0] == 123 && a[3] == 231, "slice guards")
+}
+
+private fn success_case(text: str, expected: i32) {
+    let octets: u8[64] = 0
+    let scalars: i32[64] = 0
+    let width = str_len(text)
+    for i in 0..width {
+        scalars[i] = code_at(text, i)
+        octets[i] = u8(scalars[i])
+    }
+    switch checked_i32(text) {
+        case Ok(n) { check(n == expected, "string value") }
+        case Err(_) { fail("unexpected string failure") }
+    }
+    switch checked_i32_view(scalars[0..width]) {
+        case Ok(n) { check(n == expected, "scalar view value") }
+        case Err(_) { fail("unexpected scalar failure") }
+    }
+    switch parse_i32_bytes(octets[0..width]) {
+        case Ok(n) { check(n == expected, "byte view value") }
+        case Err(_) { fail("unexpected byte failure") }
+    }
+    let old = parse_i32(text)
+    check(old.status == TEXT_OK && old.offset == width && old.value == expected, "stable legacy result")
+}
+
+private fn failure_case(text: str, kind: InputError, offset: i32, status: i32) {
+    let octets: u8[64] = 0
+    let scalars: i32[64] = 0
+    let width = str_len(text)
+    for i in 0..width {
+        scalars[i] = code_at(text, i)
+        octets[i] = u8(scalars[i])
+    }
+    switch checked_i32(text) {
+        case Err(e) { check(e.kind == kind && e.offset == offset, "string failure") }
+        case Ok(_) { fail("unexpected string value") }
+    }
+    switch checked_i32_view(scalars[0..width]) {
+        case Err(e) { check(e.kind == kind && e.offset == offset, "scalar view failure") }
+        case Ok(_) { fail("unexpected scalar value") }
+    }
+    switch parse_i32_bytes(octets[0..width]) {
+        case Err(e) { check(e.kind == kind && e.offset == offset, "byte view failure") }
+        case Ok(_) { fail("unexpected byte value") }
+    }
+    let old = parse_i32_view(scalars[0..width])
+    check(old.status == status && old.offset == offset && old.value == 0, "stable legacy failure")
+}
+
+private fn parser_cases() {
+    success_case("-2147483648", -2147483648)
+    success_case("+2147483647", 2147483647)
+    success_case("-1", -1)
+    success_case("0", 0)
+    success_case("-000", 0)
+    success_case("000000000000000000000000000000000000000000000000000001", 1)
+    failure_case("2147483648", InputError.Overflow, 9, TEXT_OVERFLOW)
+    failure_case("-2147483649", InputError.Overflow, 10, TEXT_OVERFLOW)
+    failure_case("+0002147483648x", InputError.Overflow, 13, TEXT_OVERFLOW)
+    failure_case("", InputError.Empty, 0, TEXT_EMPTY)
+    failure_case("-", InputError.Digit, 1, TEXT_DIGIT)
+    failure_case("+", InputError.Digit, 1, TEXT_DIGIT)
+    failure_case("1\0", InputError.Digit, 1, TEXT_DIGIT)
+    failure_case("1 0", InputError.Digit, 1, TEXT_DIGIT)
+    failure_case("0xff", InputError.Digit, 1, TEXT_DIGIT)
+    let bad = checked_i32("42🌱")
+    let good = checked_i32("-1")
+    switch good {
+        case Ok(n) { check(n == -1, "negative one is a value") }
+        case Err(_) { fail("lost success") }
+    }
+    switch bad {
+        case Ok(_) { fail("lost failure") }
+        case Err(e) { check(e.kind == InputError.Digit && e.offset == 2, "independent outcomes") }
+    }
+    let state = decimal_start()
+    let prefix = "-123"
+    for i in 0..str_len(prefix) {
+        switch decimal_push(state, code_at(prefix, i)) {
+            case Ok(next) { state = next }
+            case Err(_) { fail("valid prefix") }
+        }
+    }
+    switch decimal_push(state, 0) {
+        case Ok(_) { fail("invalid digit accepted") }
+        case Err(reason) { check(reason == DecimalError.Digit, "incremental failure") }
+    }
+    switch decimal_finish(state) {
+        case Ok(n) { check(n == -123, "original state survives a failed step") }
+        case Err(_) { fail("prefix damaged") }
+    }
+}
+
+private fn line_failure(fd: i32, out: mut view i32, kind: InputError, offset: i32) {
+    switch read_i32(fd, mut out) {
+        case Err(e) { check(e.kind == kind && e.offset == offset, "recoverable line failure") }
+        case Ok(_) { fail("unexpected line success") }
+    }
+}
+
+private fn line_value(fd: i32, out: mut view i32, expected: i32) {
+    switch read_i32(fd, mut out) {
+        case Ok(n) { check(n == expected, "stream value") }
+        case Err(_) { fail("stream failure") }
+    }
+}
+
+private fn stream_cases() {
+    let fd = writer("numbers")
+    write_text(fd, "-1\r\n\n2147483648\n1x\n2")
+    write_to(fd, 255)
+    write_text(fd, "9\n3")
+    write_to(fd, 224)
+    write_text(fd, "\r\n1234567890123456\n+42")
+    close_file(fd)
+    fd = reader("numbers")
+    let out: i32[13] = 0
+    out[0] = 27
+    out[12] = 29
+    line_value(fd, mut out[1..12], -1)
+    line_failure(fd, mut out[1..12], InputError.Empty, 0)
+    line_failure(fd, mut out[1..12], InputError.Overflow, 9)
+    line_failure(fd, mut out[1..12], InputError.Digit, 1)
+    line_failure(fd, mut out[1..12], InputError.InvalidUtf8, 1)
+    line_failure(fd, mut out[1..12], InputError.TruncatedUtf8, 1)
+    line_failure(fd, mut out[1..12], InputError.BufferFull, 11)
+    line_value(fd, mut out[1..12], 42)
+    line_failure(fd, mut out[1..12], InputError.EndOfFile, 0)
+    line_failure(fd, mut out[1..12], InputError.EndOfFile, 0)
+    check(out[0] == 27 && out[12] == 29, "line reader stays inside view")
+    close_file(fd)
+    save("zero-view", "0\n\n")
+    fd = reader("zero-view")
+    line_failure(fd, mut out[0..0], InputError.BufferFull, 0)
+    line_failure(fd, mut out[0..0], InputError.Empty, 0)
+    line_failure(fd, mut out[0..0], InputError.EndOfFile, 0)
+    close_file(fd)
+}
+
+fn input_tests() {
+    begin("all two-byte inputs with independent grammar and offsets")
+    byte_pairs()
+    begin("typed and legacy decimal values, errors and incremental parsing")
+    parser_cases()
+    begin("line failure recovery and end-of-file without a numeric sentinel")
+    stream_cases()
+    save("input-values", "-1\nbad\n-2147483649\n+42")
+    argument("./plekc")
+    argument("run")
+    argument("examples/checked-input.plek")
+    run("input-values", 0)
+    expect_file("out", "-1\nInputError.Digit\n0\nInputError.Overflow\n10\n42\n")
+    expect_file("err", "")
+    save("ignore.plek", "#import from [standard] *\n#import from \"lib/input.plek\" *\nfn main(){let x=checked_i32(\"-1\")}")
+    detailed_flags()
+    argument("check")
+    argument("ignore.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0140")
+    expect("union", "i32 or ParseError")
+    expect_field(field(report, "union_declaration"), "file", "lib/input.plek")
+}

@@ -8,6 +8,8 @@ printf '%s\n' '-2147483648' | ./plekc run examples/input.plek
 
 The output is `value = -2147483648`. From a source file in `examples/`, import the module with `#import from "../lib/text.plek" *`. Paths are relative to the importing file.
 
+The [checked input module](input.md) offers the same decimal syntax with mandatory success and error handling. Both modules use [the decimal state machine](../lib/decimal.plek). Keep `text.plek` and `decimal.plek` in the same directory.
+
 ## Contract
 
 | Function | Result |

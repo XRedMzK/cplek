@@ -122,10 +122,13 @@ In native records, each field occupies a four-byte slot except `i64` and `u64`, 
 
 ## Public API check
 
-[`plekc api`](api.md) prints a deterministic snapshot of exported signatures, field names, mutability, `requires` and `ensures` clauses. CI runs `make check-api` to compare the text library against its reviewed baseline. Changing `requires n >= 0` to `requires n > 0` excludes a previously valid call. Replacing `ensures result > 0` with `ensures result >= 0` permits a result that callers could previously rule out. The native tool flags both cases and requests review when it cannot classify a change.
+[`plekc api`](api.md) prints a deterministic snapshot of exported signatures, field names, mutability, `requires` and `ensures` clauses. CI runs `make check-api` to compare the text, decimal and input modules against their reviewed baselines. Changing `requires n >= 0` to `requires n > 0` excludes a previously valid call. Replacing `ensures result > 0` with `ensures result >= 0` permits a result that callers could previously rule out. The native tool flags both cases and requests review when it cannot classify a change.
+
+## Fallible input
+
+[Checked input](input.md) returns `i32 or ParseError`. Callers handle both alternatives or forward the result. A valid `-1`, invalid syntax, overflow and end of file stay distinct.
 
 ## Other proposals
 
-- [Fallible input](https://github.com/XRedMzK/cplek/issues/61) could return `i32 or ParseError`. Require both outcomes to be handled before the value can be used. Keep a valid negative result distinct from invalid syntax, overflow and end of input.
 - [Executable examples](https://github.com/XRedMzK/cplek/issues/62) should accompany contracts. Both `clamp(5, 3) == 3` and `clamp(1, 3) == 1` matter. A function that always returns the upper bound satisfies `ensures result <= max` but fails the second example.
 - [`plekc explain`](https://github.com/XRedMzK/cplek/issues/63) should map a decision to its source range and proof conditions. Report when a range makes a check redundant or when an unsigned division by eight became a shift. Only claim optimizations that the compiler actually performed.

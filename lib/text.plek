@@ -1,6 +1,7 @@
 [package text]
 #import from [standard] *
 #import from <st-system> *
+#import from [decimal] *
 
 // All positions count Unicode scalars. No operation retains a caller's view.
 var const TEXT_OK: i32 = 0
@@ -58,31 +59,31 @@ fn text_append_i32(out: mut view i32, used: i32, value: i32) -> TextSpan
     return TextSpan { used: used + count, status: TEXT_OK }
 }
 
-// Adapt the negative accumulator from the text prototype in PR #46.
-// Check the next digit before either arithmetic operation can overflow.
+// Keep the published status and offset contract for existing callers.
+private fn decimal_failure(reason: DecimalError, offset: i32) -> ParsedI32 {
+    switch reason {
+        case DecimalError.Empty { return ParsedI32 { value: 0, status: TEXT_EMPTY, offset: offset } }
+        case DecimalError.Digit { return ParsedI32 { value: 0, status: TEXT_DIGIT, offset: offset } }
+        case DecimalError.Overflow { return ParsedI32 { value: 0, status: TEXT_OVERFLOW, offset: offset } }
+    }
+}
+
 private fn decimal(input: str, codes: view i32, use_codes: bool) -> ParsedI32 {
     let count = str_len(input)
     if use_codes { count = len(codes) }
-    if count == 0 { return ParsedI32 { value: 0, status: TEXT_EMPTY, offset: 0 } }
-    let negative = false
-    let value = 0
+    let state = decimal_start()
     for i in 0..count {
         let c = 0
         if use_codes { c = codes[i] } else { c = code_at(input, i) }
-        if i == 0 && (c == 45 || c == 43) {
-            negative = c == 45
-            if count == 1 { return ParsedI32 { value: 0, status: TEXT_DIGIT, offset: 1 } }
-            continue
+        switch decimal_push(state, c) {
+            case Ok(next) { state = next }
+            case Err(reason) { return decimal_failure(reason, i) }
         }
-        if c < 48 || c > 57 { return ParsedI32 { value: 0, status: TEXT_DIGIT, offset: i } }
-        let digit = c - 48
-        if value < -214748364 || (value == -214748364 && (digit > 8 || (!negative && digit > 7))) {
-            return ParsedI32 { value: 0, status: TEXT_OVERFLOW, offset: i }
-        }
-        value = value * 10 - digit
     }
-    if !negative { value = -value }
-    return ParsedI32 { value: value, status: TEXT_OK, offset: count }
+    switch decimal_finish(state) {
+        case Ok(n) { return ParsedI32 { value: n, status: TEXT_OK, offset: count } }
+        case Err(reason) { return decimal_failure(reason, count) }
+    }
 }
 
 fn parse_i32(input: str) -> ParsedI32 {

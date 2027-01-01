@@ -43,12 +43,15 @@ build/test-stack: bootstrap tests/small-stack.plek
 build/test-heap: bootstrap tests/small-heap.plek
 	PATH=/nonexistent ./plekc build tests/small-heap.plek -o $@
 
-build/api-check: bootstrap tools/api-check.plek lib/text.plek
+build/api-check: bootstrap tools/api-check.plek lib/text.plek lib/decimal.plek lib/input.plek
 	PATH=/nonexistent ./plekc build tools/api-check.plek -o $@
 
 check-api: build/api-check
-	PATH=/nonexistent ./plekc api lib/text.plek > build/text.api
-	PATH=/nonexistent ./build/api-check api/text.api build/text.api
+	@set -eu; for module in text decimal input; do \
+	    PATH=/nonexistent ./plekc api "lib/$$module.plek" > "build/$$module.api"; \
+	    PATH=/nonexistent ./build/api-check "api/$$module.api" "build/$$module.api"; \
+	    cmp "api/$$module.api" "build/$$module.api"; \
+	done
 
 test: test-native test-limits check-api
 

@@ -1,6 +1,6 @@
 # Reviewing a public API
 
-Run the same compiler over the public source before and after a change. The [text library](../lib/text.plek) has a [reviewed baseline](../api/text.api).
+Run the same compiler over the public source before and after a change. CI checks reviewed baselines for [text](../api/text.api), [decimal parsing](../api/decimal.api) and [checked input](../api/input.api).
 
 ```sh
 make bootstrap
@@ -39,7 +39,7 @@ In JSON the top-level `exports` array contains a `name`, `kind` and canonical `s
 
 ## What requires a decision
 
-`make check-api` writes `build/text.api` and runs the [native comparison tool](../tools/api-check.plek) against the checked-in baseline. For other modules, keep both text snapshots and use `./build/api-check old.api new.api`. The comparison tool accepts ASCII file paths and UTF-8 snapshot contents. It returns 0 for an unchanged API, 1 for differences and 2 for usage or snapshot format errors.
+`make check-api` writes each snapshot under `build/`, runs the [native comparison tool](../tools/api-check.plek) and compares the bytes against the corresponding baseline under `api/`. For other modules, keep both text snapshots and use `./build/api-check old.api new.api`. The comparison tool accepts ASCII file paths and UTF-8 snapshot contents. It returns 0 for an unchanged API, 1 for differences and 2 for usage or snapshot format errors.
 
 | Change | Effect on a caller |
 | --- | --- |
@@ -49,4 +49,4 @@ In JSON the top-level `exports` array contains a `name`, `kind` and canonical `s
 
 The tool compares clauses by position. It flags added preconditions, removed postconditions, changed declarations and removed exports as possible breaks. For simple integer inequalities it compares the inclusive endpoints for the same name or field. Other changes, including compound expressions and reordered clauses, require human review. The checker cannot prove behavioral equivalence, effects or thread safety. Keep executable tests for these promises.
 
-When an API change is intentional, inspect the report and update the caller tests and migration notes. Copy the reviewed `build/text.api` to `api/text.api` and rerun `make check-api`. CI requires the source to match this baseline. It also reports differences from the PR base, even if the PR updates both files. The maintainer can inspect this warning before enabling auto-merge.
+When an API change is intentional, inspect the report and update the caller tests and migration notes. Copy the reviewed snapshot from `build/` to `api/` and rerun `make check-api`. CI requires the source to match this baseline. It also reports differences from the PR base, even if the PR updates both files. The maintainer can inspect this warning before enabling auto-merge.

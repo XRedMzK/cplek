@@ -1,6 +1,7 @@
 #import from [standard] *
 #import from <st-system> *
 #import from "../lib/text.plek" *
+#import from "../lib/input.plek" *
 
 // Compare two canonical text snapshots in name order. Each cursor holds
 // one declaration or clause. Group the clauses with the preceding name.
@@ -120,9 +121,10 @@ fn bound(line: Line) -> Bound {
         count += 1
         i += 1
     }
-    let parsed = parse_i32_view(buffer[0..count])
-    if parsed.status != TEXT_OK { return unknown }
-    return Bound { subject: subject, relation: op, strict: strict, value: parsed.value }
+    switch checked_i32_view(buffer[0..count]) {
+        case Ok(value) { return Bound { subject: subject, relation: op, strict: strict, value: value } }
+        case Err(_) { return unknown }
+    }
 }
 
 // Compare the inclusive integer endpoints. Avoid overflowing at either

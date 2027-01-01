@@ -1,0 +1,63 @@
+[package input]
+#import from [standard] *
+#import from [decimal] *
+#import from [text] *
+
+enum InputError { EndOfFile, Empty, Digit, Overflow, BufferFull, InvalidUtf8, TruncatedUtf8 }
+record ParseError { kind: InputError, offset: i32 }
+
+private fn byte_error(reason: DecimalError, offset: i32) -> ParseError {
+    switch reason {
+        case DecimalError.Empty { return ParseError { kind: InputError.Empty, offset: offset } }
+        case DecimalError.Digit { return ParseError { kind: InputError.Digit, offset: offset } }
+        case DecimalError.Overflow { return ParseError { kind: InputError.Overflow, offset: offset } }
+    }
+}
+
+// Operate on the caller's bytes in place. Offsets count bytes from the
+// beginning of the supplied view, including a leading sign.
+fn parse_i32_bytes(input: view u8) -> i32 or ParseError
+    ensures len(input) > 0 || is_variant(result, Err)
+{
+    let state = decimal_start()
+    for i in 0..len(input) {
+        switch decimal_push(state, i32(input[i])) {
+            case Ok(next) { state = next }
+            case Err(reason) { return Err(byte_error(reason, i)) }
+        }
+    }
+    switch decimal_finish(state) {
+        case Ok(n) { return Ok(n) }
+        case Err(reason) { return Err(byte_error(reason, len(input))) }
+    }
+}
+
+private fn checked_decimal(parsed: ParsedI32) -> i32 or ParseError {
+    if parsed.status == TEXT_OK { return Ok(parsed.value) }
+    let kind = InputError.Digit
+    if parsed.status == TEXT_EMPTY { kind = InputError.Empty }
+    if parsed.status == TEXT_OVERFLOW { kind = InputError.Overflow }
+    return Err(ParseError { kind: kind, offset: parsed.offset })
+}
+
+fn checked_i32(input: str) -> i32 or ParseError {
+    return checked_decimal(parse_i32(input))
+}
+
+fn checked_i32_view(input: view i32) -> i32 or ParseError
+    ensures len(input) > 0 || is_variant(result, Err)
+{
+    return checked_decimal(parse_i32_view(input))
+}
+
+// Each successful read consumes one physical line. A malformed or
+// oversized line is drained so the next call can continue immediately.
+fn read_i32(fd: i32, out: mut view i32) -> i32 or ParseError {
+    let line = read_line(fd, mut out)
+    if line.status == TEXT_OK { return checked_i32_view(out[0..line.used]) }
+    let kind = InputError.InvalidUtf8
+    if line.status == TEXT_EOF { kind = InputError.EndOfFile }
+    if line.status == TEXT_FULL { kind = InputError.BufferFull }
+    if line.status == TEXT_TRUNCATED { kind = InputError.TruncatedUtf8 }
+    return Err(ParseError { kind: kind, offset: line.used })
+}

@@ -1,0 +1,45 @@
+[package decimal]
+#import from [standard] *
+
+// Feed ASCII bytes or Unicode scalars one at a time. The accumulator
+// stays nonpositive so the signed minimum never needs a positive i32.
+enum DecimalPhase { Start, Sign, Digits }
+enum DecimalError { Empty, Digit, Overflow }
+record DecimalState { phase: DecimalPhase, negative: bool, value: i32 }
+
+fn decimal_start() -> DecimalState
+    ensures result.phase == DecimalPhase.Start && result.value == 0
+{
+    return DecimalState { phase: DecimalPhase.Start, negative: false, value: 0 }
+}
+
+fn decimal_push(state: DecimalState, code: i32) -> DecimalState or DecimalError
+    requires state.value <= 0
+{
+    if state.phase == DecimalPhase.Start && (code == 45 || code == 43) {
+        return Ok(DecimalState { phase: DecimalPhase.Sign, negative: code == 45, value: 0 })
+    }
+    if code < 48 || code > 57 { return Err(DecimalError.Digit) }
+    let digit = code - 48
+    if state.value < -214748364 || (state.value == -214748364 && (digit > 8 || (!state.negative && digit > 7))) {
+        return Err(DecimalError.Overflow)
+    }
+    state.phase = DecimalPhase.Digits
+    state.value = state.value * 10 - digit
+    return Ok(state)
+}
+
+fn decimal_finish(state: DecimalState) -> i32 or DecimalError
+    requires state.value <= 0
+    ensures state.phase == DecimalPhase.Digits || is_variant(result, Err)
+{
+    switch state.phase {
+        case DecimalPhase.Start { return Err(DecimalError.Empty) }
+        case DecimalPhase.Sign { return Err(DecimalError.Digit) }
+        case DecimalPhase.Digits {
+            if state.negative { return Ok(state.value) }
+            if state.value == -2147483648 { return Err(DecimalError.Overflow) }
+            return Ok(-state.value)
+        }
+    }
+}
