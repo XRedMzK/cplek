@@ -13,6 +13,7 @@ var width: i32[65538] = 0
 var tokens: i32 = 0
 var pos: i32 = 0
 var system_module: i32 = 0
+var dynamic_text: i32 = 0
 var io_module: i32 = 0
 var bool_module: i32 = 0
 var string_module: i32 = 0
@@ -548,6 +549,7 @@ fn scan() {
                 width[pos] = i - first[pos]
                 if last[pos] == 0 { last[pos] = i }
                 if at("print") { text_output = 1 }
+                if at("text_from") { dynamic_text = 1 }
                 if at("u32") { unsigned_output = 1 }
             }
         }
@@ -901,6 +903,8 @@ fn emit_output(fd: i32) {
 // File descriptors created by this module are close-on-exec.
 fn system_start() {
     global_bytes = 512
+    ins("48892425")            // retain the initial argc/argv stack
+    word(268435728)
     ins("488b0424488d44c410") // envp follows argc, argv and a null pointer
     ins("48890425")
     word(268435456)
@@ -915,6 +919,13 @@ fn system_name(t: i32) -> i32 {
     if matches(t, "write_to") { return 13 }
     if matches(t, "argument") { return 14 }
     if matches(t, "execute") { return 15 }
+    if matches(t, "arg_count") { return 16 }
+    if matches(t, "arg_bytes") { return 17 }
+    if matches(t, "process_id") { return 18 }
+    if matches(t, "create_executable") { return 19 }
+    if matches(t, "rename_file") { return 20 }
+    if matches(t, "remove_file") { return 21 }
+    if matches(t, "same_handle") { return 22 }
     return 0
 }
 
@@ -934,10 +945,14 @@ fn system_open(kind: i32) {
     if kind == 8 {
         word(524288)           // O_RDONLY | O_CLOEXEC
     } else {
-        word(655937)           // WRONLY | CREAT | TRUNC | NOFOLLOW | CLOEXEC
+        if kind == 19 {
+            word(655553)       // WRONLY | CREAT | EXCL | NOFOLLOW | CLOEXEC
+        } else {
+            word(655937)       // WRONLY | CREAT | TRUNC | NOFOLLOW | CLOEXEC
+        }
     }
     ins("ba")
-    if kind == 10 { word(448) } else { word(384) }
+    if kind == 9 { word(384) } else { word(448) }
     constant(2)
     ins("0f05")
 }
@@ -1006,8 +1021,200 @@ fn system_execute() {
     ins("c1e8080fb6c0")        // WEXITSTATUS
 }
 
+// Pop a view argument without exposing its address to C Plek code.
+fn take_view() {
+    ins("5e59")               // rsi = base, ecx = length
+    if diagnostic_level >= 2 { ins("4883c408") }
+}
+
+// Copy a command-line argument as raw Linux bytes. No terminating NUL is
+// copied. Reject a bad index and report a short destination with -1.
+fn incoming_argument() {
+    take_view()
+    ins("58488b1425")
+    word(268435728)
+    ins("3b02")
+    guard(131, bounds)
+    ins("488b54c20831c0")     // rdx = argv[index], eax = offset
+    let again = pc
+    ins("440fb604024585c00f84")
+    let done = hole()
+    ins("39c8720a")
+    constant(-1)
+    ins("e9")
+    let full = hole()
+    ins("44890486ffc0")
+    jump(233, again)
+    resolve(done)
+    resolve(full)
+}
+
+// Encode a Unicode scalar in edx as UTF-8. Emit one byte and advance rdi.
+fn utf8_part(shift: i32, prefix: i32) {
+    ins("89d0")
+    if shift != 0 {
+        ins("c1e8")
+        byte(shift)
+    }
+    if prefix == 128 { ins("83e03f") }
+    if prefix != 0 {
+        ins("0c")
+        byte(prefix)
+    }
+    ins("aa")
+}
+
+// Immutable strings use the same scalar table and UTF-8 tail as literals.
+// Only programs using text_from reserve the 8 MiB process-lifetime arena.
+fn build_text() {
+    take_view()
+    ins("8b3c25")
+    word(268435736)
+    ins("81c7")
+    word(268435968)
+    ins("488d44cf09483d")    // maximum end = base + 8 * length + 9
+    word(276824576)
+    guard(135, stream)
+    ins("4189f989c8ab")      // r9d = result, store scalar count
+    ins("4989f0")            // r8 = input
+    ins("4989ca")            // r10 = length
+    ins("f3a54c89c64c89d1")  // copy scalars, restore rsi and rcx
+    ins("4883c7044989f8")    // leave room for byte count, r8 = byte start
+    let again = pc
+    ins("85c90f84")
+    let done = hole()
+    ins("ad89c23d")
+    word(1114111)
+    guard(135, stream)
+    ins("2d")
+    word(55296)
+    ins("3d")
+    word(2048)
+    guard(130, stream)
+    ins("81fa")
+    word(128)
+    ins("0f83")
+    let multi = hole()
+    utf8_part(0, 0)
+    ins("e9")
+    let next = hole()
+    resolve(multi)
+    ins("81fa")
+    word(2048)
+    ins("0f83")
+    let three = hole()
+    utf8_part(6, 192)
+    ins("e9")
+    let last_byte = hole()
+    resolve(three)
+    ins("81fa")
+    word(65536)
+    ins("0f83")
+    let four = hole()
+    utf8_part(12, 224)
+    ins("e9")
+    let third_byte = hole()
+    resolve(four)
+    utf8_part(18, 240)
+    utf8_part(12, 128)
+    resolve(third_byte)
+    utf8_part(6, 128)
+    resolve(last_byte)
+    utf8_part(0, 128)
+    resolve(next)
+    ins("ffc9")
+    jump(233, again)
+    resolve(done)
+    ins("89f84429c0418940fc") // byte count before the UTF-8 tail
+    ins("31c0aa81ef")         // terminate bytes and advance arena cursor
+    word(268435968)
+    ins("893c25")
+    word(268435736)
+    ins("4489c8")
+}
+
+fn file_operation(kind: i32) -> i32 {
+    require_type(expression(1), 3)
+    if kind == 19 {
+        expect(")")
+        system_open(kind)
+        return 1
+    }
+    system_path()
+    if kind == 20 {
+        ins("56")
+        expect(",")
+        require_type(expression(1), 3)
+        system_path()
+        ins("5f")
+        constant(82)           // rename
+    } else {
+        ins("4889f7")
+        constant(87)           // unlink
+    }
+    expect(")")
+    ins("0f05")
+    return 1
+}
+
+// Compare the device and inode of two live descriptors.
+fn emit_same_handle() {
+    ins("4881ec")
+    word(288)
+    ins("4889e6")
+    constant(5)               // fstat
+    ins("0f0585c0")
+    guard(136, stream)
+    ins("8bbc24")
+    word(288)
+    ins("488db424")
+    word(144)
+    constant(5)
+    ins("0f0585c0")
+    guard(136, stream)
+    ins("488b0424483306488b542408483356084809d00f94c00fb6c0")
+    ins("4881c4")
+    word(296)
+}
+
 fn system_call(kind: i32) -> i32 {
     if system_module == 0 { problem(pos - 1, "E0032", "MISSING_IMPORT", "missing st-system import") }
+    if kind == 16 {
+        expect(")")
+        ins("488b0425")
+        word(268435728)
+        ins("8b00")
+        return 1
+    }
+    if kind == 17 {
+        require_type(expression(1), 1)
+        ins("50")
+        expect(",")
+        let saved = loans
+        view_argument(0, 2)
+        loans = saved
+        expect(")")
+        incoming_argument()
+        return 1
+    }
+    if kind == 18 {
+        expect(")")
+        constant(39)
+        ins("0f05")
+        return 1
+    }
+    if kind == 22 {
+        need_bool()
+        require_type(expression(1), 1)
+        ins("50")
+        expect(",")
+        require_type(expression(1), 1)
+        expect(")")
+        ins("89c7")
+        emit_same_handle()
+        return 2
+    }
+    if kind >= 19 { return file_operation(kind) }
     if kind <= 10 {
         require_type(expression(1), 3)
         expect(")")
@@ -1366,6 +1573,7 @@ fn builtin(t: i32) -> i32 {
     if matches(t, "str_len") { return 5 }
     if matches(t, "code_at") { return 6 }
     if matches(t, "print") { return 7 }
+    if matches(t, "text_from") { return 23 }
     if system_module != 0 { return system_name(t) }
     return 0
 }
@@ -1742,6 +1950,7 @@ fn declarations() {
     }
 
     if system_module != 0 { system_start() }
+    if dynamic_text != 0 { global_bytes = 8389120 }
     while pos <= tokens {
         if eat("fn") {
             signature()
@@ -1764,6 +1973,15 @@ fn declarations() {
 // Second pass. Expressions produce a typed value in eax. Arguments and
 // intermediate operands are pushed in source order using eight-byte slots.
 fn builtin_call(kind: i32) -> i32 {
+    if kind == 23 {
+        need_string()
+        let saved = loans
+        view_argument(0, 1)
+        loans = saved
+        expect(")")
+        build_text()
+        return 3
+    }
     if kind >= 8 { return system_call(kind) }
     if kind == 5 { need_string() } else {
         if kind == 6 { need_string() } else { need_io() }
