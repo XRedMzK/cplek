@@ -1,6 +1,6 @@
 # Floating-point values
 
-Use `fp32` for IEEE binary32 and `fp64` for binary64. Both work in parameters, returns, contracts, function values, native records, tagged unions, arrays, views and typed heap storage. They occupy four and eight bytes respectively on Linux x86-64.
+Use `fp32` for IEEE binary32 and `fp64` for binary64. Both work in parameters, returns, contracts, function values, native and [`repr(C)` records](layout.md), [System V calls and callbacks](ffi.md#integer-and-floating-point-registers), tagged unions, arrays, views and typed heap storage. They occupy four and eight bytes respectively on Linux x86-64.
 
 ```c
 #import from [standard] *

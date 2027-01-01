@@ -266,7 +266,91 @@ private fn callback_abi() {
     position(field(report, "received_declaration"), "2", "4")
 }
 
+private fn float_abi() {
+    begin("System V scalar float calls and width checks")
+    detailed_flags()
+    argument("run")
+    argument("examples/ffi-math.plek")
+    run("empty", 0)
+    expect_file("out", "5.0\n13.0\n0.375\n")
+    expect_file("err", "")
+    must_reject("extern \"m.so\" fn f(a:fp64)->fp64\nfn main(){let x=f(1.0)}", "E0128")
+    must_reject("extern \"m.so\" fn f(a:fp32)\nfn main(){let v:fp64=0.0\nunsafe{f(v)}}", "E0102")
+    must_reject("extern \"m.so\" fn f(cb:fn(fp32)->fp64)\nfn g(a:fp64)->fp64{return a}\nfn main(){unsafe{f(&g)}}", "E0131")
+    start_probe()
+    // Convert xmm0..xmm7 alternately from double and float. The ninth
+    // scalar and seventh integer spill independently, in source order.
+    verify("f20f2cc083f801")
+    verify("f30f2cc183f802")
+    verify("f20f2cc283f803")
+    verify("f30f2cc383f804")
+    verify("f20f2cc483f805")
+    verify("f30f2cc583f806")
+    verify("f20f2cc683f807")
+    verify("f30f2cc783f808")
+    verify("4183f90f")
+    verify("f20f2c44240883f809")
+    verify("837c241010")
+    machine("b801000000c3")
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(a:fp64,x:i32,b:fp32,y:i32,c:fp64,z:i32,d:fp32,e:fp64,f:fp32,g:fp64,h:fp32,u:i32,v:i32,w:i32,i:fp64,t:i32)->bool\nfn main(){unsafe{print(probe(1.0,10,2.0,11,3.0,12,4.0,5.0,6.0,7.0,8.0,13,14,15,9.0,16))}}", "true\n")
+    start_probe()
+    machine("f30f1007f30f58c0f30f1107c3") // double *p in xmm0
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(p:ptr<fp32>)->fp32\nfn main(){let n:fp32=2.25\nunsafe{print(probe(&mut n))}\nprint(n)}", "4.5\n4.5\n")
+
+    begin("mixed and nested SSE and INTEGER record classification")
+    start_probe()
+    // The four-byte aligned child crosses an eightbyte boundary. Swap
+    // the two packed floats in xmm0. Its trailing integer uses edi/eax.
+    machine("0fc6c0018d4705c3")
+    run_probe("#import from [standard] *\n#import from <st-memory> *\nrecord Child repr(C){x:fp32,n:i32}\nrecord Row repr(C){f:fp32,c:Child}\nextern \"libplekprobe.so\" fn probe(a:Row)->Row\nfn main(){let a=Row{f:1.5,c:Child{x:2.25,n:37}}\nprint(sizeof(Row))\nprint(offsetof(Row,c))\nunsafe{let r=probe(a)\nprint(r.f)\nprint(r.c.x)\nprint(r.c.n)}}", "12\n4\n2.25\n1.5\n42\n")
+    start_probe()
+    // An integer anywhere in the first chunk makes it INTEGER.
+    machine("4889f8f20f58c0c3")
+    run_probe("#import from [standard] *\nrecord Row repr(C){n:i32,x:fp32,y:fp64}\nextern \"libplekprobe.so\" fn probe(a:Row)->Row\nfn main(){let a=Row{n:9,x:1.5,y:2.25}\nunsafe{let r=probe(a)\nprint(r.n)\nprint(r.x)\nprint(r.y)}}", "9\n1.5\n4.5\n")
+    start_probe()
+    machine("0f28d00f28c10f28cac3") // swap xmm0 and xmm1
+    run_probe("#import from [standard] *\nrecord Pair repr(C){a:fp64,b:fp64}\nextern \"libplekprobe.so\" fn probe(a:Pair)->Pair\nfn main(){let q=Pair{a:-1.5,b:3.25}\nunsafe{let r=probe(q)\nprint(r.a)\nprint(r.b)}}", "3.25\n-1.5\n")
+    start_probe()
+    // Hidden result in rdi, scale in xmm0, large argument on the stack.
+    machine("f20f59442408f20f1107488b44241048894708488b442418488947104889f8c3")
+    run_probe("#import from [standard] *\nrecord Big repr(C){a:fp64,b:fp64,c:fp64}\nextern \"libplekprobe.so\" fn probe(s:fp64, q:Big)->Big\nfn main(){let q=Big{a:1.5,b:2.5,c:3.5}\nunsafe{let r=probe(3.0,q)\nprint(r.a)\nprint(r.b)\nprint(r.c)}}", "4.5\n2.5\n3.5\n")
+
+    begin("rollback of tentative record registers in either bank")
+    start_probe()
+    // No spare GP registers. Keep xmm0 for the trailing scalar.
+    machine("f20f58442408f20f2a4c2410f20f58c1c3")
+    run_probe("#import from [standard] *\nrecord Mix repr(C){x:fp64,y:i64}\nextern \"libplekprobe.so\" fn probe(a:i32,b:i32,c:i32,d:i32,e:i32,f:i32,q:Mix,s:fp64)->fp64\nfn main(){let q=Mix{x:1.5,y:5}\nunsafe{print(probe(1,2,3,4,5,6,q,0.25))}}", "6.75\n")
+    start_probe()
+    // No spare SSE registers. Keep rdi for the trailing integer.
+    machine("488b4424084801f8f20f2c5424104801d0c3")
+    run_probe("#import from [standard] *\nrecord Mix repr(C){x:i64,y:fp64}\nextern \"libplekprobe.so\" fn probe(a:fp64,b:fp64,c:fp64,d:fp64,e:fp64,f:fp64,g:fp64,h:fp64,q:Mix,s:i64)->i64\nfn main(){let q=Mix{x:11,y:7.5}\nunsafe{print(probe(1,2,3,4,5,6,7,8,q,24))}}", "42\n")
+    start_probe()
+    // One free SSE register cannot hold a two-part pair.
+    machine("f20f58ff0f28c7f20f58442408f20f58442410c3")
+    run_probe("#import from [standard] *\nrecord Pair repr(C){x:fp64,y:fp64}\nextern \"libplekprobe.so\" fn probe(a:fp64,b:fp64,c:fp64,d:fp64,e:fp64,f:fp64,g:fp64,q:Pair,s:fp64)->fp64\nfn main(){let q=Pair{x:2.5,y:3.0}\nunsafe{print(probe(1,2,3,4,5,6,7,q,0.5))}}", "6.5\n")
+
+    begin("floating callbacks with independent banks, spills and rounding")
+    start_probe()
+    machine("ffe7") // tail-call the callback, preserving xmm0..7 and stack
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn(fp64,fp64,fp64,fp64,fp64,fp64,fp64,fp64,fp64)->fp64,a:fp64,b:fp64,c:fp64,d:fp64,e:fp64,f:fp64,g:fp64,h:fp64,i:fp64)->fp64\nfn add(a:fp64,b:fp64,c:fp64,d:fp64,e:fp64,f:fp64,g:fp64,h:fp64,i:fp64)->fp64{return a+b+c+d+e+f+g+h+i}\nfn main(){unsafe{print(probe(&add,1,2,3,4,5,6,7,8,9))}}", "45.0\n")
+    start_probe()
+    machine("4989fb4889f74889d641ffe3") // remove cb from the GP bank
+    run_probe("#import from [standard] *\nrecord A repr(C){n:i64,y:fp64}\nrecord B repr(C){x:fp64,m:i64}\nextern \"libplekprobe.so\" fn probe(cb:fn(A,B)->B,a:A,b:B)->B\nfn combine(a:A,b:B)->B{return B{x:a.y-b.x,m:a.n+b.m}}\nfn main(){let a=A{n:37,y:3.25}\nlet b=B{x:1.5,m:5}\nunsafe{let r=probe(&combine,a,b)\nprint(r.x)\nprint(r.m)}}", "1.75\n42\n")
+    start_probe()
+    machine("ffe7")
+    run_probe("#import from [standard] *\nrecord Pair repr(C){x:fp64,y:fp64}\nextern \"libplekprobe.so\" fn probe(cb:fn(Pair)->Pair,p:Pair)->Pair\nfn swap(p:Pair)->Pair{return Pair{x:p.y,y:p.x}}\nfn main(){let a=Pair{x:1.25,y:2.5}\nunsafe{let r=probe(&swap,a)\nprint(r.x)\nprint(r.y)}}", "2.5\n1.25\n")
+    start_probe()
+    machine("ffe7")
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn(fp32)->fp32,x:fp32)->fp32\nfn half(x:fp32)->fp32{return x*0.5}\nfn main(){unsafe{print(probe(&half,2.5))}}", "1.25\n")
+    start_probe()
+    // Set round-up in the library. C Plek still rounds ties to even
+    // inside the callback, and the library recovers its own mode.
+    machine("68805f00000fae1424ffd70fae1c24582500600000c3")
+    run_probe("#import from [standard] *\nextern \"libplekprobe.so\" fn probe(cb:fn(fp32),x:fp32)->i32\nfn show(x:fp32){print(fp_bits(x+0.000000059604644775390625))}\nfn main(){unsafe{print(probe(&show,1.0))}\nshow(1.0)}", "1065353216\n16384\n1065353216\n")
+}
+
 fn ffi_tests() {
+    float_abi()
     callback_abi()
     record_abi()
     begin("native ELF imports with a separate read-only relocation area")
