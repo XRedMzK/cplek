@@ -1,0 +1,130 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [schema] *
+#import from [json] *
+#import from [rejections] *
+
+private enum Phase { Cold = -0x80000000, Warm, Done = 0x7fffffff }
+private record Task { phase: Phase }
+private var original: Task = Task { phase: Phase.Cold }
+private var phases: Phase[3] = Phase.Done
+private var const DEFAULT_PHASE: Phase = Phase.Warm
+
+private fn change(data: mut view Phase, value: Phase) -> Phase
+    requires value != Phase.Cold
+    ensures result == Phase.Done
+{
+    let old = data[0]
+    data[0] = value
+    return old
+}
+
+private fn round_trip(x: i32) -> Phase {
+    return Phase(x)
+}
+
+private fn enum_storage() {
+    check(sizeof(Phase) == 4 && alignof(Phase) == 4, "four-byte tags")
+    check(i32(original.phase) == -2147483648, "negative record field")
+    check(i32(DEFAULT_PHASE) == -2147483647, "auto increment signed minimum")
+    check(i32(Phase.Done) == 2147483647, "signed maximum")
+    check(change(mut phases[1..3], DEFAULT_PHASE) == Phase.Done, "slice entry value")
+    check(phases[0] == Phase.Done && phases[1] == Phase.Warm && phases[2] == Phase.Done, "slice store")
+    for n in 0..3 {
+        let local: Phase[2] = Phase.Done
+        check(local[0] == Phase.Done, "local buffer reset")
+        let p: ptr<Phase> = &local
+        unsafe { *p = round_trip(i32(phases[n])) }
+        check(local[0] == phases[n] && local[1] == Phase.Done, "typed pointer store")
+    }
+    let buf: ptr<Phase> = malloc(4, Phase.Cold)
+    unsafe {
+        check(*buf == Phase.Cold, "initial value")
+        check(realloc(mut buf, 8, Phase.Done), "grow")
+        check(buf[0] == Phase.Cold && buf[1] == Phase.Done, "new element")
+    }
+    check(round_trip(-2147483648) == Phase.Cold, "minimum conversion")
+    check(round_trip(2147483647) == Phase.Done, "maximum conversion")
+}
+
+private fn enum_report(src: str, mode: str, code: str) {
+    save("use.plek", src)
+    detailed_flags()
+    argument(mode)
+    argument("use.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", code)
+    expect("file", "use.plek")
+    expect("enum", "State")
+    let decl = field(report, "enum_declaration")
+    expect_field(decl, "file", "state.plek")
+    position(decl, "1", "6")
+    let labels = field(report, "variants")
+    check(count[labels] == 3, "all legal values")
+    expect_field(head[labels], "name", "Idle")
+    expect_field(head[labels], "value", "0")
+    expect_field(link[head[labels]], "name", "Busy")
+    expect_field(link[head[labels]], "value", "4")
+    expect_field(link[link[head[labels]]], "value", "5")
+    missing("variants")
+    missing("enum_declaration")
+}
+
+fn enum_tests() {
+    begin("nominal enums, discriminants, storage, contracts and conversions")
+    enum_storage()
+    argument("./plekc")
+    argument("run")
+    argument("examples/enums.plek")
+    run("empty", 0)
+    expect_file("out", "State.Ready\n4\n")
+    expect_file("err", "")
+    must_reject("enum E {} fn main(){}", "E0132")
+    must_reject("enum E { A, A } fn main(){}", "E0103")
+    must_reject("enum E { A, B=0 } fn main(){}", "E0132")
+    must_reject("enum E { A=2147483647, B } fn main(){}", "E0132")
+    must_reject("enum E { A=-2147483649 } fn main(){}", "E0201")
+    must_reject("enum E { A } enum F { A } fn main(){let x:E=F.A}", "E0102")
+    must_reject("enum E { A } fn main(){let x:E=0}", "E0102")
+    must_reject("enum E { A } fn main(){let x:i32=E.A}", "E0102")
+    must_reject("enum E { A } fn main(){let x=E(u32(0))}", "E0102")
+    must_reject("enum E { A } fn main(){let x=u8(E.A)}", "E0110")
+    must_reject("enum E { A } fn main(){let x=E.A + E.A}", "E0113")
+    must_reject("enum E { A } fn main(){let x=E.A < E.A}", "E0113")
+    must_reject("enum E { A } fn main(){let x=E.A|E.A}", "E0113")
+    must_reject("enum E { A } fn main(){E=E.A}", "E0132")
+    must_reject("enum E { A } fn main(){let p=&E}", "E0127")
+    must_reject("enum E { A } fn main(){let xs:E[2]=0}", "E0132")
+    must_reject("enum E { A } fn main(){let x=1/i32(E.A)}", "E0202")
+    must_reject("enum E { A } record R repr(C) { x:E } fn main(){}", "E0130")
+    must_reject("enum E { A } extern \"a.so\" fn use(x:E) fn main(){}", "E0131")
+    must_reject("#import from <st-memory> *\nenum E { A=1 } fn main(){let p:ptr<E>=malloc(4)}", "E0129")
+    begin("static and dynamic enum errors with the imported declaration")
+    save("state.plek", "enum State { Idle, Busy=4, Done }\nprivate enum Hidden { A }")
+    enum_report("#import from [state] *\nfn main(){let s=State(2)}", "check", "E0214")
+    expect("discriminant", "2")
+    missing("discriminant")
+    enum_report("#import from [state] *\nvar n:i32=-2147483648\nfn main(){let s=State(n)}", "run", "E0214")
+    expect("discriminant", "-2147483648")
+    missing("discriminant")
+    enum_report("#import from [state] *\nfn main(){let s=State.Don}", "check", "E0133")
+    expect("variant", "Don")
+    missing("variant")
+    save("use.plek", "#import from [state] *\nvar n:i32=-1\nfn main(){let s=State(n)}")
+    for n in 0..2 {
+        let level = "D0"
+        if n == 1 { level = "D1" }
+        json_flags(level)
+        argument("run")
+        argument("use.plek")
+        run("empty", 1)
+        check_report(level)
+        expect("code", "E0214")
+        check(field(report, "variants") == 0, "details require D2")
+    }
+}

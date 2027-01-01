@@ -34,7 +34,7 @@ fn main() {
 }
 ```
 
-[Checked views](https://github.com/XRedMzK/cplek/issues/55) carry a length. Read-only access is the default. Mutation must be explicit in both the parameter and argument. A view can be forwarded to another call but cannot be stored, returned or captured. The element type must match exactly, including integer width, signedness and record identity. Fixed arrays accept integers initialized with `0`, booleans initialized with `false` and records initialized with a complete value. A view can also borrow a typed heap buffer. The [sorting example](../examples/views.plek) mutates a subrange without copying it.
+[Checked views](https://github.com/XRedMzK/cplek/issues/55) carry a length. Read-only access is the default. Mutation must be explicit in both the parameter and argument. A view can be forwarded to another call but cannot be stored, returned or captured. The element type must match exactly, including integer width, signedness and record identity. Fixed arrays accept integers initialized with `0`, booleans initialized with `false`, [enums](enums.md) initialized with a qualified variant and records initialized with a complete value. A view can also borrow a typed heap buffer. The [sorting example](../examples/views.plek) mutates a subrange without copying it.
 
 - A whole array or view can be passed by name. A slice requires both bounds and checks `0 <= start <= end <= len(array)`. Empty slices are valid, including at the end of the array.
 - A call that borrows the same array multiple times can only read it. This applies even to disjoint slices. E0122 identifies invalid views. E0123 identifies conflicting access.

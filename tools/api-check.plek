@@ -63,6 +63,7 @@ fn read_entry(fd: i32) -> Line {
         }
         start = i + 5
     }
+    if starts(text, "enum ") { start = 5 }
     if starts(text, "record ") { start = 7 }
     if starts(text, "var ") { start = 4 }
     if starts(text, "var const ") { start = 10 }

@@ -131,8 +131,11 @@
         "max": false, "write_blocked": false, "result": false, "required_bits": false, "required_bits_omitted": false
       }
     },
+    "noEnumDetails": {
+      "properties": { "enum": false, "enum_declaration": false, "variants": false, "variant": false, "discriminant": false }
+    },
     "D0": {
-      "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }],
+      "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noEnumDetails" }],
       "properties": {
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
         "allocation": false, "released_at": false, "requested_bytes": false,
@@ -140,12 +143,23 @@
       }
     },
     "D1": {
-      "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }],
+      "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noEnumDetails" }],
       "properties": { "sources": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
       "properties": {
+        "enum": { "type": "string", "minLength": 1 },
+        "enum_declaration": { "$ref": "#/$defs/location" },
+        "variants": {
+          "type": "array", "minItems": 1,
+          "items": {
+            "type": "object", "required": ["name", "value"],
+            "properties": { "name": { "type": "string", "minLength": 1 }, "value": { "type": "integer" } }
+          }
+        },
+        "variant": { "type": "string", "minLength": 1 },
+        "discriminant": { "type": "integer" },
         "allocation": {
           "$ref": "#/$defs/location",
           "required": ["name", "element_type", "element_bytes"],
@@ -185,6 +199,14 @@
         "declaration": ["index", "length"]
       },
       "allOf": [
+        {
+          "if": { "properties": { "code": { "const": "E0214" } } },
+          "then": { "required": ["enum", "enum_declaration", "variants", "discriminant"], "properties": { "variant": false } }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0133" } } },
+          "then": { "required": ["enum", "enum_declaration", "variants", "variant"], "properties": { "discriminant": false } }
+        },
         {
           "if": { "properties": { "code": { "enum": ["E0207", "E0208", "E0209", "E0210", "E0211"] } } },
           "then": { "required": ["allocation"] }

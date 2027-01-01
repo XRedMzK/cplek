@@ -57,6 +57,10 @@ fn main() {
 
 Run with `--format=json --diagnostics=D2`. The count is larger than 31 although its low 32 bits are zero. Changing `var` to `var const` moves the same failure to compile time. See [bitwise operations](../integers.md#bitwise-operations).
 
+## Enum diagnostics
+
+E0132 rejects malformed [enum declarations](../enums.md), including repeated codes and implicit increment overflow. Duplicate names use E0103. E0133 (`UNKNOWN_VARIANT`) points to a misspelled member. E0214 (`INVALID_DISCRIMINANT`) points to a conversion of an invalid `i32`, whether the compiler knew the code or the generated program checked it. At D2 both E0133 and E0214 include `enum`, `enum_declaration` and the complete ordered `variants` array of names and values. E0133 gives the attempted `variant`. E0214 gives the signed `discriminant`.
+
 ## Foreign call diagnostics
 
 An [external call](../ffi.md) outside `unsafe` reports E0128. Unsupported declarations and callback mismatches report E0131 (`INVALID_FFI`). For incompatible callback signatures, D1 and D2 include `expected` and `received` in the same spelling used by `plekc api`. D2 also identifies the parameter of the foreign function in `expected_declaration` and the supplied C Plek function in `received_declaration`. When parameter types or mutability differ, `callback_parameter` is the zero-based index of the first mismatch. For a result type or arity mismatch there is no such index. A dynamic loader failure before entry is reported by the host.
