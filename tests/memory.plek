@@ -164,3 +164,60 @@ fn heap_tests() {
         check(field(report, "allocation") == 0, "D2 allocation details leaked")
     }
 }
+
+fn resize_tests() {
+    begin("resize, preserve contents and initialize every new element")
+    let answer = "true\n2\n8\n2\n0\n77\n-7\ntrue\ntrue\n0\ntrue\ntrue\n0\n42\n7\nseed\n42\n255\n8\n-1\n-32768\nfirst\nsecond\n"
+    for level in 0..2 {
+        if level == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("programs/resize.plek")
+        run("empty", 0)
+        expect_file("out", answer)
+        expect_file("err", "")
+    }
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nlet ok=realloc(mut p,8)}", "E0128")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nunsafe {let ok=realloc(p,8)}}", "E0129")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<const i32>=malloc(4)\nunsafe {let ok=realloc(mut p,8)}}", "E0129")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(4)\nunsafe {realloc(mut p,8)}}", "E0102")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn f(p:ptr<i32>){unsafe {let ok=realloc(mut p,8)}}\nfn main(){}", "E0129")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<i32>=malloc(8)\nlet q=&p[1]\nunsafe {let ok=realloc(mut p,4)}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn take(a:view i32,b:bool){}\nfn main(){let p:ptr<i32>=malloc(8)\nunsafe {take(p,realloc(mut p,0))}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<bool>=malloc(8)\nunsafe {p[3]=realloc(mut p,1)}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<bool>=malloc(8)\nunsafe {let ok=realloc(mut p,2,realloc(mut p,4))}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn index(b:bool)->i32{return 0}\nfn main(){let p:ptr<i32>=malloc(8)\nunsafe {let x=p[index(realloc(mut p,4))]}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let p:ptr<str>=malloc(4,\"\")\nunsafe {let ok=realloc(mut p,8)}}", "E0129")
+    pointer_failure("#import from [standard] *\n#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(8)\nunsafe {if true {free(p)}\nlet ok=realloc(mut p,16)} }", "E0208")
+    allocation_at("3", "16")
+    pointer_failure("#import from [standard] *\n#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(8)\nunsafe {let ok=realloc(mut p,4)\nprint(p[1])} }", "E0204")
+    expect("length", "1")
+    expect("index", "1")
+    position(field(report, "declaration"), "3", "16")
+    pointer_failure("#import from [standard] *\n#import from <st-memory> *\nfn main(){ let p:ptr<i32>=malloc(8)\nunsafe {let ok=realloc(mut p,7)} }", "E0210")
+    expect("requested_bytes", "7")
+    allocation_at("3", "16")
+
+    begin("read arbitrary binary input through a growing native buffer")
+    argument("./plekc")
+    argument("build")
+    argument("examples/grow.plek")
+    argument("-o")
+    argument("grow")
+    run("empty", 0)
+    expect_file("err", "")
+    argument("./grow")
+    run("empty", 0)
+    expect_file("out", "0\n0\n")
+    save("at-capacity", "123\n")
+    argument("./grow")
+    run("at-capacity", 0)
+    expect_file("out", "4\n1\n")
+    let fd = writer("all-bytes")
+    for i in 0..65536 { write_to(fd, i % 256) }
+    write_to(fd, 10)
+    close_file(fd)
+    argument("./grow")
+    run("all-bytes", 0)
+    expect_file("out", "65537\n257\n")
+    expect_file("err", "")
+}

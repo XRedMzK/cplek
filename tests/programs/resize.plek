@@ -1,0 +1,65 @@
+#import from [standard] *
+#import from <st-memory> *
+
+record Pair { key: i32, title: str }
+var calls: i32 = 0
+
+fn capacity() -> i32 {
+    calls += 1
+    return 32
+}
+
+fn value() -> i32 {
+    calls += 1
+    return calls
+}
+
+fn main() {
+    let a:ptr<i32> = malloc(0)
+    unsafe {
+        print(realloc(mut a, capacity(), value()))
+        print(calls)
+        print(len(a))
+        print(a[7])
+        a[0] = 77
+        a[1] = 99
+        if !realloc(mut a, 4) { exit_process(1) }
+        if !realloc(mut a, 8) { exit_process(2) }
+        print(a[1])
+        if !realloc(mut a, 16384, -7) { exit_process(3) }
+        print(a[0])
+        print(a[4095])
+        print(realloc(mut a, 0))
+        print(is_null(a))
+        print(len(a))
+        print(realloc(mut a, 0))
+        print(realloc(mut a, 4))
+        print(*a)
+        free(a)
+    }
+    let table:ptr<Pair> = malloc(2 * sizeof(Pair), Pair{ key: 42, title: "seed" })
+    unsafe {
+        table[1].key = 7
+        if !realloc(mut table, 65536 * sizeof(Pair), table[1]) { exit_process(4) }
+        table[1].key = 8
+        print(table[0].key)
+        print(table[65535].key)
+        print(table[65535].title)
+        if !realloc(mut table, sizeof(Pair), table[65535]) { exit_process(5) }
+        print(table[0].key)
+    }
+    let b:ptr<u8> = malloc(7, 255)
+    let w:ptr<i16> = malloc(6, -1)
+    let names:ptr<str> = malloc(4, "first")
+    unsafe {
+        if !realloc(mut b, 9000, 8) { exit_process(6) }
+        if !realloc(mut w, 8194, -32768) { exit_process(7) }
+        if !realloc(mut names, 12, "second") { exit_process(8) }
+        print(b[6])
+        print(b[7])
+        print(w[2])
+        print(w[4096])
+        print(names[0])
+        print(names[2])
+    }
+}

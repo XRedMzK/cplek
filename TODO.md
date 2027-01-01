@@ -155,6 +155,8 @@ def process(data, limit=100, *, strict=True):
 ## Writing the compiler
 
 - [x] **Native heap allocations.** The [memory module](docs/memory.md#owning-a-heap-buffer) allocates, initializes and releases typed buffers. Tests force failed mappings and validate cleanup on control transfers.
+- [x] **Growing input.** [The input example](examples/grow.plek) grows with `realloc` and passes a checked prefix to an ordinary function. A failed resize preserves the original buffer.
+- [ ] **Reusable capacity management.** A growth policy currently lives inside the caller because a borrowed pointer cannot resize the owner's allocation. Design an explicit owner parameter or a growable collection with a checked reserve operation. Track byte and element limits separately.
 - [ ] **Allocation units.** Repeating `malloc(n * sizeof(T))` lets the type in the size expression drift from the pointer annotation. Consider a typed element-count interface alongside the byte-level operation. Test mismatched counts and overflow before mapping.
 - [ ] **Narrow elements and layout.** Heap arrays pack small integers while record fields use four-byte cells. A write through a narrow field address must extend the new signed value on subsequent reads. Define stable layout and padding rules before passing records to foreign functions.
 

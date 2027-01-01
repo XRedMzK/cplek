@@ -83,3 +83,24 @@ Use `malloc(bytes, initial)` for a fill value. The compiler evaluates it once an
 - An explicit `unsafe { free(p) }` releases storage early. A borrowed pointer or view cannot release its caller's memory. A live local address into the buffer prevents release until that address leaves scope.
 - An unconditional use after release or repeated release can fail at compile time. After a control-flow join the generated code checks the owner's state before access. Both paths support [D2 evidence](diagnostics/README.md#memory-diagnostics).
 - The [limited-memory test](../tests/small-heap.plek) runs under a 32 MiB address-space limit. It forces a failed 64 MiB request, recovers with a smaller request and exercises repeated 4 MiB mappings on early exits.
+
+## Growing an allocation
+
+`realloc(mut p, bytes)` changes an owner's capacity and returns a `bool`. Use it in an `unsafe` block. The [growing input example](../examples/grow.plek) doubles its allocation as it reads. It passes only the used prefix to a function taking a `view i32`.
+
+```sh
+printf '1234\n' | ./plekc run examples/grow.plek
+```
+
+The program prints the byte count `5` and the LF count `1`. Its initial capacity is four elements.
+
+| Outcome | Owner after the call |
+| --- | --- |
+| Successful growth | The existing prefix is preserved. New elements are initialized, including after a shrink within the same page. |
+| Successful shrink | The owner keeps the leading elements up to the new length. |
+| Zero requested bytes | The mapping is released and the owner becomes a live null owner. A later positive request can allocate again. |
+| Kernel refuses a positive request | The result is false. The same address, length and contents remain available for retry or release. |
+
+Use the same element sizes and initializer rules as `malloc`. For `realloc(mut rows, bytes, rows[0])`, the size and fill are evaluated once, in order, and the compiler copies the record before the mapping can move. A bad byte count produces E0210. A live borrow, an outstanding assignment to the same buffer or a nested resize of that buffer produces E0123. A read-only pointer and a borrowed parameter cannot resize storage.
+
+Linux [`mremap`](https://man7.org/linux/man-pages/man2/mremap.2.html) may move a mapping during growth. The compiler updates the owner after success. The [resize tests](../tests/programs/resize.plek) exercise records, strings, numbers, shrink and regrowth. The [memory-limit suite](../tests/small-heap.plek) compares every visible element with a fixed array through a deterministic sequence of capacity changes.
