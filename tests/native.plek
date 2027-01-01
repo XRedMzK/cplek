@@ -5,6 +5,7 @@
 #import from [schema] *
 #import from [diagnostics] *
 #import from [driver] *
+#import from [capacity] *
 #import from [modules] *
 #import from [text_tests] *
 #import from [input_tests] *
@@ -626,13 +627,7 @@ fn errors() {
     write_to(fd, 125)
     close_file(fd)
     reject_file("case.plek")
-    fd = writer("case.plek")
-    while i < 262145 {
-        write_to(fd, 32)
-        i += 1
-    }
-    close_file(fd)
-    reject_file("case.plek")
+    source_capacity_tests()
     begin("invalid UTF-8 bytes")
     fd = writer("case.plek")
     write_text(fd, "fn main() {} // ")

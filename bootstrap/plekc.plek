@@ -27,7 +27,7 @@ var units: SourceUnit[129] = SourceUnit {
 }
 var unit_count: i32 = 0
 var active_unit: i32 = 0
-var unit_of: i32[65538] = 0
+var unit_of: i32[131074] = 0
 var dependency: i32[16641] = 0
 var unit_order: i32[128] = 0
 var loaded_units: i32 = 0
@@ -40,12 +40,16 @@ var has_system: bool = false
 var file_input: bool = false
 var requested_path: str = ""
 
-var source: i32[262402] = 0
-var first: i32[65538] = 0
-var last: i32[65538] = 0
-var line_of: i32[65538] = 0
-var column_of: i32[65538] = 0
-var width: i32[65538] = 0
+// The source includes two sentinels per file. Token tables also hold
+// the zero sentinel and a final EOF after the last real token.
+var const scalar_limit: i32 = 524288
+var const token_limit: i32 = 131072
+var source: i32[524546] = 0
+var first: i32[131074] = 0
+var last: i32[131074] = 0
+var line_of: i32[131074] = 0
+var column_of: i32[131074] = 0
+var width: i32[131074] = 0
 var tokens: i32 = 0
 var pos: i32 = 0
 var system_module: i32 = 0
@@ -88,8 +92,8 @@ var c_layout: i32[4097] = 0
 // Each active initializer stores its field tokens. Restore the outer
 // markers when a field expression constructs another value of this type.
 var initialized: i32[4096] = 0
-var init_parent: i32[65538] = 0
-var init_owner: i32[65538] = 0
+var init_parent: i32[131074] = 0
+var init_owner: i32[131074] = 0
 var fields: i32 = 0
 var field_problem: i32 = 0
 var names: i32[4097] = 0
@@ -106,16 +110,16 @@ var arg_mode: i32[24576] = 0
 var arg_slot: i32[8192] = 0
 var arg_slots: i32[8193] = 0
 var loans: i32 = 0
-var loan_id: i32[65536] = 0
-var loan_mode: i32[65536] = 0
-var loan_target: i32[65538] = 0
+var loan_id: i32[131072] = 0
+var loan_mode: i32[131072] = 0
+var loan_target: i32[131074] = 0
 var first_use: i32[8193] = 0
-var use_id: i32[65538] = 0
-var use_mode: i32[65538] = 0
-var next_use: i32[65538] = 0
+var use_id: i32[131074] = 0
+var use_mode: i32[131074] = 0
+var next_use: i32[131074] = 0
 var first_edge: i32[8193] = 0
 // An external borrow can reach exactly the callbacks at that call site.
-var callback_head: i32[65538] = 0
+var callback_head: i32[131074] = 0
 var callback_next: i32[65536] = 0
 var next_edge: i32[65536] = 0
 var visited: i32[8193] = 0
@@ -130,7 +134,7 @@ var frame: i32 = 0
 var const storage_limit: i32 = 268435456
 var oversized_count: i32 = 0
 var oversized_stride: i32 = 0
-var break_sites: i32[65536] = 0
+var break_sites: i32[131072] = 0
 var break_count: i32 = 0
 var loop_next: i32 = 0
 var break_symbols: i32 = -1
@@ -844,8 +848,8 @@ fn radix_width(t: i32, radix: i32) -> i32 {
 }
 
 fn radix_details(t: i32, radix: i32) {
-    // At most 262144 source scalars, four bits each, in base 10^9.
-    let groups: i32[35080] = 0
+    // At most 524288 source scalars, four bits each, in base 10^9.
+    let groups: i32[70160] = 0
     let n = radix_groups(t, radix, mut groups)
     next_key("radix")
     decimal(radix)
@@ -1291,7 +1295,9 @@ fn scan() {
     column_of[0] = 1
     let initial = true
     while c != -1 {
-        if n - 2 * (active_unit - 1) >= 262144 { problem(0, "E0305", "UNSUPPORTED_NATIVE", "source exceeds 262144 scalars") }
+        if n - 2 * (active_unit - 1) >= scalar_limit {
+            problem(0, "E0305", "UNSUPPORTED_NATIVE", "source exceeds 524288 scalars")
+        }
         if c == 0 { invalid_source("NUL in source") }
         let value = scalar(c)
         let skip = false
@@ -1325,7 +1331,7 @@ fn scan() {
                 while comment_byte(source[i]) { i = i + 1 }
             } else {
                 unit_of[tokens + 1] = active_unit
-                if tokens >= 65536 {
+                if tokens >= token_limit {
                     pos = tokens + 1
                     line_of[pos] = row
                     column_of[pos] = i - row_start + 1
@@ -2975,7 +2981,7 @@ var failed_union: i32 = 0
 // functions, even when their return type declarations are in other files.
 var const symbol_limit: i32 = 4096
 var result_token: i32[8193] = 0
-var result_text: i32[524300] = 0
+var result_text: i32[655372] = 0
 var result_source: i32 = 0
 var has_results: bool = false
 
@@ -4134,7 +4140,7 @@ fn load_unit(path: str, fd: i32, site: i32) -> i32 {
             return u
         }
     }
-    if unit_count == 128 || stored_tokens >= 65536 {
+    if unit_count == 128 || stored_tokens >= token_limit {
         problem(site, "E0305", "UNSUPPORTED_NATIVE", "module or token limit")
     }
     unit_count += 1
@@ -4227,7 +4233,7 @@ fn check_imports() {
 // as code generation. Only the named entry file exports declarations here.
 var api_start: i32[4097] = 0
 var api_end: i32[4097] = 0
-var clause_end: i32[65538] = 0
+var clause_end: i32[131074] = 0
 var api_order: i32[4096] = 0
 
 fn api_before(a: i32, b: i32) -> bool {
@@ -5264,7 +5270,7 @@ fn pointer_type() -> bool {
 }
 
 // Keep pointer brackets attached in API signatures, including ptr<fn(...)>.
-var pointer_end: bool[65538] = false
+var pointer_end: bool[131074] = false
 
 fn pointer_origin(id: i32) -> i32 {
     if pointed[id] != 0 { return pointed[id] }
@@ -6771,7 +6777,7 @@ record OuterLoop {
     next: i32, locals: i32, break_scope: i32, exits: i32,
     on_break: i32, on_continue: i32
 }
-var advances: i32[65536] = 0
+var advances: i32[131072] = 0
 var advance_count: i32 = 0
 
 fn begin_loop(repeat: i32) -> OuterLoop {
