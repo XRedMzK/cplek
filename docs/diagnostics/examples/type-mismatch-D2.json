@@ -1,29 +1,12 @@
 {
-  "code": "E0102",
-  "error": "TYPE_MISMATCH",
-  "file": "examples/type-mismatch.plek",
+  "file": "<stdin>",
   "line": 4,
   "column": 20,
+  "end_line": 4,
+  "end_column": 21,
+  "code": "E0102",
+  "error": "TYPE_MISMATCH",
   "message": "Types do not match.",
   "expected": "u8",
-  "received": "u16",
-  "suggestion": "Convert the operands to the same type explicitly or declare a direct convert rule on the object.",
-  "sources": [
-    {
-      "operand": 0,
-      "name": "a",
-      "type": "u8",
-      "file": "examples/type-mismatch.plek",
-      "line": 2,
-      "column": 9
-    },
-    {
-      "operand": 1,
-      "name": "b",
-      "type": "u16",
-      "file": "examples/type-mismatch.plek",
-      "line": 3,
-      "column": 9
-    }
-  ]
+  "received": "u16"
 }

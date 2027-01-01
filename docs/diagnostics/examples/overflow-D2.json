@@ -1,38 +1,10 @@
 {
-  "code": "E0201",
-  "error": "INTEGER_OVERFLOW",
-  "file": "examples/overflow.plek",
+  "file": "<stdin>",
   "line": 4,
   "column": 19,
-  "message": "Value 260 is outside the range of u8.",
-  "suggestion": "Widen the operands before addition or use wrapping_add or saturating_add.",
-  "sources": [
-    {
-      "operand": 0,
-      "name": "a",
-      "type": "u8",
-      "file": "examples/overflow.plek",
-      "line": 2,
-      "column": 9
-    },
-    {
-      "operand": 1,
-      "name": "b",
-      "type": "u8",
-      "file": "examples/overflow.plek",
-      "line": 3,
-      "column": 9
-    }
-  ],
-  "target": "u8",
-  "operator": "+",
-  "operands": [
-    250,
-    10
-  ],
-  "min": 0,
-  "max": 255,
-  "write_blocked": true,
-  "result": 260,
-  "required_bits": 9
+  "end_line": 4,
+  "end_column": 20,
+  "code": "E0201",
+  "error": "INTEGER_OVERFLOW",
+  "message": "integer outside the target range"
 }

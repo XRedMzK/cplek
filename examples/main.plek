@@ -1,8 +1,17 @@
 #import from [standard] *
 
+fn sum(input: view i32) -> i32 {
+    let total = 0
+    for i in 0..len(input) {
+        total += input[i]
+    }
+    return total
+}
+
 fn main() {
-    let a: @int = 10
-    let b: @float = 3.14
-    let c: @float = a + b
-    print(c)
+    let values: i32[3] = 0
+    values[0] = 10
+    values[1] = 12
+    values[2] = 20
+    print(sum(values))
 }

@@ -28,19 +28,17 @@ The type matters. Signed division truncates toward zero, so `-9 / 8` gives `-1`.
 
 For other constant divisors, the compiler may multiply by a precomputed value, shift and apply a correction if needed. For a 16-bit unsigned value, inverting the bits and subtracting the value from `0xFFFF` both produce its complement. Neither operation implements general division. Bitwise operations, SIMD and target-specific instructions are candidates whenever they preserve the required behavior.
 
-## Inspect the current compiler
-
-After building `plekc`, run these commands from the repository root.
+## Inspect the implementation
 
 ```sh
-mkdir -p build
-./plekc run examples/divide-by-eight.plek
-./plekc check examples/divide-by-eight.plek --diagnostics=D2 --format=json
-./plekc build examples/divide-by-eight.plek --emit=c -o build/divide-by-eight.c
-./plekc build examples/divide-by-eight.plek --emit=llvm -o build/divide-by-eight.ll
+set -e
+make
+./plekc < examples/divide-by-eight.plek > build/divide
+chmod +x build/divide
+./build/divide
 ```
 
-The inputs `7`, `8` and `9` print `0`, `1` and `1` on separate lines. D2 resolves `/` as `u32`. The generated C calls `p_math` with `'/'`. With Clang 21 on Linux x86-64, the LLVM IR for this loop contained `lshr i32` with a shift count of `3`. Other builds may choose different instructions or compute a constant result in advance. The test checks the observable results.
+For inputs `7`, `8` and `9`, the program prints `0`, `1` and `1`. These values test division semantics. Replacing division with a shift remains a proposed optimization.
 
 ## Proposed user-defined rules
 
@@ -56,4 +54,4 @@ optimization unsigned_division {
 
 The compiler should apply a rule only after verifying equivalence or checking a sufficient correctness argument for its full domain. Preserve the result and type, evaluation order and count, side effects, arithmetic failures and [function contracts](contracts.md). If the evidence is insufficient, keep the original operation.
 
-An inspection report should identify the source location, rule, matched types and conditions, original operation, replacement and justification. Today D2 and the emitted C and LLVM IR expose individual stages. A report connecting those stages is a design goal.
+A future `plekc explain` report should give the source range, original operation, rule, conditions, replacement and justification.

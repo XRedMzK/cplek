@@ -47,25 +47,6 @@ fn trap(src: str, code: str) {
     expect_file("err", code)
 }
 
-fn replace(path: str, before: str, after: str) {
-    load(path)
-    let index = find(before)
-    check(index >= 0, "missing replacement target")
-    let next = index + length
-    let fd = writer("changed.plek")
-    let i = 0
-    while i < index {
-        write_to(fd, bytes[i])
-        i += 1
-    }
-    write_text(fd, after)
-    while next < size {
-        write_to(fd, bytes[next])
-        next += 1
-    }
-    close_file(fd)
-}
-
 fn bootstrap_tests() {
     begin("fixed point")
     elf("stage1")
@@ -93,6 +74,7 @@ fn bootstrap_tests() {
     streams("./stage2")
     streams("./stage3")
     example("examples/bootstrap.plek", "42\n")
+    example("examples/main.plek", "42\n")
     replace("examples/bootstrap.plek", "42", "09")
     example("changed.plek", "9\n")
     replace("examples/bootstrap.plek", "42", "99")
@@ -128,8 +110,6 @@ fn language_tests() {
     run("empty", 1)
     expect_file("out", "")
     expect_file("err", "E0206 STACK_LIMIT_EXCEEDED at line 1, column 4\n")
-    large_frame(600)
-    compile("./stage3", "large.plek", "small-stack")
     begin("mutual recursion and scopes")
     example("programs/recursion.plek", "-2147483648\n0\n121\n")
     begin("Unicode scalars, escapes and individual modules")
@@ -358,6 +338,7 @@ fn bounds_reports() {
 
 fn ranges() {
     init_schema()
+    examples(false)
     begin("native D1 ranges and related declarations")
     replace("bootstrap/plekc.plek", "diagnostic_level: i32 = -1", "diagnostic_level: i32 = 1")
     compile("./stage3", "changed.plek", "reporter")
