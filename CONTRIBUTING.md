@@ -24,14 +24,14 @@ For an [optimization](docs/optimization.md), show the original expression and it
    git diff --check
    ```
 
-   The tests need Python 3 and Clang on your PATH. Install `python3-jsonschema` with Draft 2020-12 support to include the schema checks that run in CI. For compiler changes, add a small regression case in [tests/test_plekc.py](tests/test_plekc.py). Assert stable error identifiers, locations and structured fields where possible. For diagnostic changes, [refresh and review the examples](docs/diagnostics/README.md#maintaining-the-examples). If you cannot run a check locally, say which one in the pull request. CI also runs for documentation changes.
+   Both [test suites](tests/README.md) are C Plek programs compiled by the standalone compiler. Full integration tests require Clang on your PATH. Add a small regression case to the matching suite and assert stable identifiers, locations and structured fields where possible. For diagnostic changes, [refresh and review the examples](docs/diagnostics/README.md#maintaining-the-examples). If you cannot run a check locally, say which one in the pull request. CI also runs for documentation changes.
 
    For changes to the bootstrap subset, run `make bootstrap` on Linux x86-64. The [bootstrap guide](docs/bootstrap.md) lists the available constructs and explains how to start with an existing seed. Keep [the standalone compiler](bootstrap/plekc.plek) within that subset. Add an independent program or a rejection case to [the bootstrap tests](tests/native.plek).
 
 3. Stage the files you changed, commit and push. For example, a test-only fix might use these commands.
 
    ```sh
-   git add tests/test_plekc.py
+   git add tests/compiler.plek
    git commit -m "Cover source locations after Unicode literals"
    git push -u origin HEAD
    ```

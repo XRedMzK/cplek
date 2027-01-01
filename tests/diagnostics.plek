@@ -1,0 +1,205 @@
+// Mutate a copy of one node in the parsed report, then restore its fields.
+// This exercises the schema independently of the compiler's positive output.
+fn synthetic(kind: i32, text: str) -> i32 {
+    let v = node(kind)
+    encode(text)
+    let i = 0
+    while i < length {
+        append_byte(encoded[i])
+        i += 1
+    }
+    count[v] = length
+    return v
+}
+
+fn missing(name: str) {
+    let id = field(report, name)
+    check(id != 0, name)
+    let old = key[id]
+    key[id] = 0
+    check(validates(schema, report) == false, name)
+    key[id] = old
+}
+
+fn mutate(rule: i32, id: i32, replacement: i32, accepted: bool) {
+    check(id != 0, "missing mutation target")
+    let old_kind = tag[id]
+    let old_start = jstart[id]
+    let old_count = count[id]
+    let old_head = head[id]
+    tag[id] = tag[replacement]
+    jstart[id] = jstart[replacement]
+    count[id] = count[replacement]
+    head[id] = head[replacement]
+    check(validates(rule, report) == accepted, "unexpected validation result for modified report")
+    tag[id] = old_kind
+    jstart[id] = old_start
+    count[id] = old_count
+    head[id] = old_head
+}
+
+fn extension(rule: i32, id: i32) {
+    let extra = synthetic(3, "true")
+    key[extra] = synthetic(1, "future_field")
+    link[extra] = head[id]
+    head[id] = extra
+    count[id] = count[id] + 1
+    check(validates(rule, report), "future keys must be accepted")
+    head[id] = link[extra]
+    count[id] = count[id] - 1
+}
+
+fn malformed(rule: i32, level: str) {
+    extension(rule, report)
+    missing("code")
+    missing("error")
+    missing("file")
+    missing("line")
+    missing("column")
+    mutate(schema, field(report, "column"), synthetic(2, "0"), false)
+    mutate(schema, field(report, "code"), synthetic(1, "X0102"), false)
+    mutate(schema, field(report, "error"), synthetic(1, "lowercase"), false)
+    if str_len(level) != 2 { fail("unexpected diagnostic level") }
+    if code_at(level, 1) != 48 {
+        mutate(rule, field(report, "message"), synthetic(1, "Translated message"), true)
+        check(validates(level_rule("D0"), report) == false, "D0 rejects D1 and D2")
+        if scalar_is(field(report, "code"), "E0102") { missing("received") }
+    }
+    if code_at(level, 1) == 50 {
+        check(validates(level_rule("D1"), report) == false, "D1 rejects detailed reports")
+        let first = head[field(report, "sources")]
+        extension(schema, first)
+        mutate(schema, field(first, "line"), synthetic(2, "0"), false)
+        if scalar_is(field(report, "code"), "E0201") {
+            operands("250", "10")
+            expect("result", "260")
+            expect("max", "255")
+            expect("required_bits", "9")
+            expect("write_blocked", "true")
+            expect_field(first, "name", "a")
+            expect_field(first, "line", "2")
+            expect_field(link[first], "name", "b")
+            expect_field(link[first], "line", "3")
+        }
+    }
+}
+
+fn newline(fd: i32, depth: i32) {
+    write_to(fd, 10)
+    let i = 0
+    while i < depth {
+        write_text(fd, "  ")
+        i += 1
+    }
+}
+
+// Re-indent the validated, compact compiler output without rewriting
+// strings, escapes or wide integers.
+fn refresh(path: str) {
+    let fd = writer(path)
+    let quoted = false
+    let depth = 0
+    let i = 0
+    while i < size {
+        let c = bytes[i]
+        if quoted {
+            write_to(fd, c)
+            if c == 34 { quoted = false }
+            if c == 92 {
+                i += 1
+                write_to(fd, bytes[i])
+            }
+        } else {
+            if c == 34 { quoted = true }
+            if c == 125 { depth -= 1 }
+            if c == 93 { depth -= 1 }
+            if c == 125 { newline(fd, depth) }
+            if c == 93 { newline(fd, depth) }
+            if c > 32 { write_to(fd, c) }
+            if c == 58 { write_to(fd, 32) }
+            if c == 123 { depth += 1 }
+            if c == 91 { depth += 1 }
+            if c == 123 { newline(fd, depth) }
+            if c == 91 { newline(fd, depth) }
+            if c == 44 { newline(fd, depth) }
+        }
+        i += 1
+    }
+    write_to(fd, 10)
+    close_file(fd)
+}
+
+fn documented(path: str, level: str, code: str, expected: str, update: bool) {
+    begin(expected)
+    diagnostic("check", path, level, "")
+    expect("code", code)
+    if update { refresh(expected) }
+    check(equal_json(report, parse_file(expected)), expected)
+    malformed(level_rule(level), level)
+}
+
+fn examples(update: bool) {
+    let mismatch = "examples/type-mismatch.plek"
+    let sum = "examples/overflow.plek"
+    documented(mismatch, "D0", "E0102", "docs/diagnostics/examples/type-mismatch-D0.json", update)
+    documented(mismatch, "D1", "E0102", "docs/diagnostics/examples/type-mismatch-D1.json", update)
+    documented(mismatch, "D2", "E0102", "docs/diagnostics/examples/type-mismatch-D2.json", update)
+    documented(sum, "D0", "E0201", "docs/diagnostics/examples/overflow-D0.json", update)
+    documented(sum, "D1", "E0201", "docs/diagnostics/examples/overflow-D1.json", update)
+    documented(sum, "D2", "E0201", "docs/diagnostics/examples/overflow-D2.json", update)
+}
+
+fn contract_location(level: str, code: str, name: str) {
+    diagnostic("check", program_path, level, "")
+    expect("code", code)
+    let rule = level_rule(level)
+    if code_at(level, 1) != 48 {
+        mutate(rule, field(report, "contract"), synthetic(1, ""), false)
+    }
+    if code_at(level, 1) == 50 {
+        mutate(rule, field(report, name), node(5), false)
+        let id = field(report, name)
+        let old = key[id]
+        key[id] = 0
+        check(validates(rule, report) == false, "missing related location")
+        key[id] = old
+    }
+}
+
+fn contract_levels(text: str, code: str, name: str) {
+    source(text)
+    contract_location("D0", code, name)
+    contract_location("D1", code, name)
+    contract_location("D2", code, name)
+}
+
+fn math_report(stmt: str, code: str, op: str) {
+    let fd = writer(program_path)
+    write_text(fd, "fn f(n: i32) { ")
+    write_text(fd, stmt)
+    write_text(fd, " }\nfn main() {}\n")
+    close_file(fd)
+    diagnostic("check", program_path, "D2", "")
+    expect("code", code)
+    if str_len(op) == 0 {
+        check(field(report, "operator") == 0, "unexpected arithmetic details")
+    } else {
+        expect("operator", op)
+        mutate(schema, field(report, "operands"), node(4), false)
+        mutate(schema, field(report, "write_blocked"), synthetic(3, "false"), false)
+    }
+}
+
+fn diagnostic_tests() {
+    examples(false)
+    begin("contract schema and related locations")
+    contract_levels("#import from <st-bool> *\nfn f(n: i32) -> i32 requires n > 0 { return 0 }\nfn main() { let x = f(0) }\n", "E0401", "call")
+    contract_levels("#import from <st-bool> *\nfn f(n: i32) -> i32 ensures result > 0 { return 0 }\nfn main() { let x = f(0) }\n", "E0402", "return_site")
+    begin("arithmetic schema, exact integers and absent details")
+    math_report("let x: u128 = 340282366920938463463374607431768211455 * 340282366920938463463374607431768211455", "E0201", "*")
+    expect("result", "115792089237316195423570985008687907852589419931798687112530834793049593217025")
+    math_report("let x: u8 = 256", "E0201", "=")
+    math_report("let x = 1 / 0", "E0202", "/")
+    math_report("let x = n % 0", "E0202", "")
+    math_report("let x = 999999999999999999999999999999999999999999999999999999999999", "E0201", "")
+}

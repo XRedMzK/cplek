@@ -1,0 +1,291 @@
+// Evaluate the vocabulary used by docs/diagnostics/error.schema.json.
+// Unknown keywords, references and patterns fail the suite. This intentionally
+// does not try to validate arbitrary third-party JSON Schema documents.
+fn definition(ref: i32) -> i32 {
+    if tag[ref] != 1 { fail("non-string JSON Schema reference") }
+    let names = field(schema, "$defs")
+    let v = head[names]
+    encode("#/$defs/")
+    let i = 0
+    while i < length {
+        if pool[jstart[ref] + i] != encoded[i] { fail("external schema reference") }
+        i += 1
+    }
+    while v != 0 {
+        let k = key[v]
+        if count[k] + length == count[ref] {
+            i = 0
+            let same = true
+            while i < count[k] {
+                if pool[jstart[k] + i] != pool[jstart[ref] + length + i] { same = false }
+                i += 1
+            }
+            if same { return v }
+        }
+        v = link[v]
+    }
+    fail("unknown schema reference")
+    return 0
+}
+
+fn json_type(type_name: i32) -> i32 {
+    if scalar_is(type_name, "string") { return 1 }
+    if scalar_is(type_name, "integer") { return 2 }
+    if scalar_is(type_name, "array") { return 4 }
+    if scalar_is(type_name, "object") { return 5 }
+    fail("unknown type in error schema")
+    return 0
+}
+
+fn known_pattern(pattern: i32) -> i32 {
+    if scalar_is(pattern, "^E[0-9]{4}$") { return 1 }
+    if scalar_is(pattern, "^[A-Z][A-Z0-9_]*$") { return 2 }
+    fail("unsupported schema pattern")
+    return 0
+}
+
+fn pattern_matches(pattern: i32, id: i32) -> bool {
+    if count[id] == 0 { return false }
+    let i = 0
+    if known_pattern(pattern) == 1 {
+        if count[id] != 5 { return false }
+        if pool[jstart[id]] != 69 { return false }
+        i = 1
+        while i < 5 {
+            if decimal_digit(pool[jstart[id] + i]) == false { return false }
+            i += 1
+        }
+        return true
+    }
+    while i < count[id] {
+        let c = pool[jstart[id] + i]
+        let valid = false
+        if c >= 65 {
+            if c <= 90 { valid = true }
+        }
+        if i > 0 {
+            if decimal_digit(c) { valid = true }
+            if c == 95 { valid = true }
+        }
+        if valid == false { return false }
+        i += 1
+    }
+    return true
+}
+
+fn required(keys: i32, id: i32) -> bool {
+    let v = head[keys]
+    while v != 0 {
+        if member(id, v) == 0 { return false }
+        v = link[v]
+    }
+    return true
+}
+
+fn choice(rule: i32, id: i32, keyword: str) -> bool {
+    let v = head[field(rule, keyword)]
+    while v != 0 {
+        if validates(v, id) { return true }
+        v = link[v]
+    }
+    return false
+}
+
+fn validates(rule: i32, id: i32) -> bool {
+    if rule == 0 { return true }
+    if tag[rule] == 3 { return scalar_is(rule, "true") }
+    let v = field(rule, "$ref")
+    if v != 0 {
+        if validates(definition(v), id) == false { return false }
+    }
+    v = field(rule, "type")
+    if v != 0 {
+        if tag[id] != json_type(v) { return false }
+    }
+    if field(rule, "anyOf") != 0 {
+        if choice(rule, id, "anyOf") == false { return false }
+    }
+    v = head[field(rule, "allOf")]
+    while v != 0 {
+        if validates(v, id) == false { return false }
+        v = link[v]
+    }
+    v = field(rule, "if")
+    if v != 0 {
+        if validates(v, id) {
+            if validates(field(rule, "then"), id) == false { return false }
+        } else {
+            if validates(field(rule, "else"), id) == false { return false }
+        }
+    }
+    v = field(rule, "enum")
+    if v != 0 {
+        let accepted = false
+        v = head[v]
+        while v != 0 {
+            if equal_json(v, id) { accepted = true }
+            v = link[v]
+        }
+        if accepted == false { return false }
+    }
+    v = field(rule, "const")
+    if v != 0 {
+        if equal_json(v, id) == false { return false }
+    }
+    if tag[id] == 5 {
+        if required(field(rule, "required"), id) == false { return false }
+        v = head[field(rule, "dependentRequired")]
+        while v != 0 {
+            if member(id, key[v]) != 0 {
+                if required(v, id) == false { return false }
+            }
+            v = link[v]
+        }
+        let props = field(rule, "properties")
+        v = head[id]
+        while v != 0 {
+            let child_rule = member(props, key[v])
+            if validates(child_rule, v) == false { return false }
+            v = link[v]
+        }
+    }
+    if tag[id] == 4 {
+        v = field(rule, "minItems")
+        if v != 0 {
+            if count[id] < numeric(v) { return false }
+        }
+        v = field(rule, "maxItems")
+        if v != 0 {
+            if count[id] > numeric(v) { return false }
+        }
+        let items = field(rule, "items")
+        v = head[id]
+        while v != 0 {
+            if validates(items, v) == false { return false }
+            v = link[v]
+        }
+    }
+    if tag[id] == 1 {
+        v = field(rule, "minLength")
+        if v != 0 {
+            if count[id] < numeric(v) { return false }
+        }
+        v = field(rule, "pattern")
+        if v != 0 {
+            if pattern_matches(v, id) == false { return false }
+        }
+    }
+    if tag[id] == 2 {
+        if field(rule, "minimum") != 0 {
+            if pool[jstart[id]] == 45 { return false }
+            if scalar_is(id, "0") { return false }
+        }
+    }
+    return true
+}
+
+fn inspect_rule(rule: i32) {
+    if tag[rule] == 3 { return }
+    if tag[rule] != 5 { fail("schema must be an object or boolean") }
+    let v = head[rule]
+    while v != 0 {
+        inspect_keyword(v)
+        v = link[v]
+    }
+}
+
+fn inspect_keyword(v: i32) {
+    let name = key[v]
+    if scalar_is(name, "$schema") { return }
+    if scalar_is(name, "description") { return }
+    if scalar_is(name, "title") { return }
+    if scalar_is(name, "const") { return }
+    if scalar_is(name, "enum") {
+        check(tag[v] == 4, "enum array")
+        return
+    }
+    if scalar_is(name, "type") {
+        let type_id = json_type(v)
+        return
+    }
+    if scalar_is(name, "$ref") {
+        let resolved = definition(v)
+        return
+    }
+    if scalar_is(name, "pattern") {
+        let pattern = known_pattern(v)
+        return
+    }
+    if scalar_is(name, "minimum") {
+        check(numeric(v) == 1, "unsupported minimum")
+        return
+    }
+    if scalar_is(name, "minLength") {
+        check(numeric(v) == 1, "unsupported minimum length")
+        return
+    }
+    if scalar_is(name, "minItems") {
+        let n = numeric(v)
+        return
+    }
+    if scalar_is(name, "maxItems") {
+        let n = numeric(v)
+        return
+    }
+    if scalar_is(name, "required") {
+        check(tag[v] == 4, "required array")
+        return
+    }
+    if scalar_is(name, "dependentRequired") {
+        check(tag[v] == 5, "dependentRequired object")
+        return
+    }
+    if scalar_is(name, "items") {
+        inspect_rule(v)
+        return
+    }
+    if scalar_is(name, "if") {
+        inspect_rule(v)
+        return
+    }
+    if scalar_is(name, "then") {
+        inspect_rule(v)
+        return
+    }
+    if scalar_is(name, "else") {
+        inspect_rule(v)
+        return
+    }
+    let kind = 0
+    if scalar_is(name, "anyOf") { kind = 4 }
+    if scalar_is(name, "allOf") { kind = 4 }
+    if scalar_is(name, "properties") { kind = 5 }
+    if scalar_is(name, "$defs") { kind = 5 }
+    if kind == 0 { fail("unknown JSON Schema keyword") }
+    check(tag[v] == kind, "invalid schema container")
+    let sub = head[v]
+    while sub != 0 {
+        inspect_rule(sub)
+        sub = link[sub]
+    }
+}
+
+fn init_schema() {
+    begin("load and check the diagnostic schema vocabulary")
+    schema = parse_file("docs/diagnostics/error.schema.json")
+    inspect_rule(schema)
+    saved_nodes = nodes
+    saved_bytes = used
+}
+
+fn level_rule(level: str) -> i32 {
+    let rule = field(field(schema, "$defs"), level)
+    if rule == 0 { fail("unknown diagnostic level") }
+    return rule
+}
+
+fn check_report(level: str) {
+    read_report("err")
+    check(validates(schema, report), "diagnostic schema")
+    check(validates(level_rule(level), report), level)
+}

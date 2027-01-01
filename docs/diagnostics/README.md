@@ -42,13 +42,12 @@ The current compiler reports a single position. The [source range proposal](sour
 
 ## Maintaining the examples
 
-`make test` runs the compiler on both inputs at all three levels and compares the parsed reports with the six files above. With Python's `jsonschema` package and Draft 2020-12 support it also checks the schema itself, validates the examples and tests malformed reports. CI runs both checks.
+`make test` runs the compiler on both inputs at all three levels and compares the parsed reports with the six files above. The [C Plek validator](../../tests/schema.plek) evaluates the keywords and patterns used by this project's schema. It validates reports at the requested level, including nested locations and exact integer values. [Negative cases](../../tests/diagnostics.plek) remove required fields, change types and values, and check extension fields. The validator rejects unknown schema keywords and patterns. Its scope is the diagnostic schema. It does not implement the complete Draft 2020-12 meta-schema.
 
 After an intentional change to the output, regenerate the examples from the repository root and review the diff.
 
 ```sh
-make
-python3 tests/test_diagnostics.py --update
+make update-diagnostics
 git diff -- docs/diagnostics/examples
 make test
 ```

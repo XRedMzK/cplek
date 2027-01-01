@@ -4,14 +4,30 @@ WARN = -Wall -Wextra -Wshadow -Wstrict-prototypes -Wformat=2
 SOURCES = src/main.c src/common.c src/lexer.c src/parser.c src/check.c src/contracts.c src/emit.c src/native.c
 HEADERS = src/plekc.h src/runtime.h lib/standard.plek lib/st-numeric.plek
 
-.PHONY: all test test-native bootstrap clean
+.PHONY: all test test-native test-full update-diagnostics bootstrap clean
 all: plekc
 
 plekc: $(SOURCES) $(HEADERS)
 	$(CC) -std=c23 -D_POSIX_C_SOURCE=200809L $(WARN) $(CFLAGS) $(SOURCES) $(LDFLAGS) -o $@
 
-test: plekc test-native
-	python3 -m unittest discover -s tests -v
+test: test-native test-full
+
+FULL_SUITE = tests/support.plek tests/json.plek tests/schema.plek tests/compiler.plek \
+             tests/arithmetic.plek tests/contracts.plek tests/backend.plek tests/diagnostics.plek
+
+test-full update-diagnostics: plekc bootstrap
+	cat $(FULL_SUITE) $(if $(filter test-full,$@),tests/all.plek,tests/update.plek) > build/$@.plek
+	PATH=/nonexistent ./build/plekc-native < build/$@.plek > build/$@.tmp
+	chmod +x build/$@.tmp
+	mv build/$@.tmp build/$@
+	@set -eu; work=$$(mktemp -d build/full.XXXXXXXX); \
+	trap 'rm -rf -- "$$work"' EXIT; \
+	cp -R docs examples tests/programs "$$work/"; \
+	cp plekc "$$work/plekc"; \
+	(cd "$$work" && timeout 180 ../$@); \
+	if [ "$@" = update-diagnostics ]; then \
+	    cp "$$work"/docs/diagnostics/examples/*.json docs/diagnostics/examples/; \
+	fi
 
 # Concatenate test helpers and the selected entry point. Assertions and
 # subprocess management run in the compiled C Plek executable.
@@ -49,5 +65,7 @@ endif
 	cp build/stage3 build/plekc-native
 
 clean:
+	$(RM) build/test-full build/test-full.plek build/test-full.tmp
+	$(RM) build/update-diagnostics build/update-diagnostics.plek build/update-diagnostics.tmp
 	$(RM) plekc build/test-native build/test-native.plek build/test-native.tmp
 	$(RM) build/stage[123] build/stage[123].tmp build/plekc-native
