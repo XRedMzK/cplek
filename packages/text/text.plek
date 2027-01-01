@@ -1,0 +1,909 @@
+#import from [standard] *
+
+// Byte-slice text library over an append-only arena.
+// A handle is an integer >= 1 naming an immutable byte span in txt_data.
+// Handles stay valid and unchanged until txt_reset(). A failed call returns
+// -1 (or false / 0 as documented), sets txt_last_error and preserves all
+// previously returned handles.
+
+var txt_data: i32[262144] = 0
+var txt_hstart: i32[16385] = 0
+var txt_hlen: i32[16385] = 0
+var txt_used: i32 = 0
+var txt_count: i32 = 0
+var txt_mark: i32 = 0
+var txt_last_error: i32 = 0
+
+fn txt_valid(h: i32) -> bool {
+    if h < 1 { return false }
+    if h > txt_count { return false }
+    return true
+}
+
+fn txt_reset() {
+    txt_used = 0
+    txt_count = 0
+    txt_mark = 0
+    txt_last_error = 0
+}
+
+fn txt_handle_at(start: i32, length: i32) -> i32 {
+    if txt_count >= 16384 {
+        txt_last_error = 3
+        return -1
+    }
+    txt_count += 1
+    txt_hstart[txt_count] = start
+    txt_hlen[txt_count] = length
+    return txt_count
+}
+
+fn txt_room(bytes: i32) -> bool {
+    if bytes < 0 { return false }
+    if txt_used > 262144 - bytes { return false }
+    return true
+}
+
+fn txt_from_str(text: str) -> i32 {
+    txt_last_error = 0
+    let need = 0
+    let i = 0
+    while i < str_len(text) {
+        let c = code_at(text, i)
+        if c < 128 {
+            need += 1
+        } else {
+            if c < 2048 {
+                need += 2
+            } else {
+                if c < 65536 {
+                    need += 3
+                } else {
+                    need += 4
+                }
+            }
+        }
+        i += 1
+    }
+    if txt_room(need) == false {
+        txt_last_error = 2
+        return -1
+    }
+    if txt_count >= 16384 {
+        txt_last_error = 3
+        return -1
+    }
+    let start = txt_used
+    i = 0
+    while i < str_len(text) {
+        let c = code_at(text, i)
+        if c < 128 {
+            txt_data[txt_used] = c
+            txt_used += 1
+        } else {
+            if c < 2048 {
+                txt_data[txt_used] = 192 + c / 64
+                txt_used += 1
+                txt_data[txt_used] = 128 + c % 64
+                txt_used += 1
+            } else {
+                if c < 65536 {
+                    txt_data[txt_used] = 224 + c / 4096
+                    txt_used += 1
+                    txt_data[txt_used] = 128 + c / 64 % 64
+                    txt_used += 1
+                    txt_data[txt_used] = 128 + c % 64
+                    txt_used += 1
+                } else {
+                    txt_data[txt_used] = 240 + c / 262144
+                    txt_used += 1
+                    txt_data[txt_used] = 128 + c / 4096 % 64
+                    txt_used += 1
+                    txt_data[txt_used] = 128 + c / 64 % 64
+                    txt_used += 1
+                    txt_data[txt_used] = 128 + c % 64
+                    txt_used += 1
+                }
+            }
+        }
+        i += 1
+    }
+    return txt_handle_at(start, need)
+}
+
+fn txt_begin_bytes() {
+    txt_mark = txt_used
+    txt_last_error = 0
+}
+
+fn txt_push_byte(b: i32) -> bool {
+    if b < 0 {
+        txt_last_error = 6
+        return false
+    }
+    if b > 255 {
+        txt_last_error = 6
+        return false
+    }
+    if txt_room(1) == false {
+        txt_last_error = 2
+        return false
+    }
+    txt_data[txt_used] = b
+    txt_used += 1
+    txt_last_error = 0
+    return true
+}
+
+fn txt_take_bytes() -> i32 {
+    txt_last_error = 0
+    let h = txt_handle_at(txt_mark, txt_used - txt_mark)
+    if h >= 1 { txt_mark = txt_used }
+    return h
+}
+
+fn txt_len(h: i32) -> i32 {
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    return txt_hlen[h]
+}
+
+fn txt_byte(h: i32, index: i32) -> i32 {
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    if index < 0 {
+        txt_last_error = 6
+        return -1
+    }
+    if index >= txt_hlen[h] {
+        txt_last_error = 6
+        return -1
+    }
+    return txt_data[txt_hstart[h] + index]
+}
+
+fn txt_eq(a: i32, b: i32) -> bool {
+    if txt_valid(a) == false { return false }
+    if txt_valid(b) == false { return false }
+    if txt_hlen[a] != txt_hlen[b] { return false }
+    let i = 0
+    let off_a = txt_hstart[a]
+    let off_b = txt_hstart[b]
+    while i < txt_hlen[a] {
+        if txt_data[off_a + i] != txt_data[off_b + i] { return false }
+        i += 1
+    }
+    return true
+}
+
+// Compare byte at position p against b; return next position or -1.
+fn txt_cmp_byte(h: i32, p: i32, b: i32) -> i32 {
+    let end = txt_hstart[h] + txt_hlen[h]
+    if p < end {
+        if txt_data[p] == b { return p + 1 }
+    }
+    return -1
+}
+
+fn txt_eq_str(h: i32, text: str) -> bool {
+    if txt_valid(h) == false { return false }
+    let p = txt_hstart[h]
+    let i = 0
+    while i < str_len(text) {
+        let c = code_at(text, i)
+        if c < 128 {
+            p = txt_cmp_byte(h, p, c)
+        } else {
+            if c < 2048 {
+                p = txt_cmp_byte(h, p, 192 + c / 64)
+                if p >= 0 { p = txt_cmp_byte(h, p, 128 + c % 64) }
+            } else {
+                if c < 65536 {
+                    p = txt_cmp_byte(h, p, 224 + c / 4096)
+                    if p >= 0 { p = txt_cmp_byte(h, p, 128 + c / 64 % 64) }
+                    if p >= 0 { p = txt_cmp_byte(h, p, 128 + c % 64) }
+                } else {
+                    p = txt_cmp_byte(h, p, 240 + c / 262144)
+                    if p >= 0 { p = txt_cmp_byte(h, p, 128 + c / 4096 % 64) }
+                    if p >= 0 { p = txt_cmp_byte(h, p, 128 + c / 64 % 64) }
+                    if p >= 0 { p = txt_cmp_byte(h, p, 128 + c % 64) }
+                }
+            }
+        }
+        if p < 0 { return false }
+        i += 1
+    }
+    if p != txt_hstart[h] + txt_hlen[h] { return false }
+    return true
+}
+
+fn txt_slice(h: i32, start: i32, length: i32) -> i32 {
+    txt_last_error = 0
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    if start < 0 {
+        txt_last_error = 6
+        return -1
+    }
+    if length < 0 {
+        txt_last_error = 6
+        return -1
+    }
+    if start > txt_hlen[h] {
+        txt_last_error = 6
+        return -1
+    }
+    if length > txt_hlen[h] - start {
+        txt_last_error = 6
+        return -1
+    }
+    return txt_handle_at(txt_hstart[h] + start, length)
+}
+
+fn txt_concat(a: i32, b: i32) -> i32 {
+    txt_last_error = 0
+    if txt_valid(a) == false {
+        txt_last_error = 1
+        return -1
+    }
+    if txt_valid(b) == false {
+        txt_last_error = 1
+        return -1
+    }
+    let la = txt_hlen[a]
+    let lb = txt_hlen[b]
+    if txt_room(la + lb) == false {
+        txt_last_error = 2
+        return -1
+    }
+    if txt_count >= 16384 {
+        txt_last_error = 3
+        return -1
+    }
+    let start = txt_used
+    let i = 0
+    while i < la {
+        txt_data[txt_used] = txt_data[txt_hstart[a] + i]
+        txt_used += 1
+        i += 1
+    }
+    i = 0
+    while i < lb {
+        txt_data[txt_used] = txt_data[txt_hstart[b] + i]
+        txt_used += 1
+        i += 1
+    }
+    return txt_handle_at(start, la + lb)
+}
+
+fn txt_space_ascii(c: i32) -> bool {
+    if c == 32 { return true }
+    if c == 9 { return true }
+    if c == 10 { return true }
+    return c == 13
+}
+
+fn txt_trim(h: i32) -> i32 {
+    txt_last_error = 0
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    let off = txt_hstart[h]
+    let lo = 0
+    let hi = txt_hlen[h]
+    let at_start = true
+    while at_start {
+        if lo < hi {
+            if txt_space_ascii(txt_data[off + lo]) {
+                lo += 1
+            } else {
+                at_start = false
+            }
+        } else {
+            at_start = false
+        }
+    }
+    let at_end = true
+    while at_end {
+        if hi > lo {
+            if txt_space_ascii(txt_data[off + hi - 1]) {
+                hi -= 1
+            } else {
+                at_end = false
+            }
+        } else {
+            at_end = false
+        }
+    }
+    return txt_handle_at(off + lo, hi - lo)
+}
+
+fn txt_find(h: i32, needle: i32) -> i32 {
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    if txt_valid(needle) == false {
+        txt_last_error = 1
+        return -1
+    }
+    let n = txt_hlen[h]
+    let m = txt_hlen[needle]
+    if m == 0 { return 0 }
+    if m > n { return -1 }
+    let off = txt_hstart[h]
+    let noff = txt_hstart[needle]
+    let i = 0
+    while i <= n - m {
+        let j = 0
+        let found = true
+        while j < m {
+            if txt_data[off + i + j] != txt_data[noff + j] {
+                found = false
+                j = m
+            } else {
+                j += 1
+            }
+        }
+        if found { return i }
+        i += 1
+    }
+    return -1
+}
+
+// Decode one strict RFC 3629 scalar starting at arena offset pos, bounded by
+// end. Returns the scalar value or -1 on invalid or incomplete UTF-8.
+fn txt_decode_byte(pos: i32, end: i32) -> i32 {
+    if pos >= end { return -1 }
+    let b0 = txt_data[pos]
+    if b0 < 128 { return b0 }
+    if b0 < 194 { return -1 }
+    if b0 < 224 {
+        if pos + 2 > end { return -1 }
+        let b1 = txt_data[pos + 1]
+        if b1 < 128 { return -1 }
+        if b1 > 191 { return -1 }
+        return (b0 - 192) * 64 + (b1 - 128)
+    }
+    if b0 < 240 {
+        if pos + 3 > end { return -1 }
+        let b1 = txt_data[pos + 1]
+        let b2 = txt_data[pos + 2]
+        if b2 < 128 { return -1 }
+        if b2 > 191 { return -1 }
+        if b0 == 224 {
+            if b1 < 160 { return -1 }
+            if b1 > 191 { return -1 }
+        } else {
+            if b0 == 237 {
+                if b1 < 128 { return -1 }
+                if b1 > 159 { return -1 }
+            } else {
+                if b1 < 128 { return -1 }
+                if b1 > 191 { return -1 }
+            }
+        }
+        return (b0 - 224) * 4096 + (b1 - 128) * 64 + (b2 - 128)
+    }
+    if b0 < 245 {
+        if pos + 4 > end { return -1 }
+        let b1 = txt_data[pos + 1]
+        let b2 = txt_data[pos + 2]
+        let b3 = txt_data[pos + 3]
+        if b2 < 128 { return -1 }
+        if b2 > 191 { return -1 }
+        if b3 < 128 { return -1 }
+        if b3 > 191 { return -1 }
+        if b0 == 240 {
+            if b1 < 144 { return -1 }
+            if b1 > 191 { return -1 }
+        } else {
+            if b0 == 244 {
+                if b1 < 128 { return -1 }
+                if b1 > 143 { return -1 }
+            } else {
+                if b1 < 128 { return -1 }
+                if b1 > 191 { return -1 }
+            }
+        }
+        return (b0 - 240) * 262144 + (b1 - 128) * 4096 + (b2 - 128) * 64 + (b3 - 128)
+    }
+    return -1
+}
+
+fn txt_utf8_width(pos: i32, end: i32, code: i32) -> i32 {
+    if code < 0 { return 0 }
+    if txt_data[pos] < 128 { return 1 }
+    if txt_data[pos] < 224 { return 2 }
+    if txt_data[pos] < 240 { return 3 }
+    return 4
+}
+
+fn txt_is_utf8(h: i32) -> bool {
+    if txt_valid(h) == false { return false }
+    let pos = txt_hstart[h]
+    let end = txt_hstart[h] + txt_hlen[h]
+    while pos < end {
+        let c = txt_decode_byte(pos, end)
+        if c < 0 { return false }
+        pos += txt_utf8_width(pos, end, c)
+    }
+    return true
+}
+
+fn txt_char_count(h: i32) -> i32 {
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    let pos = txt_hstart[h]
+    let end = txt_hstart[h] + txt_hlen[h]
+    let n = 0
+    while pos < end {
+        let c = txt_decode_byte(pos, end)
+        if c < 0 {
+            txt_last_error = 4
+            return -1
+        }
+        pos += txt_utf8_width(pos, end, c)
+        n += 1
+    }
+    return n
+}
+
+fn txt_char_at(h: i32, index: i32) -> i32 {
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    if index < 0 {
+        txt_last_error = 6
+        return -1
+    }
+    let pos = txt_hstart[h]
+    let end = txt_hstart[h] + txt_hlen[h]
+    let i = 0
+    while pos < end {
+        let c = txt_decode_byte(pos, end)
+        if c < 0 {
+            txt_last_error = 4
+            return -1
+        }
+        if i == index { return c }
+        pos += txt_utf8_width(pos, end, c)
+        i += 1
+    }
+    txt_last_error = 6
+    return -1
+}
+
+fn txt_from_code(code: i32) -> i32 {
+    txt_last_error = 0
+    if code < 0 {
+        txt_last_error = 4
+        return -1
+    }
+    if code > 1114111 {
+        txt_last_error = 4
+        return -1
+    }
+    if code >= 55296 {
+        if code <= 57343 {
+            txt_last_error = 4
+            return -1
+        }
+    }
+    let need = 1
+    if code >= 2048 { need = 3 }
+    if code >= 65536 { need = 4 }
+    if code >= 128 {
+        if code < 2048 { need = 2 }
+    }
+    if txt_room(need) == false {
+        txt_last_error = 2
+        return -1
+    }
+    if txt_count >= 16384 {
+        txt_last_error = 3
+        return -1
+    }
+    let start = txt_used
+    if need == 1 {
+        txt_data[txt_used] = code
+        txt_used += 1
+    } else {
+        if need == 2 {
+            txt_data[txt_used] = 192 + code / 64
+            txt_used += 1
+        } else {
+            if need == 3 {
+                txt_data[txt_used] = 224 + code / 4096
+                txt_used += 1
+            } else {
+                txt_data[txt_used] = 240 + code / 262144
+                txt_used += 1
+                txt_data[txt_used] = 128 + code / 4096 % 64
+                txt_used += 1
+            }
+            txt_data[txt_used] = 128 + code / 64 % 64
+            txt_used += 1
+        }
+        txt_data[txt_used] = 128 + code % 64
+        txt_used += 1
+    }
+    return txt_handle_at(start, need)
+}
+
+fn txt_digit_ascii(c: i32) -> bool {
+    if c < 48 { return false }
+    return c <= 57
+}
+
+fn txt_from_i32(n: i32) -> i32 {
+    txt_last_error = 0
+    if n == 0 { return txt_from_code(48) }
+    let neg = n < 0
+    let v = n
+    if neg == false { v = -n }
+    let digits = 0
+    let t = v
+    while t < 0 {
+        digits += 1
+        t = t / 10
+    }
+    let total = digits
+    if neg { total += 1 }
+    if txt_room(total) == false {
+        txt_last_error = 2
+        return -1
+    }
+    if txt_count >= 16384 {
+        txt_last_error = 3
+        return -1
+    }
+    let start = txt_used
+    let p = start + total - 1
+    while v < 0 {
+        let r = v % 10
+        txt_data[p] = 48 - r
+        p -= 1
+        v = v / 10
+    }
+    if neg { txt_data[p] = 45 }
+    txt_used += total
+    return txt_handle_at(start, total)
+}
+
+// Strict decimal integer in i32 range. Returns 0 and sets txt_last_error = 5
+// on empty, malformed or out-of-range input.
+fn txt_to_i32(h: i32) -> i32 {
+    txt_last_error = 0
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return 0
+    }
+    let n = txt_hlen[h]
+    let off = txt_hstart[h]
+    let neg = false
+    let i = 0
+    if n > 0 {
+        if txt_data[off] == 45 {
+            neg = true
+            i = 1
+        }
+    }
+    if i >= n {
+        txt_last_error = 5
+        return 0
+    }
+    let value = 0
+    while i < n {
+        let ch = txt_data[off + i]
+        if txt_digit_ascii(ch) == false {
+            txt_last_error = 5
+            return 0
+        }
+        let d = ch - 48
+        if value < -214748364 {
+            txt_last_error = 5
+            return 0
+        }
+        if value == -214748364 {
+            if d > 8 {
+                txt_last_error = 5
+                return 0
+            }
+            if d == 8 {
+                if neg == false {
+                    txt_last_error = 5
+                    return 0
+                }
+            }
+        }
+        value = value * 10 - d
+        i += 1
+    }
+    if neg { return value }
+    return -value
+}
+
+fn txt_hex_byte(n: i32) -> i32 {
+    if n < 10 { return 48 + n }
+    return 97 + n - 10
+}
+
+fn txt_to_hex(h: i32) -> i32 {
+    txt_last_error = 0
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    let n = txt_hlen[h]
+    if txt_room(2 * n) == false {
+        txt_last_error = 2
+        return -1
+    }
+    if txt_count >= 16384 {
+        txt_last_error = 3
+        return -1
+    }
+    let start = txt_used
+    let off = txt_hstart[h]
+    let i = 0
+    while i < n {
+        let b = txt_data[off + i]
+        txt_data[txt_used] = txt_hex_byte(b / 16)
+        txt_data[txt_used + 1] = txt_hex_byte(b % 16)
+        txt_used += 2
+        i += 1
+    }
+    return txt_handle_at(start, 2 * n)
+}
+
+fn txt_unhex(c: i32) -> i32 {
+    if c >= 48 {
+        if c <= 57 { return c - 48 }
+    }
+    if c >= 65 {
+        if c <= 70 { return c - 55 }
+    }
+    if c >= 97 {
+        if c <= 102 { return c - 87 }
+    }
+    return -1
+}
+
+fn txt_from_hex(h: i32) -> i32 {
+    txt_last_error = 0
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    let n = txt_hlen[h]
+    if n % 2 != 0 {
+        txt_last_error = 4
+        return -1
+    }
+    let off = txt_hstart[h]
+    let i = 0
+    while i < n {
+        if txt_unhex(txt_data[off + i]) < 0 {
+            txt_last_error = 4
+            return -1
+        }
+        i += 1
+    }
+    if txt_count >= 16384 {
+        txt_last_error = 3
+        return -1
+    }
+    let start = txt_used
+    i = 0
+    while i < n {
+        txt_data[txt_used] = txt_unhex(txt_data[off + i]) * 16 + txt_unhex(txt_data[off + i + 1])
+        txt_used += 1
+        i += 2
+    }
+    return txt_handle_at(start, n / 2)
+}
+
+fn txt_b64_char(v: i32) -> i32 {
+    if v < 26 { return 65 + v }
+    if v < 52 { return 97 + v - 26 }
+    if v < 62 { return 48 + v - 52 }
+    if v == 62 { return 43 }
+    return 47
+}
+
+fn txt_b64_value(c: i32) -> i32 {
+    if c >= 65 {
+        if c <= 90 { return c - 65 }
+    }
+    if c >= 97 {
+        if c <= 122 { return c - 97 + 26 }
+    }
+    if c >= 48 {
+        if c <= 57 { return c - 48 + 52 }
+    }
+    if c == 43 { return 62 }
+    if c == 47 { return 63 }
+    return -1
+}
+
+fn txt_to_base64(h: i32) -> i32 {
+    txt_last_error = 0
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    let n = txt_hlen[h]
+    let groups = (n + 2) / 3
+    let out = 4 * groups
+    if txt_room(out) == false {
+        txt_last_error = 2
+        return -1
+    }
+    if txt_count >= 16384 {
+        txt_last_error = 3
+        return -1
+    }
+    let start = txt_used
+    let off = txt_hstart[h]
+    let i = 0
+    while i < n {
+        let b0 = txt_data[off + i]
+        let have1 = false
+        let have2 = false
+        let b1 = 0
+        let b2 = 0
+        if i + 1 < n { have1 = true
+        b1 = txt_data[off + i + 1] }
+        if i + 2 < n { have2 = true
+        b2 = txt_data[off + i + 2] }
+        txt_data[txt_used] = txt_b64_char(b0 / 4)
+        txt_data[txt_used + 1] = txt_b64_char((b0 % 4) * 16 + b1 / 16)
+        if have1 { txt_data[txt_used + 2] = txt_b64_char((b1 % 16) * 4 + b2 / 64) } else { txt_data[txt_used + 2] = 61 }
+        if have2 { txt_data[txt_used + 3] = txt_b64_char(b2 % 64) } else { txt_data[txt_used + 3] = 61 }
+        txt_used += 4
+        i += 3
+    }
+    return txt_handle_at(start, out)
+}
+
+// Strict RFC 4648 Base64: exact groups of four, padding only in the final
+// group and zero unused trailing bits.
+fn txt_from_base64(h: i32) -> i32 {
+    txt_last_error = 0
+    if txt_valid(h) == false {
+        txt_last_error = 1
+        return -1
+    }
+    let n = txt_hlen[h]
+    if n % 4 != 0 {
+        txt_last_error = 4
+        return -1
+    }
+    let off = txt_hstart[h]
+    let pad = 0
+    if n > 0 {
+        if txt_data[off + n - 1] == 61 { pad = 1 }
+        if txt_data[off + n - 2] == 61 { pad = 2 }
+    }
+    let i = 0
+    while i < n {
+        let c = txt_data[off + i]
+        if i >= n - pad {
+            if c != 61 {
+                txt_last_error = 4
+                return -1
+            }
+        } else {
+            if txt_b64_value(c) < 0 {
+                txt_last_error = 4
+                return -1
+            }
+        }
+        i += 1
+    }
+    if n > 0 {
+        let last = off + n - 4
+        let v1 = txt_b64_value(txt_data[last + 1])
+        if pad == 2 {
+            if v1 < 0 {
+                txt_last_error = 4
+                return -1
+            }
+            if v1 % 16 != 0 {
+                txt_last_error = 4
+                return -1
+            }
+        }
+        if pad == 1 {
+            let v2 = txt_b64_value(txt_data[last + 2])
+            if v2 < 0 {
+                txt_last_error = 4
+                return -1
+            }
+            if v2 % 4 != 0 {
+                txt_last_error = 4
+                return -1
+            }
+        }
+    }
+    if txt_count >= 16384 {
+        txt_last_error = 3
+        return -1
+    }
+    let out = (n / 4) * 3 - pad
+    let start = txt_used
+    i = 0
+    while i < n {
+        let last_group = false
+        if i + 4 == n { last_group = true }
+        let a = txt_b64_value(txt_data[off + i])
+        let b = txt_b64_value(txt_data[off + i + 1])
+        let c = 0
+        let d = 0
+        if last_group == false {
+            c = txt_b64_value(txt_data[off + i + 2])
+            d = txt_b64_value(txt_data[off + i + 3])
+        } else {
+            if pad < 2 { c = txt_b64_value(txt_data[off + i + 2]) }
+            if pad == 0 { d = txt_b64_value(txt_data[off + i + 3]) }
+        }
+        let triple = (a * 64 + b) * 4096 + c * 64 + d
+        txt_data[txt_used] = (triple / 65536) % 256
+        txt_used += 1
+        let put2 = false
+        if pad < 2 { put2 = true }
+        if last_group == false { put2 = true }
+        if put2 {
+            txt_data[txt_used] = (triple / 256) % 256
+            txt_used += 1
+        }
+        let put3 = false
+        if pad == 0 { put3 = true }
+        if last_group == false { put3 = true }
+        if put3 {
+            txt_data[txt_used] = triple % 256
+            txt_used += 1
+        }
+        i += 4
+    }
+    return txt_handle_at(start, out)
+}
+
+fn txt_write(h: i32) {
+    if txt_valid(h) == false {
+        txt_last_error = 1
+    } else {
+        let i = 0
+        let off = txt_hstart[h]
+        let n = txt_hlen[h]
+        while i < n {
+            write_byte(txt_data[off + i])
+            i += 1
+        }
+    }
+}
+
+fn txt_write_err(h: i32) {
+    if txt_valid(h) == false {
+        txt_last_error = 1
+    } else {
+        let i = 0
+        let off = txt_hstart[h]
+        let n = txt_hlen[h]
+        while i < n {
+            write_error_byte(txt_data[off + i])
+            i += 1
+        }
+    }
+}
