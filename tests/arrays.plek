@@ -1,0 +1,122 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from <st-system> *
+#import from [support] *
+#import from [rejections] *
+#import from [schema] *
+#import from [json] *
+#import from [diagnostics] *
+
+private var guard1: i32 = 404
+private var small: i8[5] = -128
+private var medium: u16[5] = 0xfffe
+private var negative: i32[5] align(64) = -2147483648
+private var maximum: u64[5] = 18446744073709551615
+private var flags: bool[5] = true
+private var single: fp32[5] = -0.0
+private var double: fp64[5] = 1.25
+private var atomic counts: u8[5] = 42
+private var volatile samples: i16[5] = -41
+private var guard2: i32 = 405
+
+private fn globals() {
+    begin("global nonzero fills, element widths and alignment")
+    let base = &negative
+    check(is_aligned(base, 64), "aligned global")
+    for i in 0..5 {
+        check(small[i] == -128 && medium[i] == 65534, "packed scalar")
+        check(negative[i] == -2147483648 && maximum[i] == 18446744073709551615, "word and doubleword")
+        check(flags[i], "boolean fill")
+        check(fp_bits(single[i]) == 0x80000000 && double[i] == 1.25, "signed zero and normal")
+        check(atomic_load(&counts[i]) == 42 && samples[i] == -41, "qualified fill")
+    }
+    check(guard1 == 404 && guard2 == 405, "adjacent globals")
+}
+
+private var calls: i32 = 0
+private enum Color { Red, Blue }
+
+private fn next() -> i32 {
+    calls += 1
+    return calls
+}
+
+private fn color(n: i32) -> Color {
+    if n == 1 { return Color.Blue }
+    return Color.Red
+}
+
+private fn fills() {
+    begin("evaluate one typed initializer per declaration and preserve every element")
+    let bound = 10
+    for i in 0..256 {
+        let first = 41
+        let a: u8[7] = u8(i)
+        let b: i8[7] = i8(i - 128)
+        let c: i16[7] = i16(i * 257 - 32768)
+        let d: u16[7] = u16(i * 257)
+        let e: i32[7] align(64) = next() + 10
+        let f: u32[7] = u32(i) * 0x01010101
+        let g: i64[7] = -9223372036854775808 + i64(i)
+        let h: u64[7] = 0xffffffffffffffff - u64(i)
+        let x: fp32[7] = fp32_from_bits(0x7fc00000 + u32(i))
+        let y: fp64[7] = fp64_from_bits(0x8000000000000000 + u64(i))
+        let z: bool[7] = i < 128
+        let colors: Color[7] = color(i)
+        let last = 43
+        check(calls == i + 1, "one evaluation on each loop entry")
+        let base = &e
+        check(is_aligned(base, 64), "aligned local")
+        for j in 0..7 {
+            check(i32(a[j]) == i && i32(b[j]) == i - 128, "byte fill")
+            check(i32(c[j]) == i * 257 - 32768 && i32(d[j]) == i * 257, "halfword fill")
+            check(e[j] == i + 11 && f[j] == u32(i) * 0x01010101, "word fill")
+            check(g[j] == -9223372036854775808 + i64(i), "signed 64-bit fill")
+            check(h[j] == 0xffffffffffffffff - u64(i), "unsigned 64-bit fill")
+            check(fp_bits(x[j]) == 0x7fc00000 + u32(i), "NaN payload")
+            check(fp_bits(y[j]) == 0x8000000000000000 + u64(i), "negative zero and subnormals")
+            check(z[j] == (i < 128) && colors[j] == color(i), "bool and enum")
+        }
+        check(first == 41 && last == 43, "adjacent locals")
+        e[0] = 5000
+        check(e[1] == i + 11, "distinct elements")
+    }
+    if true {
+        let const upper: i32[1] = bound + 1
+        check(upper[0] == 11, "outer binding visible in initializer")
+    }
+    check(bound == 10, "outer binding preserved")
+}
+
+private fn report_array(source: str, code: str) {
+    save("array.plek", source)
+    detailed_flags()
+    argument("run")
+    argument("array.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", code)
+}
+
+private fn failures() {
+    begin("checked fixed array initializers")
+    must_reject("fn main(){let a:i32[3]=a[0]}", "E0104")
+    must_reject("fn main(){let a:i32[3]=u8(1)}", "E0102")
+    must_reject("fn main(){let a:i8[3]=-129}", "E0201")
+    must_reject("#import from [standard] *\nfn main(){if false {let a:i32[2]=1/0}}", "E0202")
+    must_reject("fn main(){let const a:u8[3]=3\na[0]=4}", "E0106")
+    must_reject("var data:u16[3]=65536\nfn main(){}", "E0201")
+    report_array("fn f(n:u8){let a:u8[3]=n+1}\nfn main(){f(255)}", "E0201")
+    expect("target", "u8")
+    expect("result", "256")
+    report_array("fn main(){let a:u8[3]=i32(1)}", "E0102")
+    expect("expected", "u8")
+    expect("received", "i32")
+}
+
+fn array_tests() {
+    globals()
+    fills()
+    failures()
+}

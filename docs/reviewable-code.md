@@ -17,6 +17,8 @@ fn main() {
 }
 ```
 
+A single initializer fills the entire array. In `let data: i32[5] = next()` the function runs once, even if it has side effects. The compiler checks the expression against the element type before binding the name. `let bytes: u8[3] = 256` fails with E0201. `let bytes: u8[3] = i32(1)` fails with E0102. Use an explicit checked conversion if the source type differs.
+
 Local arrays have fixed size and run their initializer every time execution reaches the declaration. Each call owns its own storage. `len` counts elements. A range evaluates its two i32 bounds once, from left to right, before introducing the read-only index. The end is exclusive. An equal or smaller upper bound yields zero iterations. A `continue` in a counted loop advances the index. In a `while` loop it rechecks the condition. A `break` exits the nearest loop or `switch`. A `continue` always targets the nearest loop. [Executable cases](../tests/programs/iteration.plek) include the last representable upper bound and a side-effecting compound assignment.
 
 ### Post-test loops
@@ -77,7 +79,7 @@ fn main() {
 }
 ```
 
-[Checked views](https://github.com/XRedMzK/cplek/issues/55) carry a length. Read-only access is the default. Mutation must be explicit in both the parameter and argument. A view can be forwarded to another call but cannot be stored, returned or captured. The element type must match exactly, including integer width, signedness and record identity. Fixed arrays accept integers initialized with `0`, booleans initialized with `false`, [enums](enums.md) initialized with a qualified variant and records initialized with a complete value. A view can also borrow a typed heap buffer. The [sorting example](../examples/views.plek) mutates a subrange without copying it.
+[Checked views](https://github.com/XRedMzK/cplek/issues/55) carry a length. Read-only access is the default. Mutation must be explicit in both the parameter and argument. A view can be forwarded to another call but cannot be stored, returned or captured. The element type must match exactly, including integer width, signedness and record identity. Fixed arrays accept integers, floating-point values, booleans, [enums](enums.md), function values, records and tagged unions. Globals use the same literal, qualified variant, function reference or constructor as a single element. A local fill also accepts a computed value. The element width and all floating-point bits are preserved, including negative zero. See the [native checks](../tests/arrays.plek). A view can also borrow a typed heap buffer. The [sorting example](../examples/views.plek) mutates a subrange without copying it.
 
 - A whole array or view can be passed by name. A slice requires both bounds and checks `0 <= start <= end <= len(array)`. Empty slices are valid, including at the end of the array.
 - A call that borrows the same array multiple times can only read it. This applies even to disjoint slices. E0122 identifies invalid views. E0123 identifies conflicting access.
@@ -141,7 +143,7 @@ fn advance(range: Span) -> Span
 
 ## Public API check
 
-[`plekc api`](api.md) prints a deterministic snapshot of exported signatures, field names, mutability, `requires` and `ensures` clauses. CI runs `make check-api` to compare the text, decimal, input and sort modules against their reviewed baselines. Changing `requires n >= 0` to `requires n > 0` excludes a previously valid call. Replacing `ensures result > 0` with `ensures result >= 0` permits a result that callers could previously rule out. The native tool flags both cases and requests review when it cannot classify a change.
+[`plekc api`](api.md) prints a deterministic snapshot of exported signatures, field names, mutability, `requires` and `ensures` clauses. CI runs `make check-api` to compare the text, decimal, input, sort, vector and format modules against their reviewed baselines. Changing `requires n >= 0` to `requires n > 0` excludes a previously valid call. Replacing `ensures result > 0` with `ensures result >= 0` permits a result that callers could previously rule out. The native tool flags both cases and requests review when it cannot classify a change.
 
 ## Fallible input
 

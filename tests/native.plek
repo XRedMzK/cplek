@@ -29,6 +29,7 @@
 #import from [explain] *
 #import from [simd] *
 #import from [variadic] *
+#import from [arrays] *
 #import from [nested] *
 #import from [functions] *
 #import from [sort_cli] *
@@ -690,6 +691,7 @@ fn main() {
     explain_tests()
     simd_tests()
     variadic_tests()
+    array_tests()
     nested_tests()
     function_tests()
     sort_cli_tests()

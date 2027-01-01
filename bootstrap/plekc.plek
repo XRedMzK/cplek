@@ -3295,16 +3295,6 @@ fn identifier() -> i32 {
     return pos - 1
 }
 
-fn zero_initializer(kind: i32) {
-    if kind == 2 {
-        expect("false")
-        return
-    }
-    let t = pos
-    let v = literal(kind, false)
-    if v.lo != 0 || v.hi != 0 { problem(t, "E0121", "INVALID_BUFFER", "expected a zero array initializer") }
-}
-
 fn array_length(kind: i32) -> i32 {
     if kind >= 0 && !integer(kind) && !floating(kind) && kind != 2 && kind <= record_base {
         problem(pos - 1, "E0121", "INVALID_BUFFER", "expected numeric, bool, enum, function, record or union elements")
@@ -3572,16 +3562,6 @@ fn qualified_variant(kind: i32) -> i32 {
     require_at(t, -id, kind)
     pos += 1
     return variant_index(id)
-}
-
-fn enum_fill(kind: i32, destination: i32, n: i32) {
-    let index = qualified_variant(kind)
-    if destination >= 0 { ins("bf") } else { ins("488dbd") }
-    word(destination)
-    constant(variants[index].value)
-    ins("b9")
-    word(n)
-    ins("f3ab")
 }
 
 // A tagged union has one 32-bit discriminator and one shared, aligned
@@ -4343,15 +4323,10 @@ fn global_binding() {
     locations[id] = 268435456 + global_bytes
     global_bytes = global_bytes + size
     expect("=")
-    if function_kind(kind) {
+    if lengths[id] > 0 || function_kind(kind) {
         let n = lengths[id]
         if n == 0 { n = 1 }
-        function_fill(kind, locations[id], n)
-        end_line()
-        return
-    }
-    if lengths[id] > 0 {
-        if kind < 0 { enum_fill(kind, locations[id], lengths[id]) } else { zero_initializer(kind) }
+        scalar_fill(kind, locations[id], n)
     } else {
         if integer(kind) || floating(kind) || kind < 0 {
             let initial = Bits { lo: 0, hi: 0 }
@@ -4567,20 +4542,41 @@ fn native_reference() -> i32 {
     return target_signature[id]
 }
 
-fn function_fill(kind: i32, destination: i32, count: i32) {
-    let start = pos
+// A fixed array observes its initializer once, before a local name is
+// visible. Global storage starts zeroed, so preserve demand-zero pages.
+fn scalar_fill(kind: i32, destination: i32, count: i32) {
     if destination > 0 {
-        expect("&")
-        require_at(start, native_reference(), kind)
+        if integer(kind) || floating(kind) {
+            let initial = literal(kind, eat("-"))
+            if initial.lo == 0 && initial.hi == 0 { return }
+            emit_integer(kind, initial)
+        } else {
+            if kind == 2 && eat("false") { return }
+            global_field(kind)
+        }
         ins("bf")
     } else {
-        require_at(start, typed(1, kind), kind)
+        let start = pos
+        let actual = typed(1, kind)
+        if kind < 0 && !function_kind(kind) && integer(actual) {
+            problem(start, "E0132", "INVALID_ENUM", "use a qualified variant or checked enum conversion")
+        }
+        require_at(start, actual, kind)
         ins("488dbd")
     }
     word(destination)
     ins("b9")
     word(count)
-    ins("f348ab")
+    repeat_scalar(kind)
+}
+
+// rdi = destination, rcx = count, rax = the element bits.
+fn repeat_scalar(kind: i32) {
+    let stride = element_bytes(kind)
+    if stride == 1 { ins("f3aa") }
+    if stride == 2 { ins("f366ab") }
+    if stride == 4 { ins("f3ab") }
+    if stride == 8 { ins("f348ab") }
 }
 
 fn parameter_type() -> Parameter {
@@ -5923,11 +5919,7 @@ fn initialize_mapping(kind: i32) {
         ins("f3a44c89ce89d1f3a4")
         return
     }
-    let stride = element_bytes(kind)
-    if stride == 1 { ins("f3aa") }
-    if stride == 2 { ins("f366ab") }
-    if stride == 4 { ins("f3ab") }
-    if stride == 8 { ins("f348ab") }
+    repeat_scalar(kind)
 }
 
 fn map_bytes(shared: bool) {
@@ -8090,30 +8082,17 @@ fn local_binding() {
         let n = array_length(annotation)
         let alignment = storage_alignment(annotation)
         expect("=")
-        if annotation >= 0 { zero_initializer(annotation) }
-        // Evaluate a function initializer before making the array visible.
         let cells = (n * element_bytes(annotation) + 3) / 4
         let location = reserve_aligned(cells, alignment)
-        if function_kind(annotation) { function_fill(annotation, location, n) }
+        scalar_fill(annotation, location, n)
         let buffer = bind(t, annotation)
         access_mode[buffer] = qualified
         if immutable { fixed[buffer] = 1 }
         lengths[buffer] = n
-        // Keep the frame aligned. Initialize on every execution, including
-        // when this declaration is in the body of a loop.
         locations[buffer] = location
-        if function_kind(annotation) { return }
-        if annotation < 0 {
-            enum_fill(annotation, locations[buffer], n)
-            return
-        }
-        ins("488dbd")
-        word(location)
-        ins("b9")
-        word(cells)
-        ins("31c0f3ab")            // xor eax,eax, rep stosd
         return
     }
+
     let alignment = 8
     if at("align") {
         if annotation == 0 { layout_error(pos, "aligned locals require an explicit type") }
