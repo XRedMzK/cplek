@@ -3,7 +3,7 @@
 #include "plekc.h"
 
 enum { BASE = 0x400000, DATA = 0x10000000, HEADER = 64 + 2 * 56, LIMIT = 1 << 20 };
-enum { OVERFLOW, DIV_ZERO, BOUNDS, STREAM, TRAPS };
+enum { OVERFLOW, DIV_ZERO, BOUNDS, STREAM, DEPTH, TRAPS };
 enum { JO = 0x80, JAE = 0x83, JE = 0x84, JNE = 0x85, JS = 0x88 };
 
 typedef struct Call {
@@ -97,10 +97,21 @@ static unsigned trap(Native *g, const char *message) {
     return entry;
 }
 
-static const char *codes[] = {"E0201", "E0202", "E0204", "E0304"};
-static const char *errors[] = {"INTEGER_OVERFLOW", "DIVISION_BY_ZERO", "INDEX_OUT_OF_BOUNDS", "STREAM_IO"};
+static const char *codes[] = {"E0201", "E0202", "E0204", "E0304", "E0205"};
+static const char *errors[] = {"INTEGER_OVERFLOW", "DIVISION_BY_ZERO", "INDEX_OUT_OF_BOUNDS", "STREAM_IO",
+                               "CALL_DEPTH_EXCEEDED"};
 
 static void guard(Native *g, int condition, int failure) {
+    if (!p_json && failure == DEPTH) {
+        OP(0x0f, condition ^ 1);
+        unsigned skip = word(g, 0);
+        const char *msg = format("E0205 CALL_DEPTH_EXCEEDED at line %u, column %u\n",
+                                 g->site.line, g->site.column);
+        OP(0xe9); word(g, (unsigned)strlen(msg));
+        trap(g, msg);
+        relative(g, skip, g->pc);
+        return;
+    }
     if (!p_json) {
         OP(0x0f, condition);
         word(g, g->trap[failure] - g->pc - 4);
@@ -318,7 +329,7 @@ static void block(Native *g, Stmt *s) {
             break;
         case RETURN:
             if (s->expr) expression(g, s->expr);
-            OP(0xc9, 0xc3); // leave, ret
+            OP(0x41, 0xff, 0xc7, 0xc9, 0xc3); // restore call budget, leave, ret
             break;
         case EVAL: expression(g, s->expr); break;
         case IF: case WHILE: {
@@ -358,12 +369,13 @@ void emit_native(FILE *out, Program *p) {
     OP(0xe9);
     unsigned entry = word(g, 0);
     if (!p_json) {
-        for (int i = 0; i < TRAPS; ++i) {
+        for (int i = 0; i < DEPTH; ++i) {
             g->trap[i] = trap(g, format("%s\n", codes[i]));
         }
     }
     print_integer(g);
     relative(g, entry, g->pc);
+    OP(0x41, 0xbf); word(g, 512); // r15d holds the remaining user call budget
     for (Variable *v = p->globals; v; v = v->next) {
         if (v->length) continue;
         expression(g, v->init);
@@ -385,12 +397,14 @@ void emit_native(FILE *out, Program *p) {
             g->offset[v->id] = offset;
             offset -= 8;
         }
+        OP(0x41, 0xff, 0xcf); // dec r15d before reserving any locals
+        guard(g, JS, DEPTH);
         OP(0x55, 0x48, 0x89, 0xe5, 0x48, 0x81, 0xec); // frame pointer, reserve locals
         g->frame = 0;
         unsigned frame = word(g, 0);
         block(g, f->body);
         patch(g, frame, g->frame);
-        OP(0xc9, 0xc3);
+        OP(0x41, 0xff, 0xc7, 0xc9, 0xc3);
     }
     for (Call *c = g->calls; c; c = c->next) relative(g, c->at, g->offset[c->id]);
     header(g, globals);

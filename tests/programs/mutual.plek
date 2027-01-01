@@ -1,0 +1,3 @@
+fn first() { second() }
+fn second() { first() }
+fn main() { first() }

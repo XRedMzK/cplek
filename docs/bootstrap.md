@@ -31,11 +31,12 @@ To skip the C23 build entirely, run `make bootstrap SEED=/absolute/path/to/plekc
 
 | Stage | Compiler used | Source | Output |
 | --- | --- | --- | --- |
-| 1 | `plekc --backend=native` or the standalone seed | `bootstrap/plekc.plek` | `build/stage1` |
+| 0 (only with `SEED`) | Previous standalone compiler | `bootstrap/plekc.plek` | `build/stage0` |
+| 1 | `plekc --backend=native` or `build/stage0` | `bootstrap/plekc.plek` | `build/stage1` |
 | 2 | `build/stage1` | Same file | `build/stage2` |
 | 3 | `build/stage2` | Same file | `build/stage3` |
 
-Make compares stages 2 and 3 byte for byte before copying the final compiler to `build/plekc-native`. This is a fixed point for the given source and target. [CI tests](../tests/native.plek) also compare stage 1, check ELF segments, compile a modified compiler with a different diagnostic, run independent programs and reject malformed input. Reproducibility alone cannot establish that the initial seed is trustworthy.
+A previous release can emit different machine code. Stage 0 ensures that stages 1 through 3 all use the current code generator. Make compares stages 2 and 3 byte for byte before copying the final compiler to `build/plekc-native`, following the [three-stage bootstrap used by GCC](https://gcc.gnu.org/install/build.html). This is a fixed point for the given source and target. [CI tests](../tests/native.plek) also compare stage 1, check ELF segments, compile a modified compiler with a different diagnostic, run independent programs and reject malformed input. Reproducibility alone cannot establish that the initial seed is trustworthy.
 
 ## Standalone language subset
 
@@ -46,6 +47,12 @@ Make compares stages 2 and 3 byte for byte before copying the final compiler to 
 - Functions support recursion, typed parameters and returns, `if`, `else`, `while`, `requires` and `ensures`. Contracts read entry parameters and postconditions can read `result`. Checks execute at runtime and report E0401 or E0402. Try [counter](../examples/counter.plek), [unsigned division](../examples/divide-by-eight.plek) and [contracts](../examples/contracts.plek).
 - The compiler checks types and scopes while emitting code. Integer operations, conversions and indexing are checked. Contextual literal inference is limited. Use explicit conversions in ambiguous expressions. The full compiler still handles packages, type objects, floats, 64- and 128-bit integers, detailed JSON diagnostics and static evaluation of contracts.
 - Limits are 262,144 source scalars, 65,536 tokens, 4,096 simultaneously visible symbols, 8,192 parameter declarations, 128 nested parser levels, 65,536 call sites and 1,048,576 elements per buffer. The image and global storage limits below apply to both emitters.
+
+## Call depth
+
+Programs can have 512 active C Plek functions, including `main`. Entering the 513th function exits with status 1 and reports `E0205 CALL_DEPTH_EXCEEDED` at that function's name. Explicit returns and falling off the end of a void function both restore one slot. Compiler helpers and built-ins do not count. The [boundary test](../tests/programs/depth.plek) makes thousands of calls before using all 512 slots.
+
+The standalone stream compiler embeds the line and column in the error. Both backends of the reference compiler support `--format=json`. This limit counts calls. Very large frames or an unusually small process stack can exhaust the system stack earlier.
 
 ## Direct code generation
 
