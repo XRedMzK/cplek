@@ -17,6 +17,22 @@ fn main() {
 }
 ```
 
+### Initializing arrays
+
+Use one value to fill every slot, or give exactly one expression per element in braces. A trailing comma is optional. [The dense layer](../examples/dense.plek) uses both forms.
+
+```c
+let weights: fp32[4] = {
+    0.75, 0.25,
+    -0.75, 0.25,
+}
+let bias: fp32[2] = -0.5
+```
+
+The compiler evaluates a local list from left to right and copies each value before evaluating the next one. This includes records and tagged unions. In `{rows[0], update_rows(), rows[0]}` the first element keeps its original value. A global list uses the same restricted initializers as global fields. A list can initialize a fixed array at its declaration. It cannot be returned as an independent array value.
+
+The braces follow [C array initialization (N3096, section 6.7.10)](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3096.pdf#page=156). C Plek specifies the evaluation order and requires a complete list. In `let a: u8[2] = {7}` the missing second element triggers [E0145](diagnostics/README.md#array-initializers). To fill both slots, write `let a: u8[2] = 7`.
+
 A single initializer fills the entire array. In `let data: i32[5] = next()` the function runs once, even if it has side effects. The compiler checks the expression against the element type before binding the name. `let bytes: u8[3] = 256` fails with E0201. `let bytes: u8[3] = i32(1)` fails with E0102. Use an explicit checked conversion if the source type differs.
 
 Local arrays have fixed size and run their initializer every time execution reaches the declaration. Each call owns its own storage. `len` counts elements. A range evaluates its two i32 bounds once, from left to right, before introducing the read-only index. The end is exclusive. An equal or smaller upper bound yields zero iterations. A `continue` in a counted loop advances the index. In a `while` loop it rechecks the condition. A `break` exits the nearest loop or `switch`. A `continue` always targets the nearest loop. [Executable cases](../tests/programs/iteration.plek) include the last representable upper bound and a side-effecting compound assignment.

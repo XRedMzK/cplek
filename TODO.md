@@ -245,6 +245,8 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Native C string buffers.** [The snprintf example](examples/ffi-variadic.plek) needs a manual ASCII copy and a terminator. Provide a checked UTF-8 conversion into caller storage that reports the required capacity and rejects an interior NUL before a foreign call.
 
 - [x] **Native variadic functions.** [Typed argument lists](docs/variadic.md) work with values, read-only spreads, contracts and function pointers. The tests verify type evidence and alignment through indirect calls.
+- [x] **Complete array lists.** [The dense example](examples/dense.plek) shows each weight row in source order. E0145 reports the first missing or extra element.
+- [ ] **Cast context in expressions.** In [the list tests](tests/arrays.plek) `u8(255 - i)` with `i: i32` types the first literal as `u8`, leading to E0102. The workaround is `u8(i32(255) - i)`. Distinguish the operand's calculation type from the destination of a checked conversion, preserving overflow evidence.
 - [x] **Repeated values in array initializers.** [The variadic example](examples/variadic.plek) fills five elements with `let data: i32[5] = 7`. A computed local initializer runs once per declaration.
 - [ ] **Inline borrows in pointer queries.** [The array tests](tests/arrays.plek) need `let base = &e` to call `is_aligned(base, 64)`. Accept `is_aligned(&e, 64)` under the same checks and end the borrow at the call.
 

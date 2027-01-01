@@ -44,15 +44,12 @@ fn sum(input: view i32) -> i32 {
 }
 
 fn main() {
-    let values: i32[3] = 0
-    values[0] = 10
-    values[1] = 12
-    values[2] = 20
+    let values: i32[3] = {10, 12, 20}
     print(sum(values))
 }
 ```
 
-A view carries a length and borrows the caller's storage. Writes require `mut` in the signature and the call. Try [sorting a slice](examples/views.plek), [function contracts](examples/contracts.plek) and [checked unsigned arithmetic](examples/divide-by-eight.plek).
+A [fixed array](docs/reviewable-code.md#initializing-arrays) takes one value to repeat or a complete list in source order. A view carries a length and borrows the caller's storage. Writes require `mut` in the signature and the call. Try [sorting a slice](examples/views.plek), [function contracts](examples/contracts.plek) and [checked unsigned arithmetic](examples/divide-by-eight.plek).
 
 ## Language reference
 

@@ -115,8 +115,122 @@ private fn failures() {
     expect("received", "i32")
 }
 
+private record Pair repr(C) align(32) { x: i32, y: i32 }
+private union Sample { Empty, Value: Pair }
+private var fixtures: Sample[2] = {Sample.Value(Pair { x: 1, y: 2 }), Sample.Empty}
+private var rows: Pair[2] = {Pair { y: 4, x: 3 }, Pair { x: 5, y: 6 },}
+private var mask: u8[3] = {0b1, 0x7f, 255}
+private var palette: Color[2] = {Color.Blue, Color.Red}
+private var modes: bool[2] = {true, false}
+private var limits: i64[2] = {-9223372036854775808, 9223372036854775807}
+
+private fn plus(n: i32) -> i32 { return n + 1 }
+private fn minus(n: i32) -> i32 { return n - 1 }
+private var table: fn(i32) -> i32[2] = {&plus, &minus}
+
+private fn replace_row(a: i32, b: i32) -> Pair {
+    rows[0].x = a
+    return Pair { x: a, y: b }
+}
+
+private fn lists() {
+    begin("complete lists, ordered effects and immediate record snapshots")
+    check(mask[0] == 1 && mask[1] == 127 && mask[2] == 255, "global bytes")
+    check(palette[0] == Color.Blue && palette[1] == Color.Red && modes[0] && !modes[1], "enum and bool")
+    check(limits[0] == -9223372036854775808 && limits[1] == 9223372036854775807, "global signed bounds")
+    check(table[0](41) == 42 && table[1](43) == 42, "global functions")
+    check(rows[1].x == 5 && rows[1].y == 6, "global layout padding")
+    let values: Sample[3] = {
+        fixtures[0], Sample.Value(Pair { x: 7, y: 8 }), fixtures[1],
+    }
+    check(is_variant(values[0], Sample.Value) && is_variant(values[2], Sample.Empty), "tagged list")
+    switch values[1] {
+        case Sample.Empty { fail("missing payload") }
+        case Sample.Value(p) { check(p.x == 7 && p.y == 8, "nested payload") }
+    }
+    let snapshot: Pair[3] = {rows[0], replace_row(10, 20), rows[0]}
+    let ptr1 = &snapshot[1]
+    check(is_aligned(ptr1, 32), "list element alignment")
+    check(snapshot[0].x == 3 && snapshot[1].x == 10 && snapshot[1].y == 20 && snapshot[2].x == 10,
+        "earlier value copied before later mutation")
+    let funcs: fn(i32) -> i32[3] = {table[1], &plus, &minus}
+    check(funcs[0](1) == 0 && funcs[1](2) == 3 && funcs[2](3) == 2, "indirect function list")
+    let reals: fp64[3] = {1.5, -0.0, fp64_from_bits(1)}
+    check(reals[0] == 1.5 && fp_bits(reals[1]) == 0x8000000000000000 && fp_bits(reals[2]) == 1,
+        "floating list bits")
+    calls = 0
+    for i in 0..256 {
+        let seq: i32[3] = {next(), next(), next(),}
+        check(calls == 3 * i + 3, "three calls on every entry")
+        for j in 0..3 { check(seq[j] == 3 * i + j + 1, "strict left to right") }
+        let packed: u8[5] = {255, u8(i), 0, u8(i32(255) - i), 255}
+        check(packed[0] == 255 && packed[1] == u8(i) && packed[2] == 0 &&
+            packed[3] == u8(i32(255) - i) && packed[4] == 255, "byte stride")
+    }
+}
+
+private fn list_failures() {
+    begin("first surplus or missing element, expected type and original declaration")
+    report_array("fn main(){let a:i32[2]={1}}", "E0145")
+    expect("error", "ARRAY_LENGTH_MISMATCH")
+    expect("expected_elements", "2")
+    expect("received_elements", "1")
+    expect("element_index", "1")
+    position(report, "1", "26")
+    let name = field(report, "array")
+    expect_field(name, "name", "a")
+    position(name, "1", "15")
+    report_array("var xs:u8[2] = {1,2,3,4}\nfn main(){}", "E0145")
+    expect("expected_elements", "2")
+    expect("received_elements", "4")
+    expect("element_index", "2")
+    position(report, "1", "21")
+    report_array("fn main(){let a:u8[1]={}}", "E0145")
+    expect("received_elements", "0")
+    report_array("fn f(a:i32,b:i32)->i32{return a+b}\nfn main(){let a:i32[1]={f(1,2),f(3,4),f(5,6),}}", "E0145")
+    expect("received_elements", "3")
+    report_array("fn main(){let a:i32[3]={0,u8(1),2}}", "E0102")
+    expect("element_index", "1")
+    expect("expected", "i32")
+    expect("received", "u8")
+    report_array("var a:i8[3]={0,1,-129}\nfn main(){}", "E0201")
+    expect("element_index", "2")
+    expect("target", "i8")
+    expect("result", "-129")
+    must_reject("fn main(){let a:i32[2]={1,,2}}", "E0010")
+    must_reject("fn main(){let a:i32[2]={1 2}}", "E0010")
+    must_reject("fn main(){let a:i32[1]={a[0]}}", "E0104")
+    must_reject("fn main(){let a:i32[1]={1/0}}", "E0202")
+    must_reject("record P{x:i32,y:i32}\nfn main(){let a:P[2]={P{x:1,y:2}, P{x:2}}}", "E0126")
+    must_reject("fn main(){let a:i32[1]={42}\nlet b=a[1]}", "E0204")
+}
+
+private fn many_elements() {
+    begin("4096 elements at both storage durations")
+    let fd = writer("series.plek")
+    write_text(fd, "#import from [standard] *\nvar g:u16[4096]={")
+    for k in 0..2 {
+        if k == 1 { write_text(fd, "}\nfn main(){let a:u16[4096]={") }
+        for i in 0..4096 {
+            write_u32(fd, u32(i))
+            write_to(fd, 44)
+        }
+    }
+    write_text(fd, "}\nfor i in 0..4096 { if i32(g[i])!=i || i32(a[i])!=i {print(i)} }}")
+    close_file(fd)
+    detailed_flags()
+    argument("run")
+    argument("series.plek")
+    run("empty", 0)
+    expect_file("out", "")
+    expect_file("err", "")
+}
+
 fn array_tests() {
     globals()
     fills()
     failures()
+    lists()
+    list_failures()
+    many_elements()
 }
