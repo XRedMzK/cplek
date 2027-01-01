@@ -65,6 +65,7 @@ A view carries a length and borrows the caller's storage. Writes require `mut` i
 - [Enums](docs/enums.md) give each state a name and a checked `i32` code. Run `./plekc run examples/enums.plek` or inspect the codes with `./plekc api examples/enums.plek`.
 - [Tagged unions](docs/unions.md) store one active alternative. An exhaustive `switch` gives each arm its own typed payload. Try `./plekc run examples/unions.plek`.
 - [Checked results](docs/results.md) require handling both `Ok` and `Err` or forwarding the pair. Try `./plekc run examples/results.plek` for a recoverable division error.
+- [Function values](docs/functions.md) let you store, return and call a typed function. Run `./plekc run examples/functions.plek` to transform a slice with a function from a record.
 - [Records](docs/reviewable-code.md#records-by-value) can contain [nested records and tagged unions](examples/nested.plek). Functions accept and return records by value. Choose [`repr(C)`](docs/layout.md) for a System V layout and inspect field offsets with `./plekc api examples/layout.plek --format=json`.
 - [Foreign calls](docs/ffi.md) use explicit `extern` signatures and `unsafe` blocks. On glibc, try [returning a record](examples/ffi-records.plek) or `./plekc run examples/ffi-sort.plek` for a C Plek callback passed to `qsort`. The compiler itself stays static.
 - [Checked input](docs/input.md) parses byte slices, strings and UTF-8 lines with `i32 or ParseError`. Try `printf '1\nbad\n42\n' | ./plekc run examples/checked-input.plek` to see recovery.

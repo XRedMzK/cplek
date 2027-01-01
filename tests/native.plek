@@ -20,6 +20,7 @@
 #import from [post_test] *
 #import from [layout_tests] *
 #import from [nested] *
+#import from [functions] *
 #import from [ffi] *
 #import from [rejections] *
 
@@ -676,6 +677,7 @@ fn main() {
     example("examples/layout.plek", "24\n8\n2\n8\n16\n")
     layout_tests()
     nested_tests()
+    function_tests()
     ffi_tests()
     example("examples/heap.plek", "21\n")
     heap_tests()

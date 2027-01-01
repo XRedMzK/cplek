@@ -225,7 +225,8 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Default arguments.** Allow `process(data)` to use both defaults. Define when default expressions are evaluated and how their types are checked.
 - [ ] **Named and keyword arguments.** Allow `process(data, limit=10)`. Diagnose unknown names, missing values and duplicate arguments at the call site.
 - [ ] **Keyword-only parameters.** Accept `process(data, strict=False)` and reject `process(data, 100, False)` because `strict` requires a name.
-- [ ] **Higher-order functions.** Support checked function parameters and return types, including callbacks passed to collection algorithms.
+- [x] **Higher-order functions.** [Native function values](docs/functions.md) support checked indirect calls, nested signatures, arrays, record fields and checked returns.
+- [ ] **Narrow the set of indirect callees.** A writable global loan currently considers every address-taken function of the same type. Track possible targets per binding and explain each path to a conflicting access before relaxing this conservative rule.
 - [ ] **Closures.** Specify capture, mutation and lifetime rules. Reject a capture that would outlive borrowed storage.
 - [ ] **Decorators.** Preserve signatures, source locations and contracts through checked wrappers.
 - [ ] **Generators.** Define suspension, resumption, early termination and cleanup of captured resources.
@@ -271,7 +272,7 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Argument units in foreign calls.** In `bzero(&mut data[1], 2)` the length is a count of bytes. The pointer carries an element count that disappears at the boundary. Give wrappers a checked way to connect counts, strides and the remaining extent in both diagnostics and API snapshots.
 - [x] **Foreign records.** [The ABI tests](tests/ffi.plek) exercise single and paired registers, spills, a hidden result pointer and by-value snapshots. `div` and `ldiv` provide independent results.
 - [x] **Synchronous callbacks.** A named C Plek function can be passed to a [foreign caller](docs/ffi.md#synchronous-callbacks). Tests check preserved registers, nested imports, single-element pointer bounds and stack budgets.
-- [ ] **Reusable function types.** In [the sorting example](examples/ffi-sort.plek) the element type appears twice in the callback signature and twice in the definition. Introduce named, checked function types and ordinary indirect calls. Keep captures and lifetimes explicit.
+- [ ] **Reusable function types.** In [the sorting example](examples/ffi-sort.plek) the element type appears twice in the callback signature and twice in the definition. Add aliases for repeated signatures such as `fn(i32, i32) -> bool`. Keep captures and lifetimes explicit.
 - [ ] **Foreign exports.** Support building a library directly in C Plek. Verify its exported names and calling conventions with independent clients. Specify initialization, cleanup and foreign thread entry before supporting retained callbacks.
 - [x] **Space for compiler diagnostics.** A packed `u8` image holds four times the output in the previous storage budget. The [driver tests](tests/driver.plek) exercise a larger D2 self-build and a rejected image that preserves the previous file.
 - [ ] **Beyond the fixed image.** A resizable local owner cannot be shared across emission routines through global state. Define a scoped writer, keep its heap storage private and distinguish allocation failure from address-layout limits before raising the 4 MiB image ceiling.

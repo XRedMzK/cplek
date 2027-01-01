@@ -1,0 +1,34 @@
+#import from [standard] *
+
+record Operation {
+    label: str
+    apply: fn(i32) -> i32
+}
+
+fn half(n: i32) -> i32 { return n / 2 }
+fn twice(n: i32) -> i32
+    requires n >= -1073741824 && n <= 1073741823
+    ensures result == n * 2
+{
+    return n * 2
+}
+
+fn choose(shrink: bool) -> fn(i32) -> i32 {
+    if shrink { return &half }
+    return &twice
+}
+
+fn transform(out: mut view i32, f: fn(i32) -> i32) {
+    for i in 0..len(out) { out[i] = f(out[i]) }
+}
+
+fn main() {
+    let op = Operation { label: "double", apply: choose(false) }
+    let data: i32[2] = 0
+    data[0] = 21
+    data[1] = op.apply(2)
+    transform(mut data, op.apply)
+    print(op.label)
+    print(data[0])
+    print(choose(true)(data[1]))
+}

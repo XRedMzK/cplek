@@ -1,0 +1,186 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+#import from [support] *
+#import from [schema] *
+#import from [json] *
+#import from [diagnostics] *
+#import from [rejections] *
+
+private fn zero(n: i32) -> bool { return n == 0 }
+private fn plus(n: i32) -> i32 { return n + 1 }
+private fn minus(n: i32) -> i32 { return n - 1 }
+private var action: fn(i32) -> i32 = &plus
+private var dispatch: fn(i32) -> i32[2] = &minus
+private record Op { code: u8, apply: fn(i32) -> i32 }
+private var table: Op[2] = Op { code: 9, apply: &plus }
+private union MaybeOp { Ready: fn(i32) -> i32, Absent }
+
+private fn replace_action() -> i32 {
+    action = &minus
+    return 40
+}
+
+private fn apply_twice(f: fn(i32) -> i32, n: i32) -> i32 {
+    return f(f(n))
+}
+
+private fn chained(eval: fn(fn(i32) -> i32, i32) -> i32) -> fn(i32) -> i32 {
+    if eval(&plus, 1) == 3 { return &minus }
+    return &plus
+}
+
+private fn apply_row(row: Op, xs: mut view i32, offset: ptr<const i32>) -> Op
+    ensures result.code == row.code + 1
+{
+    row.code += 1
+    unsafe { xs[0] = row.apply(xs[0]) + *offset }
+    row.apply = &minus
+    return row
+}
+
+private fn checked(n: i32) -> i32 or u8 {
+    if n < 0 { return Err(1) }
+    return Ok(n)
+}
+
+private fn relay(f: fn(i32) -> i32 or u8, n: i32) -> i32 or u8 {
+    return f(n)
+}
+
+private fn function_storage() {
+    check(sizeof(fn()) == 8 && alignof(fn()) == 8, "native address layout")
+    check(offsetof(Op, apply) == 8 && sizeof(Op) == 16, "native address field")
+    check(action(replace_action()) == 41 && action(40) == 39, "snapshot before arguments")
+    check(action == &minus && action != &plus, "function identity")
+    dispatch[1] = &plus
+    check(dispatch[0](7) == 6 && dispatch[1](7) == 8, "global array")
+    let tests: fn(i32) -> bool[1] = &zero
+    check(!tests[0](1) && -dispatch[1](6) == -7, "postfix calls bind first")
+    let selected = &chained
+    check(selected(&apply_twice)(10) == 9, "higher-order signature and return")
+    let choices: fn(i32) -> i32[3] = action
+    choices[1] = table[0].apply
+    check(choices[0](10) == 9 && choices[1](10) == 11 && choices[2](10) == 9, "local array and record field")
+    switch MaybeOp.Ready(choices[1]) {
+        case MaybeOp.Ready(f) { check(f(0) == 1, "typed union payload") }
+        case MaybeOp.Absent { check(false, "lost tag") }
+    }
+    let heap: ptr<fn(i32) -> i32> = malloc(16, &plus)
+    unsafe {
+        heap[0] = &minus
+        check(realloc(mut heap, 16384, heap[1]), "heap address fill")
+        check(heap[0](9) == 8 && heap[2047](9) == 10, "heap dispatch")
+        free(heap)
+    }
+    let run_row: fn(Op, mut view i32, ptr<const i32>) -> Op = &apply_row
+    let items: i32[4] = 0
+    let bias = 41
+    let row = run_row(table[1], mut items[1..3], &bias)
+    check(items[1] == 42 && items[0] == 0, "view and pointer slots")
+    check(row.code == 10 && row.apply(3) == 2 && table[1].apply(3) == 4, "independent record results")
+    let invoke = &relay
+    for i in 0..2 {
+        switch invoke(&checked, i - 1) {
+            case Ok(x) { check(i == 1 && x == 0, "indirect Ok") }
+            case Err(e) { check(i == 0 && e == 1, "indirect Err") }
+        }
+    }
+}
+
+private fn bad_indirect(src: str, reason: str) {
+    save("indirect.plek", src)
+    argument("./plekc")
+    argument("run")
+    argument("indirect.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    expect_file("err", reason)
+}
+
+fn function_tests() {
+    begin("native function values, tables, higher order calls, storage and checked returns")
+    function_storage()
+    detailed_flags()
+    argument("run")
+    argument("examples/functions.plek")
+    run("empty", 0)
+    expect_file("out", "double\n42\n4\n")
+    expect_file("err", "")
+    detailed_flags()
+    argument("api")
+    argument("examples/functions.plek")
+    run("empty", 0)
+    read_report("out")
+    let op = head[field(report, "exports")]
+    expect_field(op, "signature", "record Operation { label: str, apply: fn(i32) -> i32 }")
+    let field_node = link[head[field(field(op, "layout"), "fields")]]
+    expect_field(field_node, "type", "fn(i32) -> i32")
+    expect_field(field_node, "size", "8")
+    expect_field(link[op], "signature", "fn choose(shrink: bool) -> fn(i32) -> i32")
+    begin("indirect call boundaries and original contracts")
+    bad_indirect("#import from [standard] *\nfn f(n:i32) requires n>0 {}\nfn main(){let g=&f\ng(0)}", "E0401\n")
+    bad_indirect("#import from [standard] *\nfn f()->i32 ensures result>0 {return 0}\nfn main(){let g=&f\nlet x=g()}", "E0402\n")
+    bad_indirect("fn again(){let f=&again\nf()}\nfn main(){again()}", "E0205 CALL_DEPTH_EXCEEDED at line 1, column 4\n")
+    save("indirect.plek", "#import from [standard] *\nrecord Row{x:i32}\nfn copy(a:mut view Row,b:ptr<const i32>)->Row{unsafe{a[0].x=*b}\nreturn a[0]}\nfn main(){let f=&copy\nlet rows:Row[2]=Row{x:0}\nlet z=7\nprint(f(mut rows[1..2],&z).x)\nprint(rows[0].x)}")
+    detailed_flags()
+    argument("run")
+    argument("indirect.plek")
+    run("empty", 0)
+    expect_file("out", "7\n0\n")
+    expect_file("err", "")
+    save("indirect.plek", "#import from [standard] *\nfn at_index(a:view i32,n:i32)->i32{return a[n]}\nfn main(){let f=&at_index\nlet a:i32[2]=0\nprint(f(a[1..2],1))}")
+    detailed_flags()
+    argument("run")
+    argument("indirect.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0204")
+    expect("length", "1")
+    position(field(report, "declaration"), "4", "5")
+    save("factory.plek", "private fn inc(n:i32)->i32{return n+1}\nfn get()->fn(i32)->i32{return &inc}")
+    save("indirect.plek", "#import from [standard] *\n#import from [factory] *\nfn main(){print(get()(41))}")
+    detailed_flags()
+    argument("run")
+    argument("indirect.plek")
+    run("empty", 0)
+    expect_file("out", "42\n")
+    expect_file("err", "")
+    save("indirect.plek", "fn get(x:view i32,p:ptr<i32>)->i32{return 0}\nfn main(){let g:fn(mut view i32,ptr<const i32>)->i32=&get}")
+    detailed_flags()
+    argument("check")
+    argument("indirect.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0102")
+    expect("expected", "fn(mut view i32, ptr<const i32>) -> i32")
+    expect("received", "fn(view i32, ptr<i32>) -> i32")
+    save("indirect.plek", "fn parse()->i32 or u8{return Ok(1)}\nfn main(){let g=&parse\ng()}")
+    detailed_flags()
+    argument("check")
+    argument("indirect.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0140")
+    expect("union", "i32 or u8")
+    begin("invalid signatures, forbidden targets and alias safety through indirect calls")
+    must_reject("fn f(){} fn main(){let g:fn(i32)=&f}", "E0102")
+    must_reject("fn f(n:i32){} fn main(){let g=&f\ng(u8(1))}", "E0102")
+    must_reject("fn f()->i32 or u8{return Err(1)} fn main(){let g:fn()->i32=&f}", "E0102")
+    must_reject("fn f()->i32 or u8{return Err(1)} fn main(){let g:fn()->i32 or i8=&f}", "E0102")
+    must_reject("fn f(){} fn main(){let g:fn()=0}", "E0102")
+    must_reject("fn f(){} fn main(){let n=i32(&f)}", "E0110")
+    must_reject("fn main(){let f=&main}", "E0127")
+    must_reject("extern \"a.so\" fn f()\nfn main(){let g=&f}", "E0127")
+    must_reject("record R repr(C){cb:fn()} fn main(){}", "E0130")
+    must_reject("fn f(){} fn main(){let const g=&f\ng=&f}", "E0106")
+    must_reject("fn main(){let calls:fn()[2]=calls[0]}", "E0104")
+    must_reject("fn f(){} fn main(){switch &f {default {}}}", "E0134")
+    must_reject("#import from [standard] *\nfn f(){} fn main(){print(&f)}", "E0113")
+    must_reject("#import from <st-memory> *\nfn main(){let p:ptr<fn()>=malloc(8)}", "E0129")
+    must_reject("#import from [standard] *\nfn f(cb:fn()->bool) requires cb() {} fn main(){}", "E0120")
+    must_reject("fn f(x:mut view i32){} fn main(){let g=&f\nlet a:i32[2]=0\ng(a)}", "E0122")
+    must_reject("var data:i32[2]=0\nfn f(x:mut view i32){data[0]=1} fn main(){let g=&f\ng(mut data)}", "E0123")
+    must_reject("var data:i32[2]=0\nfn use(x:mut view i32,cb:fn()){cb()} fn touch(){data[0]=1} fn main(){use(mut data,&touch)}", "E0123")
+    must_reject("var n:i32=0\nfn f(p:ptr<i32>){n=1} fn main(){let g=&f\ng(&mut n)}", "E0123")
+}
