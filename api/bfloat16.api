@@ -1,0 +1,11 @@
+record BFloat16 repr(C) { fraction: u16 bits(7), exponent: u16 bits(8), negative: bool bits(1) }
+fn bf16_bits(value: BFloat16) -> u16
+    ensures result == pack_bits(value)
+fn bf16_decode(input: view BFloat16, out: mut view fp32)
+    requires len(input) == len(out)
+fn bf16_encode(input: view fp32, out: mut view BFloat16)
+    requires len(input) == len(out)
+fn bf16_from_bits(bits: u16) -> BFloat16
+    ensures pack_bits(result) == bits
+fn bf16_from_fp32(value: fp32) -> BFloat16
+fn bf16_to_fp32(value: BFloat16) -> fp32

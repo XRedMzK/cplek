@@ -1,0 +1,155 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from [support] *
+#import from "../lib/bfloat16.plek" *
+#import from "../lib/vector.plek" *
+
+// Compare distances in units of one fp32 encoding step. Work only with
+// division, remainders and addition, independently of bit-fields and shifts.
+private fn nearest(raw: u32) -> u16 {
+    let candidate = raw / 65536
+    let residue = raw % 65536
+    if candidate / 128 % 256 == 255 {
+        let payload = candidate % 128
+        if (payload > 0 || residue > 0) && payload < 64 { candidate += 64 }
+        return u16(candidate)
+    }
+    let distance = 65536 - residue
+    if distance < residue { return u16(candidate + 1) }
+    if distance > residue { return u16(candidate) }
+    return u16(candidate + candidate % 2)
+}
+
+private fn verify_rounding(raw: u32) {
+    let expected = nearest(raw)
+    let actual = bf16_bits(bf16_from_fp32(fp32_from_bits(raw)))
+    if actual != expected {
+        print(raw)
+        print(expected)
+        print(actual)
+    }
+    check(actual == expected, "nearest fp32 encoding, ties to even")
+}
+
+private fn encodings() {
+    begin("storage and bit-exact expansion of all encodings")
+    check(sizeof(BFloat16) == 2 && alignof(BFloat16) == 2, "two-byte storage")
+    check(bitoffset(BFloat16, fraction) == 0 && bitwidth(BFloat16, fraction) == 7, "fraction")
+    check(bitoffset(BFloat16, exponent) == 7 && bitwidth(BFloat16, exponent) == 8, "exponent")
+    check(bitoffset(BFloat16, negative) == 15 && bitwidth(BFloat16, negative) == 1, "sign")
+    let residues: u32[6] = {0, 1, 32767, 32768, 32769, 65535}
+    for n in 0..65536 {
+        let value = bf16_from_bits(u16(n))
+        check(value.negative == (n >= 32768), "sign bit")
+        check(i32(value.exponent) == n / 128 % 256, "biased exponent")
+        check(i32(value.fraction) == n % 128, "trailing significand")
+        check(bf16_bits(value) == u16(n), "exact raw round trip including signaling NaNs")
+        let high = u32(n) * 65536
+        check(fp_bits(bf16_to_fp32(value)) == high, "expand with zero low word")
+        for i in 0..len(residues) { verify_rounding(high + residues[i]) }
+    }
+
+    begin("all discarded words at signed zero, normal, overflow and NaN boundaries")
+    let upper: u32[12] = {
+        0x0000, 0x007f, 0x3f80, 0x3f81, 0x7f7f, 0x7f80,
+        0x8000, 0x807f, 0xbf80, 0xbf81, 0xff7f, 0xff80,
+    }
+    for i in 0..len(upper) {
+        for j in 0..65536 { verify_rounding(upper[i] * 65536 + u32(j)) }
+    }
+}
+
+private fn special_cases() {
+    begin("known halfway values, gradual underflow, overflow and NaN payloads")
+    check(bf16_bits(bf16_from_fp32(1.00390625)) == 0x3f80, "tie to lower even")
+    check(bf16_bits(bf16_from_fp32(-1.01171875)) == 0xbf82, "negative tie to upper even")
+    check(bf16_bits(bf16_from_fp32(fp32_from_bits(0x80008000))) == 0x8000, "negative zero")
+    check(bf16_bits(bf16_from_fp32(fp32_from_bits(0x80008001))) == 0x8001, "tiny subnormal")
+    check(bf16_bits(bf16_from_fp32(fp32_from_bits(0x007f8000))) == 0x0080, "smallest normal")
+    check(bf16_bits(bf16_from_fp32(fp32_from_bits(0x7f7f7fff))) == 0x7f7f, "largest finite")
+    check(bf16_bits(bf16_from_fp32(fp32_from_bits(0xff7f8000))) == 0xff80, "overflow")
+    check(bf16_bits(bf16_from_fp32(fp32_from_bits(0x7f800001))) == 0x7fc0, "low payload only")
+    check(bf16_bits(bf16_from_fp32(fp32_from_bits(0xffa51234))) == 0xffe5, "retained payload")
+    check(bf16_to_fp32(bf16_from_bits(0x4040)) == 3.0, "exact integer")
+}
+
+private fn buffers() {
+    begin("caller-owned subviews with untouched sentinels")
+    let src: fp32[260] = -1.0
+    let compact: BFloat16[261] = bf16_from_bits(0x1234)
+    let decoded: fp32[262] = -42.0
+    for i in 0..257 { src[i + 1] = fp32(i) / 13.0 }
+    for n in 0..258 {
+        bf16_encode(src[1..1+n], mut compact[2..2+n])
+        bf16_decode(compact[2..2+n], mut decoded[3..3+n])
+        for i in 0..n {
+            let code = nearest(fp_bits(src[i + 1]))
+            check(bf16_bits(compact[i + 2]) == code, "encoded element")
+            check(fp_bits(decoded[i + 3]) == u32(code) * 65536, "decoded element")
+        }
+        check(bf16_bits(compact[1]) == 0x1234 && bf16_bits(compact[n + 2]) == 0x1234, "packed neighbors")
+        check(decoded[2] == -42.0 && decoded[n + 3] == -42.0, "decoded neighbors")
+    }
+}
+
+private fn inference() {
+    begin("ordered fp32 arithmetic with compact weights")
+    let input: fp32[3] = {256.0, 1.0, -256.0}
+    let weights: BFloat16[8] = bf16_from_fp32(1.0)
+    check(dot_bf16(input, weights[1..4]) == 1.0, "accumulator keeps the low bit")
+    input[0] = 16777216.0
+    input[2] = -16777216.0
+    check(dot_bf16(input, weights[1..4]) == 0.0, "fp32 additions in source order")
+    input[0] = 1.0
+    weights[1] = bf16_from_bits(1)
+    check(fp_bits(dot_bf16(input[0..1], weights[1..2])) == 65536, "subnormal product")
+    weights[1] = bf16_from_bits(0x7fc0)
+    check(is_nan(dot_bf16(input, weights[1..4])), "NaN propagates")
+    check(dot_bf16(input[1..1], weights[0..0]) == 0.0, "empty sum")
+
+    let original: fp32[6] = {0.751, 0.249, -1.01, -0.75, 0.125, -0.25}
+    bf16_encode(original, mut weights[1..7])
+    let bias: fp32[2] = {-0.5, 0.25}
+    let out: fp32[4] = -7.0
+    switch dense_relu_bf16(input, weights[1..6], bias, mut out[1..3]) {
+        case Ok(_) { fail("missing weight") }
+        case Err(e) { check(e.part == VectorPart.Weights && e.required == 6 && e.available == 5, "weight count") }
+    }
+    switch dense_relu_bf16(input, weights[1..7], bias, mut out) {
+        case Ok(_) { fail("unexpected output width") }
+        case Err(e) { check(e.part == VectorPart.Output && e.required == 2 && e.available == 4, "output count") }
+    }
+    for i in 0..4 { check(out[i] == -7.0, "failed shape check changed output") }
+    for k in 0..257 {
+        input[0] = fp32(k) / 37.0
+        input[1] = fp32(i32(128) - k) / 31.0
+        input[2] = fp32(k - 180) / 19.0
+        switch dense_relu_bf16(input, weights[1..7], bias, mut out[1..3]) {
+            case Ok(rows) { check(rows == 2, "written rows") }
+            case Err(_) { fail("valid layer") }
+        }
+        for row in 0..2 {
+            let expected: fp32 = 0.0
+            for col in 0..3 {
+                let code = nearest(fp_bits(original[row * 3 + col]))
+                expected += input[col] * fp32_from_bits(u32(code) * 65536)
+            }
+            expected += bias[row]
+            if expected < 0.0 { expected = 0.0 }
+            check(fp_bits(out[row + 1]) == fp_bits(expected), "score with rounded weights")
+        }
+        check(out[0] == -7.0 && out[3] == -7.0, "only write the requested subview")
+    }
+    switch dense_relu_bf16(input[0..0], weights[0..0], bias, mut out[1..3]) {
+        case Ok(_) { check(out[1] == 0.0 && out[2] == 0.25, "zero inputs use only bias") }
+        case Err(_) { fail("empty layer") }
+    }
+}
+
+fn main() {
+    encodings()
+    special_cases()
+    buffers()
+    inference()
+    done()
+}

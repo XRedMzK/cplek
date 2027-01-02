@@ -41,6 +41,8 @@ private fn decimal_output() {
         expect_file("out", "-0.0\n0.0\n0.1\n0.1\n1e-45\n5e-324\n3.4028235e38\n1.7976931348623157e308\n0.0001\n1e-5\n1e16\n-3168509000.0\n-71776370.0\n-923630800.0\ninf\n-inf\nnan\n42.0\n")
         run_number("examples/neuron.plek", mode == 1)
         expect_file("out", "1.25\n0.0\n")
+        run_number("examples/bfloat16.plek", mode == 1)
+        expect_file("out", "8\n1.25\n0.0\n")
         run_number("examples/dense.plek", mode == 1)
         expect_file("out", "1.25\n0.0\n")
     }
@@ -145,7 +147,27 @@ private fn vectors_64() {
     check(is_infinite(relu_fp64(1.0 / 0.0)), "positive infinity")
 }
 
+private fn invalid_lengths() {
+    begin("bf16 conversion and dot product require equal lengths")
+    for mode in 0..3 {
+        let fd = writer("bad-length.plek")
+        write_text(fd, "#import from [standard] *\n#import from \"lib/vector.plek\" *\n#import from \"lib/bfloat16.plek\" *\nfn main(){\nlet a:fp32[2]=0\nlet b:BFloat16[1]=bf16_from_bits(0)\n")
+        if mode == 0 { write_text(fd, "bf16_encode(a,mut b)") }
+        if mode == 1 { write_text(fd, "bf16_decode(b,mut a)") }
+        if mode == 2 { write_text(fd, "print(dot_bf16(a,b))") }
+        write_text(fd, "\nprint(7)\n}\n")
+        close_file(fd)
+        argument("./plekc")
+        argument("run")
+        argument("bad-length.plek")
+        run("empty", 1)
+        expect_file("out", "")
+        expect_file("err", "E0401\n")
+    }
+}
+
 fn vector_tests() {
+    invalid_lengths()
     decimal_output()
     vectors_32()
     vectors_64()

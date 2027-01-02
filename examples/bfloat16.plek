@@ -1,0 +1,27 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from "../lib/bfloat16.plek" *
+#import from "../lib/vector.plek" *
+
+fn main() {
+    // Two rows of weights. The first entry rounds from 0.751 to 0.75.
+    let original: fp32[4] = {0.751, 0.25, -0.75, 0.25}
+    let weights: BFloat16[4] = bf16_from_bits(0)
+    bf16_encode(original, mut weights)
+    print(len(weights) * sizeof(BFloat16))
+
+    let input: fp32[2] = {2.0, 1.0}
+    let bias: fp32[2] = -0.5
+    let scores: fp32[2] = 0
+    switch dense_relu_bf16(input, weights, bias, mut scores) {
+        case Ok(rows) {
+            for i in 0..rows { print(scores[i]) }
+        }
+        case Err(reason) {
+            print(reason.part)
+            print(reason.required)
+            print(reason.available)
+            exit_process(1)
+        }
+    }
+}
