@@ -245,7 +245,7 @@ def process(data, limit=100, *, strict=True):
 ## Writing the compiler
 
 - [x] **Layout guards.** The [bfloat16 module](lib/bfloat16.plek) now checks field offsets and widths at compile time. [Native tests](tests/static_assertions.plek) compare the ELF bytes with and without successful assertions.
-- [ ] **Reuse static expressions in declarations.** A constant expression like `len(packet) % sizeof(Header) == 0` works in `static_assert`, but `let packet: u8[4 * sizeof(Header)]` still needs a hand-computed literal. Reuse the checked evaluator for lengths, widths and alignment requests. Record evaluated values in API snapshots and detect cyclic references.
+- [x] **Reuse static expressions in declarations.** [The shared evaluator](docs/constants.md) checks integer, boolean and enum initializers and integer dimensions. API text shows effective values and JSON retains source ranges.
 
 - [x] **Checked bit-fields.** [Packed fields](docs/layout.md#bit-fields) keep their declared types and reject writes that exceed their width. The tests include a right-hand side that updates another field in the same byte.
 - [ ] **Name collisions across scopes.** The compiler's global token array `width` prevented several unrelated locals from using the same name in the bit-field code. Distinguish genuine duplicate declarations from intentional shadowing and include both locations in any warning.
@@ -278,7 +278,7 @@ def process(data, limit=100, *, strict=True):
 - [x] **Negative test diagnostics.** `must_reject` prints the actual diagnostic and the input when a different error masks the expected code.
 
 - [x] **Storage alignment.** [Explicit requests](docs/layout.md#explicit-alignment) now cover local and global storage, record types and fields. The [ABI probes](tests/ffi.plek) check padding-only chunks and aligned stack arguments.
-- [ ] **Constant alignment expressions.** Sharing a boundary between a type declaration and `is_aligned` currently repeats a literal. Allow named compile-time integers and layout queries. Detect cycles, point to the original declaration and retain evaluated values in API snapshots.
+- [x] **Constant alignment expressions.** A named boundary or layout query can be reused in `align` and `is_aligned`. D2 reports the request and its direct references. [Tests](tests/constants.plek) cover nested dependencies and cycles.
 
 - [x] **Floating-point calls and callbacks.** [System V probes](tests/ffi.plek) cover nested `repr(C)` fields crossing a register boundary, spills in either bank and restoration of the rounding environment.
 - [ ] **Inspect the foreign calling convention.** `plekc api` shows field offsets, but checking whether a callback returns a mixed pair in RAX and XMM0 still involves manual classification. Expose parameter and return locations for each target, including hidden destinations and stack offsets.
@@ -328,7 +328,7 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Foreign exports.** Support building a library directly in C Plek. Verify its exported names and calling conventions with independent clients. Specify initialization, cleanup and foreign thread entry before supporting retained callbacks.
 - [x] **Space for compiler diagnostics.** A packed `u8` image holds four times the output in the previous storage budget. The [driver tests](tests/driver.plek) exercise a larger D2 self-build and a rejected image that preserves the previous file.
 - [ ] **Beyond the fixed image.** A resizable local owner cannot be shared across emission routines through global state. Define a scoped writer, keep its heap storage private and distinguish allocation failure from address-layout limits before raising the 4 MiB image ceiling.
-- [ ] **Layout in declarations.** `sizeof(Header)` is a known value inside functions, but a fixed array length still requires an integer literal. Support checked compile-time expressions in lengths and global initializers. Diagnose cycles and retain source ranges.
+- [x] **Layout in declarations.** `let packet: u8[4 * sizeof(Header)] = 0` uses the record stride. Fixed array lengths propagate through `let const`. E0150 reports a dependency on the unfinished record or buffer.
 
 - [x] **Stale integer facts through aliases.** After `let p = &x` a write through `*p` can change the divisor `x`. The compiler now drops the old fact and retains runtime checks. [Regression](tests/programs/pointers.plek)
 - [ ] **Recover precision after a borrow.** The compiler stops recording constant values for a local once a writable address is taken. Recover facts after its last alias leaves scope and the variable receives a new value.

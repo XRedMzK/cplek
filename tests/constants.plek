@@ -173,9 +173,100 @@ private fn dependencies() {
     expect_file("out", "0\n")
 }
 
+private record Block repr(C) align(1 << SHIFT) {
+    a:u8 bits(BITS), b:u8 bits(3) at(BITS + 1), c:u16 align(sizeof(i32))
+}
+private enum Offset { First = SHIFT + 1, Last = i32(Offset.First) * 2 }
+private var data: u8[2 * sizeof(Block)] align(alignof(Block)) = 7
+private var const SHIFT: i32 = 5
+private var const BITS: i32 = 4
+
+private fn dimensions() {
+    begin("use the same typed facts for arrays, fields, enum codes and alignment")
+    let const n = len(data) / 4
+    let x: u8[n] align(alignof(Block)) = 42
+    let a: Block[sizeof(u16) + 1] = Block { a: 12, b: 5, c: 65535 }
+    let p = &x
+    let q = &data
+    static_assert(len(x) == 16 && sizeof(Block) == 32)
+    check(is_aligned(p, 1 << SHIFT) && is_aligned(q, alignof(Block)), "local and global boundaries")
+    check(x[n - 1] == 42 && data[63] == 7, "computed length")
+    check(len(a) == 3 && a[2].b == 5 && a[1].c == 65535, "record stride")
+    check(bitwidth(Block, a) == 4 && bitoffset(Block, b) == 5 && offsetof(Block, c) == 4, "layout")
+    check(i32(Offset.First) == 6 && i32(Offset.Last) == 12, "earlier enum discriminant")
+    save("dims.plek", "var const N:i32=8\n")
+    save("table.plek", "#import from <st-memory> *\n#import from \"dims.plek\" *\nrecord R repr(C) align(2*N) { x:u8 bits(N/4) at(N-2) }\nvar b:u8[2*sizeof(R)] align(alignof(R))=0\n")
+    detailed_flags()
+    argument("api")
+    argument("table.plek")
+    run("empty", 0)
+    read_report("out")
+    let first = head[field(report, "exports")]
+    expect_field(first, "signature", "record R repr(C) align(16) { x: u8 bits(2) at(6) }")
+    let layout = field(first, "layout")
+    expect_field(layout, "size", "16")
+    expect_field(layout, "alignment", "16")
+    let expr = field(first, "constant_expressions")
+    check(count[expr] == 3, "one formula per request")
+    expect_field(head[expr], "source", "2*N")
+    expect_field(head[expr], "value", "16")
+    expect_field(link[head[expr]], "source", "N/4")
+    expect_field(link[first], "signature", "var b: u8[32] align(16) = 0")
+    expect_field(head[field(link[first], "constant_expressions")], "value", "32")
+}
+
+private fn dimension_errors() {
+    begin("reject invalid dimensions before storage, with evaluated values and reference locations")
+    invalid("#import from \"dims.plek\" *\nrecord T align(N - 2) { x:u8 }\nfn main(){}", "E0130")
+    expect("requested_alignment", "6")
+    let expr = field(report, "constant_expression")
+    expect_field(expr, "source", "N - 2")
+    expect_field(expr, "value", "6")
+    let ref = head[field(expr, "references")]
+    expect_field(ref, "file", "dims.plek")
+    position(ref, "1", "11")
+    expect_field(ref, "name", "N")
+    expect_field(ref, "value", "8")
+    mutate(level_rule("D2"), field(expr, "references"), synthetic(1, "1"), false)
+    invalid("var a:u64[1<<26]=0\nfn main(){}", "E0121")
+    expect("requested_elements", "67108864")
+    expect("max_elements", "33554432")
+    invalid("fn main(){let a:i32[2-5]=0}", "E0121")
+    expect("requested_elements", "-3")
+    invalid("record R { x:u8 bits(2-4) }\nfn main(){}", "E0146")
+    expect("requested_width", "-2")
+    invalid("record R { x:u8 bits(4) at(3-4) }\nfn main(){}", "E0146")
+    expect("requested_bit_offset", "-1")
+    invalid("var n:i32 align(-2147483648)=0\nfn main(){}", "E0130")
+    expect("requested_alignment", "-2147483648")
+    invalid("enum E { A=6, B=2*3 }\nfn main(){}", "E0132")
+    expect_field(field(report, "constant_expression"), "value", "6")
+    must_reject("var data:i32[0]=0\nfn main(){}", "E0121")
+    must_reject("var n:i32=4\nvar a:i32[n]=0\nfn main(){}", "E0149")
+    must_reject("fn f(n:i32){let a:i32[n]=0}\nfn main(){}", "E0149")
+    must_reject("fn f(a:view i32){let b:i32[len(a)]=0}\nfn main(){}", "E0149")
+    must_reject("fn main(){let a:i32[u32(2)]=0}", "E0102")
+    must_reject("fn main(){let n:i32 align(1/0)=1}", "E0202")
+    must_reject("record R { a:u8 bits(1<<32) }\nfn main(){}", "E0213")
+    must_reject("enum E {A=2147483647+1}\nfn main(){}", "E0201")
+    must_reject("fn main(){let a:i32[2147483647+1]=0}", "E0201")
+
+    begin("a size cannot be derived from its unfinished declaration")
+    invalid("#import from <st-memory> *\nrecord R align(N) { a:i32 }\nvar const N:i32=sizeof(R)\nfn main(){}", "E0150")
+    let trace = head[field(report, "cycle")]
+    expect_field(trace, "name", "R")
+    expect_field(link[trace], "name", "N")
+    expect_field(link[link[trace]], "name", "R")
+    must_reject("#import from <st-memory> *\nrecord R {x:i32, y:u8 bits(sizeof(R))}\nfn main(){}", "E0150")
+    must_reject("var a:i32[n]=0\nvar const n:i32=len(a)\nfn main(){}", "E0150")
+    must_reject("fn main(){let a:i32[len(a)]=0}", "E0150")
+}
+
 fn constant_tests() {
     initializers()
     snapshots()
     diagnostics()
     dependencies()
+    dimensions()
+    dimension_errors()
 }

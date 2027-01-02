@@ -35,6 +35,33 @@ private var const ROWS: i32 = 4
 
 The compiler resolves a name when the first expression needs its value. Declare arrays, enum types, enum-valued bindings and record types before their first use. Local bindings still follow statement order. Nested evaluation shares the parser's limit of 128 levels. A cycle reports E0150 at the reference that closes the loop, even if it is in the skipped branch of a boolean expression.
 
+## Sizes and layout
+
+Use an `i32` constant expression for fixed array lengths, `align`, `bits`, `at` and explicit enum codes. A `u32` count needs a checked conversion, for example `i32(N)`. The compiler checks the result before calculating a stride, reserving storage or accepting a discriminant. A fixed array length must be positive and its total storage must fit in 256 MiB.
+
+```c
+#import from [standard] *
+#import from <st-memory> *
+
+record Header repr(C) align(1 << SHIFT) {
+    kind: u8 bits(WIDTH)
+    valid: bool bits(1) at(WIDTH)
+    size: u32 align(sizeof(u32))
+}
+var const SHIFT: i32 = 4
+var const WIDTH: i32 = 3
+
+fn main() {
+    let packet: u8[4 * sizeof(Header)] align(alignof(Header)) = 0
+    let const rows = len(packet) / sizeof(Header)
+    let table: i32[rows] = 0
+    static_assert(len(table) == 4)
+    print(len(packet))
+}
+```
+
+This program prints `64`. A declaration cannot use its own unfinished size. For example, `record Header align(sizeof(Header)) { id:u32 }` and `let buf:u8[len(buf)] = 0` both report E0150. A view or heap buffer has a runtime length. Allocate that storage with [the memory module](memory.md).
+
 ## Reviewing changes
 
 `plekc api` prints `var const ROW_BYTES: i32 = 6`. Changing `CHANNELS` to `4` changes that public signature even though the text of the public declaration stays the same. Use `plekc api FILE --format=json` to see the expression, range, type and value together.
