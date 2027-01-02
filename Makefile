@@ -50,7 +50,7 @@ build/api-check: bootstrap tools/api-check.plek lib/text.plek lib/decimal.plek l
 	PATH=/nonexistent ./plekc build tools/api-check.plek -o $@
 
 check-api: build/api-check
-	@set -eu; for module in text decimal input sort vector format cstr bfloat16 io; do \
+	@set -eu; for module in text decimal input sort vector format cstr bfloat16 io encoding utf8; do \
 	    PATH=/nonexistent ./plekc api "lib/$$module.plek" > "build/$$module.api"; \
 	    PATH=/nonexistent ./build/api-check "api/$$module.api" "build/$$module.api"; \
 	    cmp "api/$$module.api" "build/$$module.api"; \
@@ -98,10 +98,10 @@ test-format: build/test-format build/test-format-d2
 	@ulimit -s 1024 && timeout 30 env PATH=/nonexistent ./build/test-format
 	@ulimit -s 1024 && timeout 30 env PATH=/nonexistent ./build/test-format-d2
 
-build/test-cstr: bootstrap tests/cstr_tests.plek tests/support.plek lib/cstr.plek
+build/test-cstr: bootstrap tests/cstr_tests.plek tests/support.plek lib/cstr.plek lib/encoding.plek
 	PATH=/nonexistent ./plekc build tests/cstr_tests.plek -o $@
 
-build/test-cstr-d2: bootstrap tests/cstr_tests.plek tests/support.plek lib/cstr.plek
+build/test-cstr-d2: bootstrap tests/cstr_tests.plek tests/support.plek lib/cstr.plek lib/encoding.plek
 	PATH=/nonexistent ./plekc build tests/cstr_tests.plek --format=json --diagnostics=D2 -o $@
 
 test-cstr: build/test-cstr build/test-cstr-d2
@@ -156,4 +156,4 @@ clean:
 	$(RM) build/test-bfloat16 build/test-bfloat16-d2
 	$(RM) build/test-format build/test-format-d2
 	$(RM) build/test-cstr build/test-cstr-d2
-	$(RM) build/api-check build/text.api build/decimal.api build/input.api build/sort.api build/vector.api build/format.api build/cstr.api build/bfloat16.api
+	$(RM) build/api-check build/text.api build/decimal.api build/input.api build/sort.api build/vector.api build/format.api build/cstr.api build/bfloat16.api build/io.api build/encoding.api build/utf8.api

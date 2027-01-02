@@ -1,0 +1,170 @@
+#import from [standard] *
+#import from <st-system> *
+#import from "../lib/encoding.plek" *
+#import from "../lib/io.plek" *
+#import from "../lib/utf8.plek" *
+#import from [support] *
+#import from [json] *
+#import from [diagnostics] *
+
+private fn write_range(fd: i32, start: i32, end: i32, verify: bool) {
+    let codes: i32[4096] = 0
+    let chunk: u8[16384] = 0
+    let base = start
+    while base < end {
+        let n = end - base
+        if n > len(codes) { n = len(codes) }
+        length = 0
+        for i in 0..n {
+            codes[i] = base + i
+            encode_scalar(base + i)
+        }
+        if verify {
+            switch read_exact(fd, mut chunk[0..length]) {
+                case Err(_) { fail("truncated UTF-8 stream") }
+                case Ok(_) {
+                    for i in 0..length {
+                        check(i32(chunk[i]) == encoded[i], "UTF-8 differs from independent encoder")
+                    }
+                }
+            }
+        } else {
+            switch write_utf8_codes(fd, codes[0..n]) {
+                case Err(_) { fail("valid scalar rejected") }
+                case Ok(total) { check(total == i64(length), "reported byte count") }
+            }
+        }
+        base += n
+    }
+}
+
+private fn all_scalars() {
+    begin("compare every Unicode scalar against the test encoder")
+    let fd = writer("unicode")
+    write_range(fd, 0, 0xd800, false)
+    write_range(fd, 0xe000, 0x110000, false)
+    close_file(fd)
+    fd = reader("unicode")
+    write_range(fd, 0, 0xd800, true)
+    write_range(fd, 0xe000, 0x110000, true)
+    check(read_from(fd) == -1, "no byte order mark, padding or extra terminator")
+    close_file(fd)
+}
+
+private fn controls() {
+    begin("JSON round trip across every escape and the scratch boundary")
+    let codes: i32[518] = 65
+    for i in 0..32 { codes[i + 1] = i }
+    codes[33] = 34
+    codes[34] = 92
+    codes[35] = 47
+    codes[36] = 0x7ff
+    codes[37] = 0x800
+    codes[38] = 0x10ffff
+    codes[39] = 0
+    codes[40] = 0x1f431
+    codes[516] = 31
+    let text = text_from(codes[1..517])
+    let fd = writer("json")
+    let actual: i64 = 0
+    switch write_json_codes(fd, codes[1..517]) {
+        case Ok(n) { actual = n }
+        case Err(_) { fail("unexpected JSON output failure") }
+    }
+    close_file(fd)
+    nodes = saved_nodes
+    used = saved_bytes
+    let parsed = parse_file("json")
+    check(scalar_is(parsed, text), "JSON decoded back to input")
+    check(i64(size) == actual, "quotes and escapes count as bytes")
+    contains("\\u0000")
+    contains("\\u001f")
+    contains("\\\"")
+    contains("\\\\")
+    fd = writer("string")
+    switch write_json_string(fd, text) {
+        case Ok(n) { check(n == actual, "str and slice have equal byte counts") }
+        case Err(_) { fail("valid JSON string rejected") }
+    }
+    close_file(fd)
+    check(same_file("string", "json"), "identical JSON from a str")
+    fd = writer("string")
+    switch write_utf8(fd, text) {
+        case Ok(n) {
+            encode(text)
+            check(n == i64(length), "raw UTF-8 bytes")
+        }
+        case Err(_) { fail("valid text rejected") }
+    }
+    close_file(fd)
+    expect_file("string", text)
+    fd = writer("string")
+    switch write_json_codes(fd, codes[0..0]) {
+        case Ok(n) { check(n == 2, "empty string quotes") }
+        case Err(_) { fail("empty JSON failed") }
+    }
+    close_file(fd)
+    expect_file("string", "\"\"")
+    switch write_utf8(-1, "") {
+        case Ok(n) { check(n == 0, "empty plain output") }
+        case Err(_) { fail("empty raw output touched fd") }
+    }
+}
+
+private fn rejected_scalars() {
+    begin("invalid scalars beyond the first flush must leave the file untouched")
+    let invalid: i32[6] = {-2147483648, -1, 0xd800, 0xdfff, 0x110000, 2147483647}
+    let codes: i32[1025] = 0x10ffff
+    let fd = writer("bad-utf8")
+    for i in 0..len(invalid) {
+        check(utf8_width(invalid[i]) == 0, "invalid scalar width")
+        codes[1024] = invalid[i]
+        switch write_utf8_codes(fd, codes[2..1025]) {
+            case Ok(_) { fail("invalid scalar emitted") }
+            case Err(e) {
+                switch e {
+                    case TextWriteError.InvalidScalar(offset) { check(offset == 1022, "relative index") }
+                    case TextWriteError.Stream(_) { fail("stream touched before validation") }
+                }
+            }
+        }
+        switch write_json_codes(fd, codes) {
+            case Ok(_) { fail("invalid JSON succeeded") }
+            case Err(e) {
+                switch e {
+                    case TextWriteError.InvalidScalar(offset) { check(offset == 1024, "bad JSON scalar") }
+                    case TextWriteError.Stream(_) { fail("stream touched before validation") }
+                }
+            }
+        }
+    }
+    close_file(fd)
+    expect_file("bad-utf8", "")
+    switch write_json_string(-1, "") {
+        case Ok(_) { fail("missing descriptor for JSON quotes") }
+        case Err(e) {
+            switch e {
+                case TextWriteError.InvalidScalar(_) { fail("valid scalar rejected") }
+                case TextWriteError.Stream(reason) {
+                    check(reason.errno == 9 && reason.transferred == 0, "EBADF")
+                    check(reason.operation == IOOperation.Write, "underlying operation")
+                }
+            }
+        }
+    }
+}
+
+fn utf8_tests() {
+    controls()
+    rejected_scalars()
+    all_scalars()
+    begin("standalone JSON writer in ordinary and detailed builds")
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/write-json.plek")
+        run("empty", 0)
+        expect_file("out", "\"C| \\\"Привет\\\"\\u000a🐱\"\n")
+        expect_file("err", "")
+    }
+}

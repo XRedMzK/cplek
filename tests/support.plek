@@ -1,5 +1,6 @@
 #import from [standard] *
 #import from <st-system> *
+#import from "../lib/utf8.plek" *
 
 // Each suite imports this module and compiles to one static executable.
 // All paths are relative to the private test directory created by Make.
@@ -57,6 +58,7 @@ fn push(b: i32) {
     length += 1
 }
 
+// Independent reference for UTF-8 output and JSON parsing.
 fn encode_scalar(c: i32) {
     if c < 128 {
         push(c)
@@ -87,11 +89,9 @@ fn encode(text: str) {
 }
 
 fn write_text(fd: i32, text: str) {
-    encode(text)
-    let i = 0
-    while i < length {
-        write_to(fd, encoded[i])
-        i += 1
+    switch write_utf8(fd, text) {
+        case Ok(_) {}
+        case Err(_) { fail("cannot write test input") }
     }
 }
 

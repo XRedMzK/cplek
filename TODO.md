@@ -239,7 +239,8 @@ def process(data, limit=100, *, strict=True):
 - [x] **Native sorting library.** [Eight algorithms](docs/sort.md) handle mutable `i32` views. The [native tests](tests/sort_tests.plek) check permutations, stability, bounded recursion and scratch requirements.
 - [ ] **Sort typed data directly.** The keyed variants can reorder integer row indices. Sorting the actual records still needs a generic mutable view, a checked comparator and a policy for copying large values.
 - [x] **Checked formatting.** [number-sort](tools/number-sort.plek) now uses [format_into](docs/format.md) for diagnostic messages. The module validates the whole call before modifying caller storage.
-- [ ] **Standard error output.** The sorting tool still maps each error name by hand and writes each ASCII scalar separately. Add reusable UTF-8 output to any descriptor, including short writes, and checked escaping for JSON strings.
+- [x] **Standard error output.** The [sorter](tools/number-sort.plek) gets its error names from [enum_name](docs/enums.md) and sends UTF-8 to stderr. [The text writers](docs/io.md#utf-8-and-json-strings) also quote JSON strings and preserve partial byte counts.
+- [ ] **Composing checked calls.** Writing a diagnostic in the sorter requires a nested switch for a formatting error and another for a stream error. Design concise, explicit propagation that retains the distinct error types and cannot silently discard either failure.
 - [ ] **Formatting literals.** Writing `FormatValue.Signed(i64(line))` for every field adds noise. Check literal patterns and argument types at compile time, preserve their original positions in D2 and keep a recoverable path for runtime patterns. Reuse the decimal printer for floating-point fields.
 
 ## Writing the compiler
@@ -386,7 +387,7 @@ def process(data, limit=100, *, strict=True):
 
 - [x] **Independent checks for diagnostic examples.** Changing a fixture used to hide missing arithmetic facts. The native test and refresh tool now check the public CLI, exact numbers and declaration sites independently of the files they compare.
 
-- [ ] **Byte strings and UTF-8.** Both the emitter and the test harness implement a scalar-to-UTF-8 loop. A shared text writer and a byte-slice type would make file output and binary comparisons shorter.
+- [x] **Byte strings and UTF-8.** [The test harness](tests/support.plek) now writes text with the same bounded UTF-8 writer as the sorting tool. Checked byte slices preserve embedded zeros. The test decoder and reference encoder stay independent.
 - [ ] **Process arguments.** Calls to `argument` accumulate process-wide state until `execute`. Passing a list directly would make the ownership and lifetime of the arguments clear.
 - [x] **Test imports.** The test runners build directly from their entry files using [source modules](docs/modules.md). The compiler checks repeated imports, cycles and conflicting declarations. See [#58](https://github.com/XRedMzK/cplek/issues/58).
 - [ ] **Failure messages.** `check` can report a group and assertion number. Source-location intrinsics would let the runner identify the offending line even after another check is inserted.

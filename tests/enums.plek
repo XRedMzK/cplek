@@ -75,7 +75,37 @@ private fn enum_report(src: str, mode: str, code: str) {
     missing("enum_declaration")
 }
 
+private fn enum_names() {
+    begin("enum_name returns stable unqualified spellings, including imported values")
+    let cold = enum_name(original.phase)
+    check(str_len(cold) == 4 && code_at(cold, 0) == 67, "negative tag")
+    check(code_at(enum_name(Phase.Done), 3) == 101, "maximum tag")
+    check(code_at(enum_name(DEFAULT_PHASE), 0) == 87, "middle tag")
+    check(code_at(cold, 3) == 100, "earlier string remains valid")
+    must_reject("#import from [standard] *\nfn main(){let s=enum_name(1)}", "E0132")
+    must_reject("#import from [standard] *\nfn f()->i32{return 1}\nfn main(){let p=&f\nlet s=enum_name(p)}", "E0132")
+    must_reject("enum E {A} fn main(){let s=enum_name(E.A)}", "E0032")
+    save("labels.plek", "enum Sparse { First = -17, Middle = 400, Last = 42 }")
+    save("names.plek", "#import from [standard] *\n#import from \"labels.plek\" *\nvar calls:i32=0\nfn next()->Sparse{calls+=1\nreturn Sparse.Middle}\nfn main(){print(enum_name(Sparse.First))\nprint(enum_name(next()))\nprint(enum_name(Sparse.Last))\nprint(calls)\nprint(Sparse.Middle)}")
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("names.plek")
+        run("empty", 0)
+        expect_file("out", "First\nMiddle\nLast\n1\nSparse.Middle\n")
+        expect_file("err", "")
+    }
+    save("names.plek", "#import from <st-string> *\n#import from <st-io> *\nenum Mode { Quiet }\nfn main(){exit_process(str_len(enum_name(Mode.Quiet)))}")
+    argument("./plekc")
+    argument("run")
+    argument("names.plek")
+    run("empty", 5)
+    expect_file("out", "")
+    expect_file("err", "")
+}
+
 fn enum_tests() {
+    enum_names()
     begin("nominal enums, discriminants, storage, contracts and conversions")
     enum_storage()
     argument("./plekc")

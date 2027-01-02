@@ -1,0 +1,10 @@
+#import from [standard] *
+#import from "../lib/utf8.plek" *
+
+// One JSON string per line. Counts include the surrounding quotes.
+fn main() {
+    switch write_json_string(1, "C| \"Привет\"\n🐱") {
+        case Ok(_) { write_byte(10) }
+        case Err(_) { exit_process(1) }
+    }
+}

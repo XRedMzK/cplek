@@ -87,11 +87,14 @@ A [fixed array](docs/reviewable-code.md#initializing-arrays) takes one value to 
 - [Typed variadic functions](docs/variadic.md) accept individual values or an existing slice. Try `./plekc run examples/variadic.plek`.
 - [Ordered SIMD](docs/optimization.md#ordered-dot-products) computes four `fp32` or two `fp64` products at a time and accumulates in source order. Compare with a scalar reference using `make test-vector` and `./plekc run tools/vector-bench.plek`.
 - [Optimization reports](docs/optimization.md#inspect-the-implementation) show source ranges, proof conditions and emitted bytes. Try `./plekc explain examples/divide-by-eight.plek --format=json`.
-- [API snapshots](docs/api.md) show public signatures and contracts. Run `./plekc api lib/text.plek --format=json` for machine-readable output or `make check-api` to compare the text, decimal, input, sort, vector, bfloat16, format, cstr and io modules to their reviewed baselines.
+- [API snapshots](docs/api.md) show public signatures and contracts. Run `./plekc api lib/text.plek --format=json` for machine-readable output or `make check-api` to compare the text, decimal, input, sort, vector, bfloat16, format, cstr, io, encoding and utf8 modules to their reviewed baselines.
 - [Binary I/O](docs/io.md) reads and writes checked `u8` slices. Errors carry the operation, errno and completed byte count. Try `./plekc run examples/copy-bytes.plek < examples/main.plek`.
+- [UTF-8 and JSON writers](docs/io.md#utf-8-and-json-strings) accept strings or scalar slices and report byte counts. Try `./plekc run examples/write-json.plek`.
 - The [Linux system module](docs/bootstrap.md#linux-file-and-process-operations) provides file and process operations. [Tests](tests/README.md) run in C Plek.
 
 ## Migration
+
+Starting with v0.23.0, [`enum_name`](docs/enums.md) is reserved. Keep `encoding.plek` beside `cstr.plek` when copying the library. Existing `cstr` signatures are unchanged.
 
 Starting with v0.22.0, `len` of a fixed array participates in compile-time checks. Code that indexes an array at its own length now reports E0204 during compilation. [API snapshots](docs/api.md) show effective constant expressions and retain the original spelling of lone integer literals.
 

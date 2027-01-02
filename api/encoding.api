@@ -1,0 +1,6 @@
+fn utf8_encode(out: mut view u8, c: i32) -> i32
+    requires c >= 0 && c <= 0x10ffff && (c < 0xd800 || c > 0xdfff)
+    requires len(out) >= 1 && (c < 0x80 || len(out) >= 2) && (c < 0x800 || len(out) >= 3) && (c < 0x10000 || len(out) >= 4)
+    ensures result >= 1 && result <= 4 && result <= len(out)
+fn utf8_width(c: i32) -> i32
+    ensures result >= 0 && result <= 4

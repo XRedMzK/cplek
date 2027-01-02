@@ -69,9 +69,12 @@ make test
 - [Контракты функций](docs/contracts.md) проверяют `requires` и `ensures`. В [отчёте D2](docs/contracts.md#inspect-the-evaluated-comparison) видны условие, место вызова или возврата и значения операндов последнего сравнения.
 - [Статические проверки](docs/contracts.md#static-assertions) выполняются при компиляции. Пример проверки заголовка пакета можно запустить командой `./plekc run examples/static-assert.plek`.
 - [Двоичный ввод-вывод](docs/io.md) работает со срезами `u8`. При ошибке доступны операция, код Linux и число уже переданных байтов. Пример запуска — `./plekc run examples/copy-bytes.plek < examples/main.plek`.
+- [Запись UTF-8 и JSON](docs/io.md#utf-8-and-json-strings) принимает строки или срезы кодовых точек и возвращает число байтов. Пример можно запустить командой `./plekc run examples/write-json.plek`.
 - [Операции с файлами и процессами](docs/bootstrap.md#linux-file-and-process-operations) и [тесты на самом C|](tests/README.md).
 
 Ряд возможностей старых версий ещё предстоит перенести. [Примеры для переноса](docs/proposals/) и [заметки о разработке](TODO.md) отделены от исполняемых примеров.
+
+С v0.23.0 имя [`enum_name`](docs/enums.md) зарезервировано. При копировании `cstr.plek` положите рядом `encoding.plek`. Сигнатуры `cstr` сохранились.
 
 С v0.22.0 `len` фиксированного массива участвует в проверках при компиляции. Обращение по индексу, равному длине массива, теперь даёт E0204 уже при сборке.
 

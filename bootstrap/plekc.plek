@@ -2717,34 +2717,30 @@ fn utf8(c: i32) {
 
 // A scalar table supports O(1) indexing. Programs that print text also
 // get a length-prefixed UTF-8 copy so embedded zero bytes survive output.
-fn emit_string(t: i32) {
-    let n = last[t] - first[t] - 2
-    constant(4194304 + pc + 10)
-    ins("e9")
-    let skip = hole()
-    word(n)
-    let i = 0
-    while i < n {
-        word(source[first[t] + 1 + i])
-        i = i + 1
-    }
+fn string_data(start: i32, end: i32) {
+    word(end - start)
+    for i in start..end { word(source[i]) }
     if text_output != 0 {
         let size = hole()
-        i = 0
         embedding = 1
-        while i < n {
-            utf8(source[first[t] + 1 + i])
-            i = i + 1
-        }
+        for i in start..end { utf8(source[i]) }
         embedding = 0
         patch(size, pc - size - 4)
         byte(0)
     }
+}
+
+fn emit_string(t: i32) {
+    constant(image_base + pc + 10)
+    ins("e9")
+    let skip = hole()
+    string_data(first[t] + 1, last[t] - 1)
     resolve(skip)
 }
 
 // Share one table between printing and checked dynamic conversions.
 // eax is preserved. A match returns the label in rsi and its size in edx.
+// A match also leaves the one-based reverse ordinal in ecx.
 // A miss returns a zero address.
 fn enum_lookup(id: i32) {
     if enums[id].lookup_code == 0 {
@@ -2809,6 +2805,36 @@ fn enum_guard(t: i32, id: i32) {
     word(1)
     terminate()
     resolve(ok)
+}
+
+// Materialize str objects only for enums whose names are requested.
+// Use the ordinal from the same checked lookup as printing, including
+// sparse and negative discriminants. Names live as long as literals.
+fn enum_spelling(t: i32) -> i32 {
+    need_string()
+    let kind = expression(1)
+    expect(")")
+    if kind >= 0 || function_kind(kind) {
+        problem(t, "E0132", "INVALID_ENUM", "enum_name expects an enum value")
+    }
+    let id = -kind
+    enum_guard(t, id)
+    if enums[id].name_table == 0 {
+        ins("e9")
+        let skip = hole()
+        let table = pc
+        enums[id].name_table = table
+        reserve(enums[id].count * 4)
+        for i in 0..enums[id].count {
+            let name = variants[enums[id].start + i].name
+            patch(table + (enums[id].count - 1 - i) * 4, image_base + pc)
+            string_data(first[name], last[name])
+        }
+        resolve(skip)
+    }
+    ins("8b048d") // eax = str address at table[ecx - 1]
+    word(image_base + enums[id].name_table - 4)
+    return 3
 }
 
 fn enum_cast(t: i32, id: i32) -> i32 {
@@ -3325,6 +3351,7 @@ fn builtin(t: i32) -> i32 {
     if matches(t, "print") { return 7 }
     if matches(t, "text_from") { return 23 }
     if matches(t, "is_variant") { return 32 }
+    if matches(t, "enum_name") { return 65 }
     if memory_module != 0 && memory_name(t) != 0 { return memory_name(t) }
     if system_module != 0 { return system_name(t) }
     return 0
@@ -3683,9 +3710,9 @@ fn field_end() {
 
 // Scalar enum types have negative symbol IDs. A variant never becomes
 // a free-standing value in a module's namespace.
-record EnumInfo { start: i32, count: i32, lookup_code: i32 }
+record EnumInfo { start: i32, count: i32, lookup_code: i32, name_table: i32 }
 record Variant { name: i32, value: i32 }
-var enums: EnumInfo[4097] = EnumInfo { start: 0, count: 0, lookup_code: 0 }
+var enums: EnumInfo[4097] = EnumInfo { start: 0, count: 0, lookup_code: 0, name_table: 0 }
 var variants: Variant[4096] = Variant { name: 0, value: 0 }
 var variant_count: i32 = 0
 var failed_enum: i32 = 0
@@ -7583,6 +7610,7 @@ fn call(t: i32) -> i32 {
     if layout_query(kind) { return layout_value(kind) }
     if kind == 58 || kind == 59 { return bit_record(kind == 59) }
     if kind == 32 { return variant_test(t) }
+    if kind == 65 { return enum_spelling(t) }
     if kind >= 33 && kind <= 39 { return float_intrinsic(t, kind) }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
     if kind >= 60 && kind <= 64 { return system_call(kind, t) }
