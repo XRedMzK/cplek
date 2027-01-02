@@ -1064,9 +1064,9 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
         if diagnostic_level >= 2 {
             if same_text(code, "E0201") || same_text(code, "E0202") { arithmetic_details() }
             float_diagnostics(t)
-            if bad_alignment >= 0 {
+            if minimum_alignment != 0 {
                 next_key("requested_alignment")
-                decimal(bad_alignment)
+                signed_decimal(bad_alignment)
                 next_key("minimum_alignment")
                 decimal(minimum_alignment)
                 next_key("maximum_alignment")
@@ -1080,6 +1080,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 message("}")
             }
             cycle_evidence()
+            dimension_evidence()
             variadic_evidence()
             list_evidence()
             slot_evidence()
@@ -1106,9 +1107,9 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             }
             if failed_owner != 0 { static_memory_details() }
             if bad_shift.target != 0 { shift_details() }
-            if oversized_count != 0 {
+            if oversized_stride != 0 {
                 next_key("requested_elements")
-                decimal(oversized_count)
+                signed_decimal(oversized_count)
                 next_key("element_bytes")
                 decimal(oversized_stride)
                 next_key("max_elements")
@@ -3325,18 +3326,41 @@ fn identifier() -> i32 {
     return pos - 1
 }
 
-fn array_length(kind: i32) -> i32 {
+// The symbol may not exist yet while sizing a local array or the
+// first field of a record. Dependency paths therefore hold name tokens.
+var sizing_array: i32 = 0
+var sizing_record: i32 = 0
+fn begin_dimension(name: i32) {
+    constant_path[constant_depth] = name
+    constant_depth += 1
+}
+
+fn size_cycle(t: i32, name: i32) {
+    if name != 0 && same(t, name) {
+        cycle_root = name
+        problem(t, "E0150", "CYCLIC_CONSTANT", "size depends on its own declaration")
+    }
+}
+
+fn array_length(kind: i32, name: i32) -> i32 {
     if kind >= 0 && !integer(kind) && !floating(kind) && kind != 2 && kind <= record_base {
         problem(pos - 1, "E0121", "INVALID_BUFFER", "expected numeric, bool, enum, function, record or union elements")
     }
-    let n = literal(1, false).lo
-    if n < 1 { problem(pos - 1, "E0121", "INVALID_BUFFER", "empty buffer") }
+    if float_token[pos] { syntax("an integer") }
+    let t = pos
+    sizing_array = name
+    begin_dimension(name)
+    let n = declaration_value(1).lo
+    constant_depth -= 1
+    sizing_array = 0
     // Check before multiplying. The stride includes all record padding.
     let stride = element_bytes(kind)
-    if n > storage_limit / stride {
+    if n < 1 || n > storage_limit / stride {
+        rejected_dimension = t
         oversized_count = n
         oversized_stride = stride
-        problem(pos - 1, "E0121", "INVALID_BUFFER", "array exceeds the 256 MiB storage limit")
+        if n < 1 { problem(t, "E0121", "INVALID_BUFFER", "array length must be positive") }
+        problem(t, "E0121", "INVALID_BUFFER", "array exceeds the 256 MiB storage limit")
     }
     expect("]")
     return n
@@ -3363,10 +3387,8 @@ fn natural_alignment(kind: i32) -> i32 {
 fn alignment_request() -> i32 {
     if !eat("align") { return 0 }
     expect("(")
-    if !digit(source[first[pos]]) || float_token[pos] {
-        layout_error(pos, "alignment requires an integer literal")
-    }
-    let value = literal(1, false).lo
+    if float_token[pos] { layout_error(pos, "alignment requires an integer") }
+    let value = declaration_value(1).lo
     expect(")")
     if at("align") { layout_error(pos, "duplicate alignment request") }
     return value
@@ -3376,6 +3398,7 @@ fn effective_alignment(site: i32, requested: i32, required: i32, member: i32) ->
     if site == 0 { return required }
     if requested < required || requested > maximum_alignment || (requested & (requested - 1)) != 0 {
         field_problem = member
+        rejected_dimension = site
         bad_alignment = requested
         minimum_alignment = required
         layout_error(site, "alignment must be a power of two from the natural alignment through 4096")
@@ -3420,13 +3443,14 @@ fn place_bits(id: i32, f: i32) {
     expect("bits")
     expect("(")
     let t = pos
-    if !digit(source[first[t]]) || float_token[t] { slot_problem(t, f, "expected a positive literal bit width") }
-    let nbits = literal(1, false).lo
+    if float_token[t] { slot_problem(t, f, "bit width requires an integer") }
+    let nbits = declaration_value(1).lo
     let size = element_bytes(kind)
     let bits = size * 8
     let max_width = bits
     if kind == 2 { max_width = 1 }
-    if nbits == 0 || nbits > max_width {
+    if nbits < 1 || nbits > max_width {
+        rejected_dimension = t
         invalid_width = nbits
         width_limit = max_width
         slot_problem(t, f, "bit width outside the declared type")
@@ -3441,21 +3465,23 @@ fn place_bits(id: i32, f: i32) {
     if field_modifier("at") {
         pos += 2
         let site = pos
-        if !digit(source[first[site]]) || float_token[site] { slot_problem(site, f, "expected a nonnegative bit offset") }
-        let requested_offset = literal(1, false).lo
+        if float_token[site] { slot_problem(site, f, "bit offset requires an integer") }
+        let requested_offset = declaration_value(1).lo
         expect(")")
         if field_modifier("at") { slot_problem(pos, f, "duplicate bit offset") }
         unit = requested_offset / bits * size
         shift = requested_offset % bits
-        let earlier = requested_offset / 8 < cursor ||
+        let earlier = requested_offset < 0 || requested_offset / 8 < cursor ||
             (requested_offset / 8 == cursor && requested_offset % 8 < partial[id])
         if earlier || shift + nbits > bits {
+            rejected_dimension = site
             invalid_position = requested_offset
             invalid_width = nbits
             width_limit = max_width
             next_byte = cursor
             next_bit = partial[id]
             unit_width = bits
+            if requested_offset < 0 { slot_problem(site, f, "bit offset must be nonnegative") }
             if earlier { slot_problem(site, f, "bit offset overlaps an earlier field or padding") }
             slot_problem(site, f, "bit-field crosses its aligned storage unit")
         }
@@ -3521,17 +3547,17 @@ fn slot_evidence() {
         next_key("record_bytes")
         decimal(record_bytes[bad_packing])
     }
-    if invalid_width >= 0 {
+    if width_limit != 0 {
         next_key("requested_width")
-        decimal(invalid_width)
+        signed_decimal(invalid_width)
         next_key("min_width")
         decimal(1)
         next_key("max_width")
         decimal(width_limit)
     }
-    if invalid_position >= 0 {
+    if unit_width != 0 {
         next_key("requested_bit_offset")
-        decimal(invalid_position)
+        signed_decimal(invalid_position)
         next_key("first_free_bit")
         if next_byte == storage_limit { message("2147483648") } else { decimal(next_byte * 8 + next_bit) }
         next_key("unit_bits")
@@ -3705,8 +3731,11 @@ fn enum_declaration() {
         if variant_count >= 4096 { limit("enum variant limit") }
         let name = identifier()
         let value = 0
+        let explicit = 0
         if eat("=") {
-            value = literal(1, eat("-")).lo
+            explicit = pos
+            if float_token[pos] { syntax("an integer") }
+            value = declaration_value(1).lo
         } else {
             if enums[id].count != 0 {
                 let previous = variants[variant_count - 1].value
@@ -3722,6 +3751,7 @@ fn enum_declaration() {
                 problem(name, "E0103", "DUPLICATE_NAME", "duplicate enum variant")
             }
             if value == variants[i].value {
+                rejected_dimension = explicit
                 previous_name = variants[i].name
                 problem(name, "E0132", "INVALID_ENUM", "duplicate enum discriminant")
             }
@@ -4113,6 +4143,8 @@ fn variant_test(t: i32) -> i32 {
 fn record_declaration() {
     let t = identifier()
     let id = bind(t, 0)
+    sizing_record = t
+    begin_dimension(t)
     field_start[id] = fields
     if eat("repr") {
         expect("(")
@@ -4154,6 +4186,8 @@ fn record_declaration() {
     record_bytes[id] = align_up(record_bytes[id], record_alignment[id])
     record_mask[id] = packed_layout(id)
     expect("}")
+    constant_depth -= 1
+    sizing_record = 0
 }
 
 fn require_field(layout: i32, t: i32) -> i32 {
@@ -4621,7 +4655,7 @@ fn array_list(t: i32, kind: i32, location: i32, n: i32) {
 fn record_binding(t: i32, kind: i32, immutable: bool, global: bool) {
     let n = 1
     let array = eat("[")
-    if array { n = array_length(kind) }
+    if array { n = array_length(kind, t) }
     let alignment = storage_alignment(kind)
     expect("=")
     let layout = kind - record_base
@@ -4706,15 +4740,14 @@ var cycle_root: i32 = 0
 
 fn cycle_evidence() {
     if cycle_root == 0 { return }
-    let id = cycle_root
     next_key("cycle")
     message("[")
     let start = 0
-    while constant_path[start] != id { start += 1 }
-    constant_path[constant_depth] = id
+    while constant_path[start] != cycle_root { start += 1 }
+    constant_path[constant_depth] = cycle_root
     for i in start..constant_depth + 1 {
         if i != start { message(",") }
-        let name = names[constant_path[i]]
+        let name = constant_path[i]
         message("{")
         json_position(name)
         next_key("name")
@@ -4727,13 +4760,12 @@ fn cycle_evidence() {
 fn resolve_constant(id: i32, site: i32) {
     if has_fact[id] != 0 { return }
     if constant_index[id].visiting {
-        cycle_root = id
+        cycle_root = names[id]
         problem(site, "E0150", "CYCLIC_CONSTANT", "cyclic constant dependency")
     }
     let resume = pos
     constant_index[id].visiting = true
-    constant_path[constant_depth] = id
-    constant_depth += 1
+    begin_dimension(names[id])
     pos = constant_index[id].start
     let initial = declaration_value(types[id])
     end_line()
@@ -4768,7 +4800,7 @@ fn global_binding() -> i32 {
     let boundary = size
     if eat("[") {
         if immutable { problem(pos - 1, "E0121", "INVALID_BUFFER", "constant buffer") }
-        lengths[id] = array_length(kind)
+        lengths[id] = array_length(kind, t)
         size = (lengths[id] * element_bytes(kind) + 3) / 4 * 4
     }
     let alignment = storage_alignment(kind)
@@ -5448,6 +5480,41 @@ fn api_value(item: Evaluation, json: bool) {
             write_static_integer(item.value, item.kind)
         }
     }
+}
+
+var rejected_dimension: i32 = 0
+var constant_reference: i32[133122] = 0
+
+fn dimension_evidence() {
+    let t = rejected_dimension
+    if t == 0 { return }
+    let item = evaluated[t]
+    next_key("constant_expression")
+    message("{")
+    json_range(t, item.stop - 1)
+    next_key("source")
+    original_text(t, item.stop - 1)
+    next_key("value")
+    signed_decimal(item.value.lo)
+    next_key("references")
+    message("[")
+    let first_ref = true
+    for i in t..item.stop {
+        let id = constant_reference[i]
+        if id == 0 { continue }
+        if !first_ref { message(",") }
+        first_ref = false
+        message("{")
+        json_position(names[id])
+        next_key("name")
+        token_text(names[id])
+        next_key("type")
+        json_string(type_name(types[id]))
+        next_key("value")
+        api_value(Evaluation { stop:0, kind:types[id], value:facts[id] }, true)
+        message("}")
+    }
+    message("]}")
 }
 
 fn api_expressions(start: i32, end: i32) {
@@ -6268,6 +6335,7 @@ fn layout_query(kind: i32) -> bool {
 // arithmetic and allocation checks can reject impossible byte counts.
 fn layout_value(kind: i32) -> i32 {
     let t = pos
+    size_cycle(t, sizing_record)
     let element = layout_type()
     let value = element_bytes(element)
     if kind == 30 && element > record_base {
@@ -7377,6 +7445,13 @@ fn call(t: i32) -> i32 {
         expect(")")
         check_owner(buffer, name, false, false)
         buffer_length(buffer)
+        // The size of an array is immutable even when its elements change.
+        // Views and pointers retain a runtime length.
+        known = 0
+        if lengths[buffer] > 0 {
+            fact = signed_fact(lengths[buffer])
+            known = 1
+        }
         return 1
     }
     if variant_count != 0 {
@@ -7917,7 +7992,7 @@ fn atom(hint: i32) -> i32 {
         let kind = call(t)
         if checked_result(kind) { result_source = 0 }
         operand_id = 0
-        if number_type(t) == 0 && !layout_query(builtin(t)) && (kind >= 0 || enums[find(t)].count == 0) { known = 0 }
+        if number_type(t) == 0 && !matches(t, "len") && !layout_query(builtin(t)) && (kind >= 0 || enums[find(t)].count == 0) { known = 0 }
         return project(kind)
     }
     if predicate == 2 && !star {
@@ -8740,7 +8815,7 @@ fn declaration_value(wanted: i32) -> Bits {
         problem(start, "E0132", "INVALID_ENUM", "use a qualified variant or checked enum conversion")
     }
     require_at(start, actual, wanted)
-    if command_mode == 4 {
+    if command_mode == 4 || diagnostic_level == 2 {
         evaluated[start] = Evaluation { stop:pos, kind:wanted, value:fact }
     }
     constant_start = outer
@@ -8813,6 +8888,7 @@ fn constant_atom(hint: i32) -> i32 {
     pos += 1
     if eat("(") {
         if matches(t, "len") {
+            size_cycle(pos, sizing_array)
             let item = lookup(identifier())
             if lengths[item] <= 0 { nonconstant(t) }
             expect(")")
@@ -8840,6 +8916,7 @@ fn constant_atom(hint: i32) -> i32 {
         (!integer(kind) && kind != 2 && (kind >= 0 || function_kind(kind))) { nonconstant(t) }
     fact = facts[id]
     operand_id = id
+    if diagnostic_level == 2 { constant_reference[t] = id }
     return kind
 }
 
@@ -9078,7 +9155,7 @@ fn local_binding() {
         return
     }
     if eat("[") {
-        let n = array_length(annotation)
+        let n = array_length(annotation, t)
         let alignment = storage_alignment(annotation)
         expect("=")
         let cells = (n * element_bytes(annotation) + 3) / 4

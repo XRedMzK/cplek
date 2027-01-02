@@ -27,7 +27,9 @@ Use a JSON reader that preserves integer digits. The [64-bit checks](../integers
 
 ## Compile-time assertions
 
-E0150 reports a cycle among named constants. D2 includes a `cycle` array of names and declaration ranges, repeating the first declaration at the end. The primary range points to the reference that closes the cycle.
+An invalid evaluated length, alignment, width, offset or duplicate explicit enum code can include `constant_expression` at D2. It contains the formula, its value, its source range and direct references with declaration positions. Negative requests retain their sign.
+
+E0150 reports a cycle among named constants or a dependency on an unfinished size. D2 includes a `cycle` array of names and declaration ranges, repeating the first declaration at the end. The primary range points to the reference that closes the cycle.
 
 E0149 identifies a runtime operand in a [constant declaration expression](../constants.md). D2 adds `expression_start` with the enclosing expression's starting token.
 

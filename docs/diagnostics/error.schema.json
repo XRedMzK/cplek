@@ -191,7 +191,7 @@
     "D0": {
       "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
       "properties": {
-        "selector_type": false, "missing": false, "cycle": false, "expression_start": false, "field_declaration": false, "requested_width": false, "bit_offset": false,
+        "selector_type": false, "missing": false, "constant_expression": false, "cycle": false, "expression_start": false, "field_declaration": false, "requested_width": false, "bit_offset": false,
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
         "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false,
         "assertion": false, "note": false, "module": false, "function": false, "contract": false, "last_comparison": false, "call": false, "return_site": false
@@ -199,12 +199,32 @@
     },
     "D1": {
       "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
-      "properties": { "cycle": false, "expression_start": false, "field_declaration": false, "requested_width": false, "bit_offset": false, "sources": false, "last_comparison": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
+      "properties": { "constant_expression": false, "cycle": false, "expression_start": false, "field_declaration": false, "requested_width": false, "bit_offset": false, "sources": false, "last_comparison": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
       "properties": {
         "enum": { "type": "string", "minLength": 1 },
+        "constant_expression": {
+          "$ref": "#/$defs/location",
+          "required": ["source", "value", "references"],
+          "properties": {
+            "source": { "type": "string", "minLength": 1 },
+            "value": { "type": "integer" },
+            "references": {
+              "type": "array",
+              "items": {
+                "$ref": "#/$defs/location",
+                "required": ["name", "type", "value"],
+                "properties": {
+                  "name": { "type": "string", "minLength": 1 },
+                  "type": { "type": "string", "minLength": 1 },
+                  "value": { "anyOf": [{ "type": "integer" }, { "enum": [true, false] }] }
+                }
+              }
+            }
+          }
+        },
         "cycle": {
           "type": "array", "minItems": 2,
           "items": {
@@ -260,19 +280,19 @@
         "parameter": { "$ref": "#/$defs/location", "required": ["name"], "properties": { "name": { "type": "string" } } },
         "callback_parameter": { "type": "integer", "minimum": 0, "description": "First mismatched callback parameter, zero-based." },
         "released_at": { "$ref": "#/$defs/location" },
-        "requested_alignment": { "type": "integer", "minimum": 0 },
+        "requested_alignment": { "type": "integer" },
         "minimum_alignment": { "type": "integer", "minimum": 1 },
         "maximum_alignment": { "const": 4096 },
         "requested_bytes": { "type": "integer" },
         "radix": { "enum": [2, 16] },
         "literal": { "type": "string", "minLength": 3 },
-        "requested_bit_offset": { "type": "integer", "minimum": 0 },
+        "requested_bit_offset": { "type": "integer" },
         "first_free_bit": { "type": "integer", "minimum": 0 },
         "unit_bits": { "enum": [8, 16, 32, 64] },
-        "requested_width": { "type": "integer", "minimum": 0 },
+        "requested_width": { "type": "integer" },
         "min_width": { "const": 1 },
         "max_width": { "enum": [1, 8, 16, 32, 64] },
-        "requested_elements": { "type": "integer", "minimum": 1 },
+        "requested_elements": { "type": "integer" },
         "element_bytes": { "type": "integer", "minimum": 1 },
         "max_elements": { "type": "integer", "minimum": 1 },
         "byte_limit": { "type": "integer", "minimum": 1 },
