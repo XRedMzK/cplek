@@ -46,6 +46,9 @@ var const scalar_limit: i32 = 524288
 var const token_limit: i32 = 131072
 // Reserve an additional 8192 scalars and 2048 tokens for unit zero.
 var source: i32[532738] = 0
+// The scanner decodes escapes in place. JSON contracts quote the original
+// scalars, including whitespace and escapes in character literals.
+var spelling: i32[532738] = 0
 var first: i32[133122] = 0
 var last: i32[133122] = 0
 var line_of: i32[133122] = 0
@@ -536,9 +539,19 @@ fn token_text(t: i32) {
     diagnostic_byte(34)
 }
 
+fn original_text(start: i32, stop: i32) {
+    diagnostic_byte(34)
+    for i in first[start]..first[stop] + width[stop] { json_scalar(spelling[i]) }
+    diagnostic_byte(34)
+}
+
 fn error_prefix(t: i32, code: str, tag: str, reason: str) {
+    range_prefix(t, t, code, tag, reason)
+}
+
+fn range_prefix(t: i32, stop: i32, code: str, tag: str, reason: str) {
     message("{")
-    json_position(t)
+    json_range(t, stop)
     next_key("code")
     json_string(code)
     next_key("error")
@@ -1366,6 +1379,7 @@ fn scan() {
         initial = false
         if skip == false {
             source[n] = value
+            if diagnostic_level > 0 { spelling[n] = value }
             n = n + 1
             if value == 10 {
                 line_of[0] = line_of[0] + 1
@@ -5784,17 +5798,33 @@ fn emit_stderr() {
 
 // Only D2 needs an origin slot. Preserve the original declaration through
 // nested views and reuse the owner's slot for its release site after free.
-fn push_location(t: i32) {
+fn location_address(t: i32, stop: i32) -> i32 {
     let site = fragment()
     let size = hole()
     message("{")
-    json_position(t)
+    json_range(t, stop)
     message("}")
     embedding = 0
     patch(size, pc - size - 4)
     resolve(site)
+    return image_base + size
+}
+
+fn push_location(t: i32) {
+    let address = location_address(t, t)
     ins("68")
-    word(4194304 + size)
+    word(address)
+}
+
+// Pass the call location in r11 after evaluating all arguments. Only a
+// precondition needs it. An indirect target is known at runtime, and a
+// foreign call can transfer control back through a shared callback.
+fn contract_origin(t: i32, id: i32) {
+    if diagnostic_level != 2 { return }
+    if id <= symbol_limit && bodies[id] > 0 && !matches(bodies[id], "requires") { return }
+    let address = location_address(t, pos - 1)
+    ins("41bb")
+    word(address)
 }
 
 fn push_origin(id: i32) {
@@ -7387,6 +7417,7 @@ fn variadic_import(t: i32, id: i32) {
     }
     expect(")")
 
+    contract_origin(t, id)
     // Use this site's own adapter. The declaration, its fixed parameter
     // table and the GOT slot are shared and never reshaped by a call.
     call_edge(id, 0, 0)
@@ -7452,6 +7483,7 @@ fn invocation(t: i32, id: i32) -> i32 {
         variadic_import(t, id)
     } else {
         expect(")")
+        contract_origin(t, id)
         emit_call(id)
     }
     loans = saved
@@ -9113,7 +9145,47 @@ fn control(loop: bool) -> bool {
     return false
 }
 
-fn contract_check(kind: i32) {
+fn contract_failure(kind: i32, keyword: i32, site: i32, stop: i32) {
+    if diagnostic_level < 0 {
+        ins("e9")
+        word(6)
+        if kind == 1 { let pre_failure = trap("E0401") } else { let post_failure = trap("E0402") }
+        return
+    }
+    let part = fragment()
+    if kind == 1 {
+        range_prefix(keyword, pos - 1, "E0401", "PRECONDITION_FAILED", "precondition evaluated to false")
+    } else {
+        range_prefix(keyword, pos - 1, "E0402", "POSTCONDITION_FAILED", "postcondition evaluated to false")
+    }
+    if diagnostic_level > 0 {
+        next_key("function")
+        token_text(names[current])
+        next_key("contract")
+        original_text(keyword, pos - 1)
+    }
+    if diagnostic_level == 2 {
+        if kind == 1 {
+            next_key("call")
+            write_fragment(part)
+            ins("488b75f88b164883c604") // length-prefixed location from the actual caller
+            emit_stderr()
+            part = fragment()
+        } else {
+            next_key("return_site")
+            message("{")
+            json_range(site, stop)
+            message("}")
+        }
+    }
+    message("}\n")
+    write_fragment(part)
+    ins("bf")
+    word(1)
+    terminate()
+}
+
+fn contract_check(kind: i32, site: i32, stop: i32) {
     need_bool()
     let keyword = pos - 1
     predicate = kind
@@ -9122,19 +9194,17 @@ fn contract_check(kind: i32) {
     predicate = 0
     ins("85c00f85")
     let ok = hole()
-    ins("e9")
-    word(6)
-    if kind == 1 { let pre_failure = trap("E0401") } else { let post_failure = trap("E0402") }
+    contract_failure(kind, keyword, site, stop)
     resolve(ok)
 }
 
 // Save the result once. Postconditions read the original argument slots
 // even when the body has reassigned a parameter.
-fn postconditions() {
+fn postconditions(site: i32) {
     ins("488945f8")
     let resume = pos
     pos = post
-    while eat("ensures") { contract_check(2) }
+    while eat("ensures") { contract_check(2, site, resume - 1) }
     if at("{") == false { syntax("{") }
     pos = resume
     ins("488b45f8")
@@ -9163,7 +9233,7 @@ fn statement() -> bool {
                 word(16 + 8 * arg_slots[current])
                 copy_record(types[current], 1)
             }
-            if post != 0 { postconditions() }
+            if post != 0 { postconditions(site) }
         }
         end_line()
         check_results(globals + arity[current], site, "return")
@@ -9416,6 +9486,7 @@ fn foreign_adapter(id: i32, shape: CallShape) {
     ins("48892c25")
     word(active_adapter)
     ins("500fae5de0") // save the C Plek MXCSR at rbp-32
+    if diagnostic_level == 2 { ins("44895de4") } // rbp-28 holds the active call location
     ins("4881e4") // align before reserving stack arguments
     word(-plan.boundary)
     if plan.stack_bytes > 0 {
@@ -9544,6 +9615,11 @@ fn callback_adapter(id: i32, foreign_call: i32) {
         }
         ins("50")
     }
+    if diagnostic_level == 2 && matches(bodies[id], "requires") {
+        ins("4c8b1c25")
+        word(active_adapter)
+        ins("458b5be4") // load this invocation's location, even on a reused callback
+    }
     emit_invocation(id, foreign_call)
     if types[id] > record_base {
         if result_size <= 16 { abi_record_result(types[id], true) }
@@ -9643,7 +9719,11 @@ fn compile_function(id: i32) {
     ins("4c39f4")          // cmp rsp,r14 before touching any local slot
     stack_guard(names[id], 131, "E0206 STACK_LIMIT_EXCEEDED")
     let body_start = pc
-    while eat("requires") { contract_check(1) }
+    if diagnostic_level == 2 && at("requires") {
+        frame = 8
+        ins("4c895df8") // save the origin before evaluating any clause
+    }
+    while eat("requires") { contract_check(1, 0, 0) }
     post = 0
     if at("ensures") {
         if types[id] == 0 { problem(pos, "E0120", "INVALID_CONTRACT", "void function cannot have ensures") }
