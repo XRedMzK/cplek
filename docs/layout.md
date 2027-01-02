@@ -38,10 +38,38 @@ The program prints `24`, `8`, `2`, `8` and `16`, one value per line. The first t
 
 - The [System V AMD64 ABI, sections 3.1.2 and 3.2](https://jyywiki.cn/OS/manuals/sysv-abi.pdf#page=17) describes data representation and calling conventions separately. C Plek uses these layouts for [foreign calls](ffi.md). Ordinary C Plek functions keep their internal calling convention.
 - With `repr(C)`, field size and required alignment are both 1 byte for `bool`, `i8` and `u8`, 2 for 16-bit integers, 4 for 32-bit integers and `fp32`, and 8 for 64-bit integers and `fp64`. Values use little-endian storage. Booleans occupy one byte containing 0 or 1. A nested record must also have `repr(C)`. The compiler rejects `str`, `char`, pointer, view, native record and tagged union fields with E0130. The internal string representation has no corresponding foreign contract.
-- With the default native layout, each field has a slot of at least four bytes. Narrow values occupy the low bytes of the slot. A 64-bit field uses an eight-byte slot. A native record of three bytes declared as three `u8` fields occupies 12 bytes. The same fields under `repr(C)` occupy 3 bytes.
-- In both layouts, fields remain in declaration order. Each starts at the next offset satisfying its alignment. The largest field alignment determines the record alignment. The size rounds up to that boundary, so consecutive elements have the same alignment. Padding carries no user data. Use a defined encoding for files and network messages.
+- With the default native layout, each ordinary field has a slot of at least four bytes. Narrow values occupy the low bytes of the slot. A 64-bit field uses an eight-byte slot. A native record of three bytes declared as three `u8` fields occupies 12 bytes. The same fields under `repr(C)` occupy 3 bytes.
+- In both layouts, fields remain in declaration order. An ordinary field starts at the next byte offset satisfying its alignment. The largest field alignment determines the record alignment. The size rounds up to that boundary, so consecutive elements have the same alignment. Padding carries no user data. Use a defined encoding for files and network messages.
 - `repr(C)` needs no library import. Import `<st-memory>` to query layout inside a function or a contract. `sizeof(T)` returns element stride in bytes, `alignof(T)` returns the required alignment and `offsetof(T, field)` returns the field's byte offset. Each returns a known `i32` value. An unknown field reports E0125 and a scalar passed to `offsetof` reports E0130.
 - A [JSON API snapshot](api.md) includes offsets and field sizes. Changing the representation changes the text signature too. Review the API diff before sharing the new layout with callers.
+
+## Bit-fields
+
+Add `bits(N)` after an integer or boolean field type to store exactly N bits. In this example all three fields fit in one byte. Run `./plekc run examples/bit-fields.plek` to check the size and update the signed value.
+
+```c
+record Header repr(C) {
+    kind: u8 bits(3)
+    delta: i8 bits(4)
+    ready: bool bits(1)
+}
+```
+
+| Field | Bits in byte zero | Range |
+| --- | --- | --- |
+| `kind` | 0 through 2 | 0 through 7 |
+| `delta` | 3 through 6 | −8 through 7 |
+| `ready` | 7 | `false` or `true` |
+
+The [C23 draft, section 6.7.2.1](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3096.pdf#page=123) leaves allocation order to the implementation. Here the [System V AMD64 bit-field rules](https://jyywiki.cn/OS/manuals/sysv-abi.pdf#page=19) apply to `repr(C)`. Native records use the same rule for explicitly sized bit-fields. Ordinary native fields retain the four-byte minimum slot.
+
+- Each field fits entirely inside one naturally aligned unit of its declared integer type. Allocation starts at the next free bit, from least significant to most significant. If the remaining bits are insufficient, the field starts in the next unit. Different field types can share storage. A following ordinary field begins at or after the next free byte, subject to its own alignment.
+- The width is a positive integer literal up to the number of bits in the declared type. `bool` requires exactly one bit. A bit-field contributes the alignment of its type to the record. Request stronger alignment on the enclosing record.
+- Reads have the declared type. Signed fields use two's complement and sign extension. Assignments and constructors require that type and check the narrower range. Compound operations first check arithmetic in the declared type, then check the result against the field width. [E0217](diagnostics/README.md#bit-fields) fires before a lossy store.
+- Every field needs an initializer. The compiler copies packed data with the enclosing record, including across calls and returns. A field update preserves neighboring bits, including changes made while evaluating the right-hand side. Concurrent updates to a shared byte need synchronization.
+- A bit-field has no independent byte address. Taking its address, using it as an atomic or volatile memory operand or passing it to `offsetof` is invalid, even for a full-width field. A pointer to the enclosing record still supports normal checked field access.
+
+See the [native bit-field tests](../tests/bit_fields.plek) for all 256 one-byte headers, widths 1 through 64, nested arrays, contracts and storage after heap growth.
 
 ## Nested records
 

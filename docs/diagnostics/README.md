@@ -110,3 +110,9 @@ Unsupported trailing types in a [variadic import](../ffi.md#variadic-imports) re
 ## Array initializers
 
 E0145 (`ARRAY_LENGTH_MISMATCH`) identifies an incomplete or oversized [initializer list](../reviewable-code.md#initializing-arrays). The primary location is the closing brace for a short list and the first excess element for a long one. D2 gives the declaration in `array`, the zero-based `element_index` and both `expected_elements` and `received_elements`. An element with the wrong type or a constant overflow keeps its own diagnostic code and includes this list context at D2.
+
+## Bit-fields
+
+E0146 (`INVALID_BIT_FIELD`) reports an invalid [bit-field declaration or address](../layout.md#bit-fields). D2 includes `requested_width`, `min_width` and `max_width` for a literal outside the allowed width range.
+
+E0217 (`BIT_FIELD_RANGE`) identifies a value that fits the declared type but cannot fit the stored bit width. Known failures are rejected while compiling. Other writes are checked at runtime. D2 gives the field and its declaration, the declared `target` type, `bit_offset` within its immediate record, `bit_width`, `min`, `max`, `value` and `write_blocked: true`. For `delta: i8 bits(4)`, assigning −9 reports limits −8 and 7. A value that already overflows the declared integer type still reports E0201.

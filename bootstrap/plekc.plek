@@ -1066,6 +1066,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
             variadic_evidence()
             list_evidence()
+            slot_evidence()
             if uncovered_kind < 0 { enum_header(-uncovered_kind) }
             if tagged(uncovered_kind) { union_details(uncovered_kind - record_base) }
             if failed_union != 0 { union_details(failed_union) }
@@ -3359,9 +3360,125 @@ fn storage_alignment(kind: i32) -> i32 {
     return effective_alignment(site, alignment_request(), natural_alignment(kind), 0)
 }
 
+// Bit positions are relative to a naturally aligned storage unit. Keeping
+// a byte cursor and a partial byte avoids overflowing i32 at the size limit.
+record BitSlot { shift: i32, width: i32 }
+var bit_slots: BitSlot[4096] = BitSlot { shift: 0, width: 0 }
+var partial: i32[4097] = 0
+var invalid_width: i32 = -1
+var width_limit: i32 = 0
+var failed_slot: i32 = -1
+
+fn slot_problem(t: i32, f: i32, reason: str) {
+    field_problem = field_token[f]
+    problem(t, "E0146", "INVALID_BIT_FIELD", reason)
+}
+
+// The next line may start a regular field named bits or align.
+fn field_modifier(name: str) -> bool {
+    return at(name) && pos < tokens && matches(pos + 1, "(")
+}
+
+fn place_bits(id: i32, f: i32) {
+    let kind = field_type[f]
+    if !integer(kind) && kind != 2 {
+        slot_problem(pos, f, "bit-fields require an integer or bool")
+    }
+    expect("bits")
+    expect("(")
+    let t = pos
+    if !digit(source[first[t]]) || float_token[t] { slot_problem(t, f, "expected a positive literal bit width") }
+    let nbits = literal(1, false).lo
+    let size = element_bytes(kind)
+    let bits = size * 8
+    let max_width = bits
+    if kind == 2 { max_width = 1 }
+    if nbits == 0 || nbits > max_width {
+        invalid_width = nbits
+        width_limit = max_width
+        slot_problem(t, f, "bit width outside the declared type")
+    }
+    expect(")")
+    if field_modifier("align") || field_modifier("bits") { slot_problem(pos, f, "specify a single width without field alignment") }
+
+    let cursor = record_bytes[id]
+    if partial[id] != 0 { cursor -= 1 }
+    let unit = cursor / size * size
+    let shift = (cursor - unit) * 8 + partial[id]
+    if shift + nbits > bits {
+        unit += size
+        shift = 0
+    }
+    if unit > storage_limit - size { slot_problem(t, f, "bit-field exceeds the 256 MiB storage limit") }
+    field_offset[f] = unit
+    bit_slots[f] = BitSlot { shift: shift, width: nbits }
+    if size > record_alignment[id] { record_alignment[id] = size }
+    partial[id] = (shift + nbits) % 8
+    record_bytes[id] = unit + (shift + nbits + 7) / 8
+    record_extent[id] = record_bytes[id]
+    if c_layout[id] != 0 && unit < 16 { integer_fields[id] |= 1 << unit }
+}
+
+fn bit_member(f: i32) -> bool { return f >= 0 && bit_slots[f].width != 0 }
+
+fn slot_mask(nbits: i32) -> u64 {
+    if nbits == 64 { return 0xffff_ffff_ffff_ffff }
+    return (u64(1) << nbits) - 1
+}
+
+fn slot_header(f: i32) {
+    let kind = field_type[f]
+    let nbits = bit_slots[f].width
+    let high = slot_mask(nbits)
+    let low: u64 = 0
+    if signed_type(kind) {
+        high >>= 1
+        low = ~high
+    }
+    next_key("field_declaration")
+    message("{")
+    json_position(field_token[f])
+    next_key("name")
+    token_text(field_token[f])
+    message("}")
+    next_key("target")
+    json_string(type_name(kind))
+    next_key("bit_width")
+    decimal(nbits)
+    next_key("bit_offset")
+    decimal(field_offset[f] * 8 + bit_slots[f].shift)
+    next_key("min")
+    write_static_integer(float_bits(low), kind)
+    next_key("max")
+    write_static_integer(float_bits(high), kind)
+    next_key("write_blocked")
+    message("true")
+    next_key("value")
+}
+
+fn slot_evidence() {
+    if invalid_width >= 0 {
+        next_key("requested_width")
+        decimal(invalid_width)
+        next_key("min_width")
+        decimal(1)
+        next_key("max_width")
+        decimal(width_limit)
+    }
+    if failed_slot >= 0 {
+        slot_header(failed_slot)
+        write_static_integer(fact, field_type[failed_slot])
+    }
+}
+
 // A nested value carries its full stride, including tail padding.
 // Its alignment can be much smaller than its size.
 fn place_field(id: i32, f: i32) {
+    if field_modifier("bits") {
+        place_bits(id, f)
+        return
+    }
+    partial[id] = 0
     let kind = field_type[f]
     let size = element_bytes(kind)
     let alignment = natural_alignment(kind)
@@ -3369,7 +3486,7 @@ fn place_field(id: i32, f: i32) {
         if size < 4 { size = 4 }
         if alignment < 4 { alignment = 4 }
     }
-    if at("align") {
+    if field_modifier("align") {
         let site = pos + 2
         alignment = effective_alignment(site, alignment_request(), alignment, field_token[f])
         explicit_field[f] = alignment
@@ -3975,19 +4092,21 @@ fn require_field(layout: i32, t: i32) -> i32 {
     return f
 }
 
-record FieldPath { kind: i32, offset: i32 }
+record FieldPath { kind: i32, offset: i32, member: i32 }
 
 // The caller has consumed the first dot (or the comma in offsetof).
 fn field_path(kind: i32) -> FieldPath {
     let offset = 0
+    let member = -1
     while true {
         if kind <= record_base { layout_error(pos, "expected a record before this field") }
         let f = require_field(kind - record_base, identifier())
+        member = f
         offset += field_offset[f]
         kind = field_type[f]
         if !eat(".") { break }
     }
-    return FieldPath { kind: kind, offset: offset }
+    return FieldPath { kind: kind, offset: offset, member: member }
 }
 
 fn global_field(kind: i32) {
@@ -4112,6 +4231,139 @@ fn local_copy(kind: i32) -> i32 {
     return offset
 }
 
+// Recover the declared signedness even when a field starts mid-byte.
+fn extract_slot(f: i32) {
+    if !bit_member(f) { return }
+    let kind = field_type[f]
+    let slot = bit_slots[f]
+    let bits = 32
+    if wide(kind) { bits = 64 }
+    let left = bits - slot.shift - slot.width
+    if left != 0 {
+        if bits == 64 { byte(72) }
+        ins("c1e0")
+        byte(left)
+    }
+    if slot.width < bits {
+        if bits == 64 { byte(72) }
+        if signed_type(kind) { ins("c1f8") } else { ins("c1e8") }
+        byte(bits - slot.width)
+    }
+}
+
+fn slot_guard(t: i32, f: i32) {
+    let kind = field_type[f]
+    let nbits = bit_slots[f].width
+    if kind == 2 || nbits == element_bytes(kind) * 8 { return }
+    if known != 0 {
+        let v = (unpack_word(fact.hi) << 32) | unpack_word(fact.lo)
+        let high = slot_mask(nbits)
+        if signed_type(kind) {
+            high >>= 1
+            if v >= ~high { return }
+        }
+        if v > high {
+            failed_slot = f
+            field_problem = field_token[f]
+            problem(t, "E0217", "BIT_FIELD_RANGE", "value outside the bit-field range")
+        }
+        return
+    }
+
+    // Round-trip a copy through the declared width. Keep the original in
+    // rax and the destination in rdi until the range check has passed.
+    if !wide(kind) {
+        if signed_type(kind) { ins("4898") } else { ins("89c0") }
+    }
+    ins("4889c248c1e2")
+    byte(64 - nbits)
+    if signed_type(kind) { ins("48c1fa") } else { ins("48c1ea") }
+    byte(64 - nbits)
+    ins("4839c20f84")
+    let ok = hole()
+    if diagnostic_level == 2 { ins("4989c1") }
+    let site = fragment()
+    if diagnostic_level < 0 {
+        message("E0217 BIT_FIELD_RANGE at line ")
+        decimal(line_of[t])
+        message(", column ")
+        decimal(column_of[t])
+    } else {
+        error_prefix(t, "E0217", "BIT_FIELD_RANGE", "value outside the bit-field range")
+        if diagnostic_level >= 1 {
+            next_key("field")
+            token_text(field_token[f])
+        }
+        if diagnostic_level == 2 {
+            slot_header(f)
+            write_fragment(site)
+            print_saved(kind, true)
+            site = fragment()
+        }
+        message("}")
+    }
+    diagnostic_byte(10)
+    write_fragment(site)
+    ins("bf")
+    word(1)
+    terminate()
+    resolve(ok)
+}
+
+// rdi points to the unit. Read only shared boundary bytes, after the
+// complete RHS. A call in that expression can update a sibling field.
+fn store_slot(t: i32, f: i32) {
+    slot_guard(t, f)
+    let slot = bit_slots[f]
+    let start = slot.shift / 8
+    let shift = slot.shift % 8
+    let count = (shift + slot.width + 7) / 8
+    let mask = slot_mask(slot.width) << shift
+    if shift != 0 {
+        ins("48c1e0")
+        byte(shift)
+    }
+    for i in 0..count {
+        let part = i32(mask & 255)
+        if part < 255 {
+            ins("8a57")         // mov dl,[rdi+disp8]
+            byte(start + i)
+            ins("80e2")
+            byte(255 - part)
+            byte(36)            // and al,mask
+            byte(part)
+            ins("08d0")         // or al,dl
+        }
+        ins("8847")
+        byte(start + i)
+        if i + 1 < count { ins("48c1e808") }
+        mask >>= 8
+    }
+}
+
+fn slot_address(offset: i32, borrowed: bool) {
+    if borrowed { ins("488bbd") } else {
+        if offset < 0 { ins("488dbd") } else { ins("bf") }
+    }
+    word(offset)
+}
+
+fn initialize_slot(f: i32, offset: i32) {
+    let t = pos
+    let kind = field_type[f]
+    if offset > 0 {
+        if kind == 2 { global_field(kind) } else {
+            fact = literal(kind, eat("-"))
+            known = 1
+            emit_integer(kind, fact)
+        }
+    } else {
+        require_at(t, typed(1, kind), kind)
+    }
+    slot_address(offset, false)
+    store_slot(t, f)
+}
+
 fn initialize_member(kind: i32, offset: i32) {
     if offset > 0 {
         if kind > record_base {
@@ -4226,7 +4478,11 @@ fn construct(layout: i32, destination: i32) {
         init_owner[t] = start
         initialized[f] = t
         expect(":")
-        initialize_member(field_type[f], destination + field_offset[f])
+        if bit_member(f) {
+            initialize_slot(f, destination + field_offset[f])
+        } else {
+            initialize_member(field_type[f], destination + field_offset[f])
+        }
         field_end()
     }
     for i in field_start[layout]..field_start[layout] + field_count[layout] {
@@ -5788,7 +6044,9 @@ fn layout_value(kind: i32) -> i32 {
     if kind == 31 {
         if element <= record_base { layout_error(t, "offsetof expects a record type") }
         expect(",")
-        value = field_path(element).offset
+        let path = field_path(element)
+        if bit_member(path.member) { slot_problem(pos - 1, path.member, "a bit-field has no byte address") }
+        value = path.offset
     }
     expect(")")
     constant(value)
@@ -6484,6 +6742,7 @@ fn take_address(t: i32, id: i32, mode: i32, direct: bool) -> i32 {
     if eat(".") {
         if kind <= record_base { pointer_error(t, "expected a record field") }
         let path = field_path(kind)
+        if bit_member(path.member) { slot_problem(pos - 1, path.member, "cannot take the address of a bit-field") }
         ins("4805")
         word(path.offset)
         ins("48c7042401000000") // overwrite visible length with 1
@@ -7075,7 +7334,7 @@ fn checked_index(t: i32, id: i32, star: bool) {
     bounds_guard(t, id, 131, false)
 }
 
-fn subscript(id: i32, mode: i32, star: bool) -> i32 {
+fn subscript(id: i32, mode: i32, star: bool) -> FieldPath {
     let t = pos - 1
     if access_mode[id] == StorageAccess.Atomic { atomic_error(t, "use an explicit atomic operation for this binding") }
     if enums[id].count != 0 { problem(t, "E0132", "INVALID_ENUM", "expected an enum value") }
@@ -7094,8 +7353,8 @@ fn subscript(id: i32, mode: i32, star: bool) -> i32 {
         if !star && !at("[") { invalid_view(t, "an array or view can only be indexed or borrowed") }
         checked_index(t, id, star)
     }
-    if types[id] <= record_base { return types[id] }
     let kind = types[id]
+    if kind <= record_base { return FieldPath { kind: kind, offset: 0, member: -1 } }
     if lengths[id] == 0 { constant(0) }
     ins("69c0")               // element index to byte offset
     word(element_bytes(kind))
@@ -7104,12 +7363,12 @@ fn subscript(id: i32, mode: i32, star: bool) -> i32 {
         ins("05")
         word(path.offset)
         kind = path.kind
-        if kind <= record_base { return kind }
+        if kind <= record_base { return path }
     }
     ins("89c1")
     buffer_base(id)
     ins("4801c8")
-    return kind
+    return FieldPath { kind: kind, offset: 0, member: -1 }
 }
 
 // Decimal forms default to fp64. A declared width takes precedence.
@@ -7143,6 +7402,7 @@ fn project(kind: i32) -> i32 {
         byte(128)
     }
     word(path.offset)
+    extract_slot(path.member)
     return path.kind
 }
 
@@ -7282,7 +7542,8 @@ fn atom(hint: i32) -> i32 {
         word(16 + 8 * (arg_slots[current] - arg_slot[arg_start[current] + id - globals - 1]))
         return project(types[id])
     }
-    let value_kind = subscript(id, 1, star)
+    let path = subscript(id, 1, star)
+    let value_kind = path.kind
     operand_id = 0
     if value_kind > record_base {
         if checked_result(value_kind) { result_source = id }
@@ -7299,6 +7560,7 @@ fn atom(hint: i32) -> i32 {
         word(16 + 8 * (arg_slots[current] - arg_slot[arg_start[current] + id - globals - 1]))
     } else {
         access(id, value_kind, false)
+        extract_slot(path.member)
     }
     return value_kind
 }
@@ -8200,7 +8462,8 @@ fn assign_or_call() {
         require_type(result_kind, 0)
     } else {
         let id = lookup(t)
-        let kind = subscript(id, 2, star)
+        let path = subscript(id, 2, star)
+        let kind = path.kind
         if function_kind(kind) && at("(") {
             if id <= globals { use_mode[t] = 1 }
             access(id, kind, false)
@@ -8218,10 +8481,13 @@ fn assign_or_call() {
             return
         }
         if indexed(id) { ins("50") }
-        if compound_at(pos) {
+        let site = pos
+        let compound = compound_at(pos)
+        if compound {
             let t_op = pos
             pos = pos + 1
             access(id, kind, false)
+            extract_slot(path.member)
             ins("50")
             let op = source[first[t_op]]
             let shift = op == 60 || op == 62
@@ -8242,7 +8508,14 @@ fn assign_or_call() {
             require_type(typed(1, kind), kind)
         }
         if indexed(id) { ins("59") } else { remember(id) }
-        access(id, kind, true)
+        if bit_member(path.member) {
+            if compound { known = 0 } else { site += 1 }
+            slot_address(locations[id], indirect(id))
+            ins("4801cf")
+            store_slot(site, path.member)
+        } else {
+            access(id, kind, true)
+        }
         locked[id] -= 1
     }
 }

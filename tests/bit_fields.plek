@@ -1,0 +1,234 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [schema] *
+#import from [json] *
+#import from [rejections] *
+
+private record Header repr(C) {
+    kind: u8 bits(3), delta: i8 bits(4), ready: bool bits(1)
+}
+private record Names {
+    n: i32
+    bits: u8 bits(3)
+    align: u8
+}
+private record Frame {
+    lead: i32, header: Header, low: u16 bits(3), x: i16 bits(11), top: u16 bits(2)
+}
+private record Wide {
+    before: u8, value: i64 bits(55), high: u64 bits(1)
+    first: i8 bits(1), rest: u64 bits(63)
+    full: i64 bits(64)
+}
+private var shared: Header = Header { ready: true, delta: -8, kind: 7 }
+private var calls: i32 = 0
+
+private fn change_sibling() -> u8 {
+    shared.delta = 3
+    calls += 1
+    return 2
+}
+
+private fn flipped(h: Header) -> Header
+    requires h.kind <= 7 && h.delta >= -8
+    ensures result.kind == h.kind && result.ready != h.ready && result.delta == h.delta
+{
+    h.ready = !h.ready
+    return h
+}
+
+private fn adjust(rows: mut view Frame, i: i32) {
+    rows[i].x += 1
+    rows[i].header.delta -= 1
+    rows[i].header.kind ^= 7
+}
+
+private fn values() {
+    begin("signed extraction, shared boundary bytes, bool, contracts and sequenced stores")
+    let names = Names { bits: 3, n: 1, align: 42 }
+    check(names.bits == 3 && names.align == 42, "modifier spellings remain valid field names")
+    check(sizeof(Header) == 1 && alignof(Header) == 1, "one byte header")
+    check(shared.ready && shared.delta == -8 && shared.kind == 7, "out-of-order global fields")
+    shared.kind -= change_sibling()
+    check(calls == 1 && shared.delta == 3 && shared.kind == 5 && shared.ready, "read shared byte after RHS")
+    for code in 0..256 {
+        let k = u8(code % 8)
+        let d = i8((code / 8) % 16 - 8)
+        let b = code >= 128
+        let h = Header { ready: b, delta: d, kind: k }
+        check(h.kind == k && h.delta == d && h.ready == b, "every header")
+        check(flipped(h).ready == !b && h.ready == b, "result projection and argument copy")
+        for j in 0..16 {
+            h.delta = i8(j - 8)
+            check(h.kind == k && i32(h.delta) == j - 8 && h.ready == b, "preserve neighbors")
+            h.ready = !b
+            h.kind = u8(j % 8)
+            check(i32(h.kind) == j % 8 && i32(h.delta) == j - 8 && h.ready != b, "both boundaries")
+            h = Header { kind: k, ready: b, delta: d }
+        }
+    }
+
+    begin("mixed widths across bytes, negative endpoints and masks wider than 32 bits")
+    for n in 0..2048 {
+        let row = Frame { lead: 9, header: shared, top: 3, x: i16(n - 1024), low: 7 }
+        check(i32(row.x) == n - 1024 && row.low == 7 && row.top == 3, "11-bit scalar")
+        row.x = i16(i32(1023) - n)
+        check(i32(row.x) == 1023 - n && row.low == 7 && row.top == 3 && row.lead == 9, "cross-byte updates")
+    }
+    let w = Wide { before: 241, value: -18014398509481984, high: 1, first: -1,
+        rest: 9223372036854775807, full: -9223372036854775808 }
+    check(w.before == 241 && w.value == -18014398509481984 && w.high == 1, "55-bit signed minimum")
+    check(w.first == -1 && w.rest == 9223372036854775807 && w.full == -9223372036854775808, "wide extraction")
+    w.value = 18014398509481983
+    w.rest >>= 60
+    w.full = 9223372036854775807
+    check(w.before == 241 && w.value == 18014398509481983 && w.high == 1, "55-bit signed maximum")
+    check(w.rest == 7 && w.first == -1 && w.full == 9223372036854775807, "wide compound operation")
+
+    begin("bit-fields through nested arrays, checked views, pointers and moved heap buffers")
+    let init = Frame { lead: 500, header: shared, x: -18, low: 6, top: 2 }
+    let rows: Frame[3] = init
+    adjust(mut rows[1..3], 0)
+    check(rows[1].header.delta == 2 && rows[1].header.kind == 2 && rows[1].x == -17, "nested updates")
+    check(rows[0].x == -18 && rows[2].x == -18 && rows[1].top == 2 && rows[1].low == 6, "adjacent slots")
+    let p = &rows[1]
+    unsafe {
+        p[0].header.ready = false
+        check(!(*p).header.ready && p[0].x == -17, "pointer and projection")
+    }
+    let heap: ptr<Frame> = malloc(sizeof(Frame), rows[1])
+    unsafe {
+        check(realloc(mut heap, 343 * sizeof(Frame), heap[0]), "preserve packed fields during growth")
+        heap[342].x = -1024
+        check(heap[0].x == -17 && heap[342].x == -1024 && heap[342].low == 6 && !heap[342].header.ready, "copied fields")
+    }
+}
+
+private fn failure(src: str, code: str) {
+    save("fields.plek", src)
+    detailed_flags()
+    argument("run")
+    argument("fields.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", code)
+}
+
+private fn rejected() {
+    begin("bit-field declarations, loss of addressability, invalid widths and exact value facts")
+    must_reject("record H {a:fp32 bits(2)} fn main(){}", "E0146")
+    must_reject("record H {a:u8 bits(-1)} fn main(){}", "E0146")
+    must_reject("record H {a:u8 bits(3) align(4)} fn main(){}", "E0146")
+    must_reject("record H {a:u8 bits(8)} fn main(){let h=H{a:5}\nlet p=&h.a}", "E0146")
+    must_reject("#import from <st-memory> *\nrecord H {a:i32 bits(1)} fn main(){let n=offsetof(H,a)}", "E0146")
+    must_reject("#import from <st-memory> *\nrecord H {a:i32 bits(1)} fn main(){let h=H{a:0}\natomic_store(&mut h.a,0)}", "E0146")
+    must_reject("#import from <st-memory> *\nrecord H {a:i32 bits(1)} fn main(){let h=H{a:0}\nlet x=volatile_load(&h.a)}", "E0146")
+    must_reject("record H {a:i8 bits(2)} fn main(){let h=H{a:1}\nh.a=2}", "E0217")
+    must_reject("record H {a:i8 bits(4)} fn main(){let h=H{a:8}}", "E0217")
+    must_reject("record H {a:u8 bits(2)} fn main(){let h=H{a:1}\nh.a=256}", "E0201")
+    must_reject("record H {a:u8 bits(2)} fn main(){let h=H{a:i32(1)}}", "E0102")
+    failure("record H{a:u8 bits(0)} fn main(){}", "E0146")
+    expect("requested_width", "0")
+    expect("max_width", "8")
+    failure("#import from [standard] *\nrecord H{a:bool bits(2)} fn main(){}", "E0146")
+    expect("max_width", "1")
+    failure("record H{a:u64 bits(65)} fn main(){}", "E0146")
+    expect("max_width", "64")
+    failure("record H{a:i64 bits(63)}\nvar h:H=H{a:-9223372036854775808}\nfn main(){}", "E0217")
+    expect("value", "-9223372036854775808")
+    expect("min", "-4611686018427387904")
+    expect("max", "4611686018427387903")
+    failure("record H{a:u64 bits(63)}\nfn f(v:u64){let h=H{a:v}}\nfn main(){f(18446744073709551615)}", "E0217")
+    expect("value", "18446744073709551615")
+    expect("min", "0")
+    expect("max", "9223372036854775807")
+    failure("record H{a:i8 bits(1)}\nfn f(v:i8){let h=H{a:v}}\nfn main(){f(1)}", "E0217")
+    expect("min", "-1")
+    expect("max", "0")
+    save("header.plek", "record H repr(C) {\n  k:u8 bits(3)\n  d:i8 bits(4)\n}")
+    failure("#import from [header] *\nfn main(){let h=H{k:7,d:-8}\nh.d-=1}", "E0217")
+    expect("field", "d")
+    expect("value", "-9")
+    expect("min", "-8")
+    expect("max", "7")
+    expect("bit_width", "4")
+    expect("bit_offset", "3")
+    expect("write_blocked", "true")
+    expect("target", "i8")
+    let site = field(report, "field_declaration")
+    expect_field(site, "name", "d")
+    expect_field(site, "file", "header.plek")
+    position(site, "3", "3")
+    position(report, "3", "4")
+    missing("value")
+    missing("field_declaration")
+    missing("max")
+    missing("min")
+    missing("bit_width")
+    missing("bit_offset")
+    missing("write_blocked")
+    for mode in 0..2 {
+        let level = "D0"
+        if mode == 1 { level = "D1" }
+        json_flags(level)
+        argument("run")
+        argument("fields.plek")
+        run("empty", 1)
+        check_report(level)
+        expect("code", "E0217")
+        check(field(report, "value") == 0 && field(report, "bit_width") == 0, "details only in D2")
+        if mode == 1 { expect("field", "d") }
+    }
+}
+
+private fn widths() {
+    begin("signed and unsigned 64-bit carriers at every width")
+    let fd = writer("widths.plek")
+    write_text(fd, "#import from [standard] *\n")
+    for n in 1..65 {
+        write_text(fd, "record W")
+        write_u32(fd, u32(n))
+        write_text(fd, " { a:i64 bits(")
+        write_u32(fd, u32(n))
+        write_text(fd, "), b:u64 bits(")
+        write_u32(fd, u32(n))
+        write_text(fd, ") }\n")
+    }
+    write_text(fd, "fn main(){\n")
+    for n in 1..65 {
+        write_text(fd, "if true {\nlet mask:u64 = 18446744073709551615 >> ")
+        write_u32(fd, u32(i32(64) - n))
+        write_text(fd, "\nlet high=i64(mask>>1)\nlet low = -high - 1\nlet w=W")
+        write_u32(fd, u32(n))
+        write_text(fd, "{a:low,b:mask}\nif w.a!=low || w.b!=mask {print(1)}\nw.a=high\nif w.a!=high || w.b!=mask {print(2)}\nw.b=0\nif w.a!=high || w.b!=0 {print(3)}\n}\n")
+    }
+    write_text(fd, "}\n")
+    close_file(fd)
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("widths.plek")
+        run("empty", 0)
+        expect_file("out", "")
+        expect_file("err", "")
+    }
+}
+
+fn bit_field_tests() {
+    values()
+    rejected()
+    widths()
+    begin("bit-field example")
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/bit-fields.plek")
+        run("empty", 0)
+        expect_file("out", "1\n5\n-3\ntrue\n")
+        expect_file("err", "")
+    }
+}
