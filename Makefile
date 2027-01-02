@@ -2,14 +2,14 @@
 DEFAULT_SEED := bootstrap/seed/linux-x86_64
 SEED ?= ./$(DEFAULT_SEED)
 SOURCE := bootstrap/plekc.plek
-.PHONY: all bootstrap verify-seed test test-native test-packages test-sort test-vector test-format test-cstr test-bfloat16 test-limits check-api update-diagnostics clean
+.PHONY: all bootstrap verify-seed test test-native list-suites test-suite test-packages test-sort test-vector test-format test-cstr test-bfloat16 test-limits check-api update-diagnostics clean
 .DELETE_ON_ERROR:
 
 all: bootstrap
 
 verify-seed:
 ifeq ($(abspath $(SEED)),$(abspath $(DEFAULT_SEED)))
-	sha256sum -c bootstrap/seed/SHA256SUMS
+	sha256sum -c bootstrap/seed/SHA256SUMS >&2
 endif
 	@test -x "$(SEED)" || { echo "Missing executable seed: $(SEED)" >&2; exit 1; }
 
@@ -32,7 +32,7 @@ bootstrap: verify-seed $(SOURCE)
 	mv plekc.tmp plekc
 
 build/test-native: bootstrap tests/native.plek
-	PATH=/nonexistent ./plekc build tests/native.plek -o $@
+	PATH=/nonexistent ./plekc build tests/native.plek -o $@ >&2
 
 build/test-packages: bootstrap tests/packages.plek
 	PATH=/nonexistent ./plekc build tests/packages.plek -o $@
@@ -107,11 +107,16 @@ test-cstr: build/test-cstr build/test-cstr-d2
 	@ulimit -s 1024 && timeout 30 env PATH=/nonexistent ./build/test-cstr-d2
 	@ulimit -s 1024 && timeout 30 env PATH=/nonexistent ./build/test-cstr-d2 upper
 
-test-native: build/test-native build/api-check test-packages test-sort test-vector test-format test-cstr test-bfloat16
+list-suites: build/test-native
+	@env PATH=/nonexistent ./build/test-native --list
+
+test-native: test-packages test-sort test-vector test-format test-cstr test-bfloat16
+
+test-suite test-native: build/test-native build/api-check
 	@set -eu; work=$$(mktemp -d build/native.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
 	cp -R plekc build/stage[123] build/api-check bootstrap tests/programs examples docs lib api tools "$$work/"; \
-	(cd "$$work" && timeout 120 env PATH=/nonexistent ../test-native)
+	(cd "$$work" && timeout 120 env PATH=/nonexistent ../test-native $(if $(filter test-suite,$@),--suite "$${SUITE:-}"))
 
 test-packages: build/test-packages
 	@set -eu; work=$$(mktemp -d build/packages.XXXXXXXX); \

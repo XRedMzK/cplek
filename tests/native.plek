@@ -95,7 +95,6 @@ fn bootstrap_tests() {
     check(same_file("recovered", "stage3"), "restored source")
 
     begin("independent programs and binary I/O")
-    range_input()
     streams("./stage2")
     streams("./stage3")
     begin("native arguments, immutable text and exclusive file operations")
@@ -425,7 +424,6 @@ fn bounds_reports() {
 }
 
 fn ranges() {
-    init_schema()
     examples(false)
     begin("native D1 ranges and related declarations")
     located("fn main() {\n\tlet x = missing\n}", "E0104", "2", "10", "17")
@@ -656,63 +654,164 @@ fn errors() {
     run("empty", 127)
 }
 
-fn main() {
-    save("empty", "")
-    bootstrap_tests()
-    rejected_programs()
-    constant_boundaries()
-    language_tests()
-    logic_tests()
-    iteration_tests()
-    view_tests()
-    record_tests()
-    record_value_tests()
-    ranges()
-    cli_tests()
-    driver_tests()
-    module_tests()
-    text_tests()
-    input_tests()
-    api_tests()
+// Keep discovery and selection in the same list that runs in CI.
+private var listing: bool = false
+private var filtering: bool = false
+private var matched: i32 = 0
+
+private fn argument_is(index: i32, name: str) -> bool {
+    let buf: i32[128] = 0
+    let n = arg_bytes(index, mut buf)
+    if n != str_len(name) { return false }
+    for i in 0..n {
+        if buf[i] != code_at(name, i) { return false }
+    }
+    return true
+}
+
+private fn usage() {
+    write_text(2, "Usage: test-native [--list | --suite NAME]\n")
+    exit_process(2)
+}
+
+private fn suite(name: str, action: fn()) {
+    if listing {
+        print(name)
+        return
+    }
+    if filtering && !argument_is(2, name) { return }
+    if filtering { print(name) }
+    matched += 1
+    let before = checks
+    action()
+    if checks == before { fail("suite ran no checks") }
+}
+
+private fn pointer_examples() {
     example("examples/pointers.plek", "7\n100\n")
     pointer_tests()
-    typed_view_tests()
+}
+
+private fn wide_examples() {
     example("examples/wide.plek", "12884901889\n")
     wide_tests()
-    floating_tests()
-    static_assertion_tests()
-    constant_tests()
-    conversion_tests()
-    contract_report_tests()
-    vector_tests()
-    literal_tests()
-    bit_tests()
-    enum_tests()
-    selection_tests()
-    union_tests()
-    outcome_tests()
-    post_test_loops()
+}
+
+private fn layout_examples() {
     example("examples/layout.plek", "24\n8\n2\n8\n16\n")
     layout_tests()
-    alignment_tests()
-    volatile_tests()
-    atomic_tests()
-    worker_tests()
-    explain_tests()
-    simd_tests()
-    variadic_tests()
-    array_tests()
-    bit_field_tests()
-    packed_tests()
-    nested_tests()
-    function_tests()
-    sort_cli_tests()
-    ffi_tests()
+}
+
+private fn heap_examples() {
     example("examples/heap.plek", "21\n")
     heap_tests()
-    resize_tests()
-    runtime_arithmetic()
-    bounds_reports()
-    errors()
+}
+
+private fn runner_tests() {
+    begin("native suite listing and selection errors")
+    argument("../test-native")
+    argument("--list")
+    run("empty", 0)
+    expect_file("err", "")
+    load("out")
+    contains("contracts\n")
+    contains("constants\n")
+    argument("../test-native")
+    argument("--suite")
+    argument("constants")
+    child("empty", "selected.log", false, 0)
+    load("selected.log")
+    contains("constants\nPassed groups\n")
+    contains("Passed assertions\n")
+    for mode in 0..4 {
+        argument("../test-native")
+        argument("--suite")
+        if mode == 0 { argument("") }
+        if mode == 1 { argument("does-not-exist") }
+        if mode == 2 {
+            argument("constants")
+            argument("extra")
+        }
+        run("empty", 2)
+        expect_file("out", "")
+        load("err")
+        contains("--suite NAME")
+    }
+}
+
+fn main() {
+    if arg_count() == 2 && argument_is(1, "--list") {
+        listing = true
+    } else {
+        if arg_count() != 1 {
+            if arg_count() != 3 || !argument_is(1, "--suite") { usage() }
+            filtering = true
+        }
+        save("empty", "")
+        range_input()
+        init_schema()
+        if filtering {
+            // Setup checks must not make an empty selection pass.
+            groups = 0
+            checks = 0
+        }
+    }
+
+    suite("bootstrap", &bootstrap_tests)
+    suite("rejections", &rejected_programs)
+    suite("constant-boundaries", &constant_boundaries)
+    suite("language", &language_tests)
+    suite("logic", &logic_tests)
+    suite("iteration", &iteration_tests)
+    suite("views", &view_tests)
+    suite("records", &record_tests)
+    suite("record-values", &record_value_tests)
+    suite("diagnostics", &ranges)
+    suite("cli", &cli_tests)
+    suite("driver", &driver_tests)
+    suite("modules", &module_tests)
+    suite("text", &text_tests)
+    suite("input", &input_tests)
+    suite("api", &api_tests)
+    suite("pointers", &pointer_examples)
+    suite("typed-views", &typed_view_tests)
+    suite("wide", &wide_examples)
+    suite("floats", &floating_tests)
+    suite("assertions", &static_assertion_tests)
+    suite("constants", &constant_tests)
+    suite("conversions", &conversion_tests)
+    suite("contracts", &contract_report_tests)
+    suite("vectors", &vector_tests)
+    suite("literals", &literal_tests)
+    suite("bits", &bit_tests)
+    suite("enums", &enum_tests)
+    suite("switch", &selection_tests)
+    suite("unions", &union_tests)
+    suite("outcomes", &outcome_tests)
+    suite("do-while", &post_test_loops)
+    suite("layout", &layout_examples)
+    suite("alignment", &alignment_tests)
+    suite("volatile", &volatile_tests)
+    suite("atomics", &atomic_tests)
+    suite("workers", &worker_tests)
+    suite("explain", &explain_tests)
+    suite("simd", &simd_tests)
+    suite("variadic", &variadic_tests)
+    suite("arrays", &array_tests)
+    suite("bit-fields", &bit_field_tests)
+    suite("packed", &packed_tests)
+    suite("nested", &nested_tests)
+    suite("functions", &function_tests)
+    suite("sort-cli", &sort_cli_tests)
+    suite("ffi", &ffi_tests)
+    suite("heap", &heap_examples)
+    suite("resize", &resize_tests)
+    suite("arithmetic", &runtime_arithmetic)
+    suite("bounds", &bounds_reports)
+    suite("errors", &errors)
+    suite("runner", &runner_tests)
+
+    if listing { return }
+    if matched == 0 || (filtering && matched != 1) { usage() }
     done()
 }
