@@ -186,10 +186,8 @@ private fn dimensions() {
     let const n = len(data) / 4
     let x: u8[n] align(alignof(Block)) = 42
     let a: Block[sizeof(u16) + 1] = Block { a: 12, b: 5, c: 65535 }
-    let p = &x
-    let q = &data
     static_assert(len(x) == 16 && sizeof(Block) == 32)
-    check(is_aligned(p, 1 << SHIFT) && is_aligned(q, alignof(Block)), "local and global boundaries")
+    check(is_aligned(&x, 1 << SHIFT) && is_aligned(&data, alignof(Block)), "local and global boundaries")
     check(x[n - 1] == 42 && data[63] == 7, "computed length")
     check(len(a) == 3 && a[2].b == 5 && a[1].c == 65535, "record stride")
     check(bitwidth(Block, a) == 4 && bitoffset(Block, b) == 5 && offsetof(Block, c) == 4, "layout")

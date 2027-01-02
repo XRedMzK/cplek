@@ -17,12 +17,10 @@ fn update(row: Row, gain: fp64) -> Row
 fn main() {
     let rows: Row[2] = Row { id: 7, sample: 0.25 }
     rows[1] = update(rows[0], 5.0)
-    let row = &rows[1]
-    let sample = &rows[1].sample
     print(sizeof(Row))
     print(alignof(Row))
     print(offsetof(Row, sample))
-    print(is_aligned(row, 64))
-    print(is_aligned(sample, 32))
+    print(is_aligned(&rows[1], alignof(Row)))
+    print(is_aligned(&rows[1].sample, 32))
     print(rows[1].sample)
 }

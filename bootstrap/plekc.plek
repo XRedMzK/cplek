@@ -6833,6 +6833,12 @@ fn access_type(t: i32, kind: i32, qualifier: StorageAccess) {
 // from free/realloc until the access is complete. Always check element zero
 // when a pointer or a possibly empty view supplies the address.
 var memory_source: i32 = 0
+
+fn pop_address() {
+    ins("58") // discard the descriptor metadata, retain its address
+    if diagnostic_level >= 2 { ins("4883c410") } else { ins("4883c408") }
+}
+
 fn memory_operand(writing: bool, operation: StorageAccess) -> i32 {
     let taking = eat("&")
     if eat("mut") != writing { pointer_error(pos, "use mut exactly for writable memory operands") }
@@ -6848,8 +6854,7 @@ fn memory_operand(writing: bool, operation: StorageAccess) -> i32 {
     if taking {
         if lengths[id] == -1 && !at("[") { checked_index(site, id, true) }
         kind = take_address(site, id, mode, true)
-        ins("58") // discard the descriptor metadata, retain its address
-        if diagnostic_level >= 2 { ins("4883c410") } else { ins("4883c408") }
+        pop_address()
     } else {
         if lengths[id] > -2 { pointer_error(site, "pass a pointer or take an address with &") }
         pointer_permission(site, id, mode)
@@ -7030,32 +7035,50 @@ fn memory_call(kind: i32, t: i32) -> i32 {
         resize_owner(t)
         return 2
     }
-    let site = identifier()
-    let id = lookup(site)
-    if kind == 28 {
-        if lengths[id] > -2 { pointer_error(site, "is_aligned expects a pointer") }
-        need_bool()
-        expect(",")
-        require_type(expression(1), 1)
-        expect(")")
-        check_owner(id, site, false, false)
-        // False for null, nonpositive or non-power-of-two alignments.
-        ins("89c18d51ff")   // ecx = boundary, edx = mask
-        buffer_base(id)
-        ins("4885c0410f95c085c9410f9fc1") // r8b = ptr != 0, r9b = boundary > 0
-        ins("09c885d00f94c04420c04420c80fb6c0") // ((ptr | boundary) & mask) == 0
-        return 2
-    }
-    expect(")")
     if kind == 25 {
+        let site = identifier()
+        let id = lookup(site)
+        expect(")")
         free_owner(id, t)
         return 0
     }
-    if lengths[id] > -2 { pointer_error(site, "is_null expects a pointer") }
+    return pointer_query(kind)
+}
+
+// Keep the address live across the alignment expression. A fresh borrow
+// ends at the closing parenthesis. An existing owner can be null.
+fn pointer_query(kind: i32) -> i32 {
+    let saved = loans
+    let inline = at("&")
+    let id = 0
+    let site = pos
+    if inline {
+        let element = pass_pointer(0, 1, 0)
+    } else {
+        id = lookup(identifier())
+        if lengths[id] > -2 { pointer_error(site, "pass a pointer or take an address with &") }
+    }
     need_bool()
-    check_owner(id, site, false, false)
-    buffer_base(id)
-    ins("4885c00f94c00fb6c0")
+    if kind == 28 {
+        expect(",")
+        require_type(expression(1), 1)
+        ins("89c18d51ff")   // ecx = boundary, edx = mask
+    }
+    expect(")")
+    if inline {
+        pop_address()
+        loans = saved
+    } else {
+        check_owner(id, site, false, false)
+        buffer_base(id)
+    }
+    if kind == 28 {
+        // False for null, nonpositive or non-power-of-two alignments.
+        ins("4885c0410f95c085c9410f9fc1") // r8b = ptr != 0, r9b = boundary > 0
+        ins("09c885d00f94c04420c04420c80fb6c0") // ((ptr | boundary) & mask) == 0
+    } else {
+        ins("4885c00f94c00fb6c0")
+    }
     return 2
 }
 

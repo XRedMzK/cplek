@@ -258,7 +258,7 @@ def process(data, limit=100, *, strict=True):
 - [x] **Complete array lists.** [The dense example](examples/dense.plek) shows each weight row in source order. E0145 reports the first missing or extra element.
 - [x] **Cast context in expressions.** The [conversion tests](tests/conversions.plek) check `u8(255 - i)` and `fp32(128 - k)` with `i32` variables, including both operand orders. [The conversion rules](docs/integers.md#expressions-inside-conversions) preserve checked arithmetic before conversion.
 - [x] **Repeated values in array initializers.** [The variadic example](examples/variadic.plek) fills five elements with `let data: i32[5] = 7`. A computed local initializer runs once per declaration.
-- [ ] **Inline borrows in pointer queries.** [The array tests](tests/arrays.plek) need `let base = &e` to call `is_aligned(base, 64)`. Accept `is_aligned(&e, 64)` under the same checks and end the borrow at the call.
+- [x] **Inline borrows in pointer queries.** `is_aligned(&e, 64)` and `is_null(&rows[i])` accept [temporary read-only addresses](docs/memory.md#address-and-access). The [alignment tests](tests/alignment.plek) verify evaluation order, D2 bounds, conflicting calls and a resize immediately after the query.
 
 - [x] **Ordered SIMD dot products.** [The packed loop](docs/optimization.md#ordered-dot-products) preserves the precision and order of the library's scalar additions and handles incomplete groups.
 - [ ] **Loop representation.** Matching a fixed token sequence makes an extra pair of parentheses prevent SIMD selection. Capture typed loop operations, argument provenance and effects once. Preserve source ranges and reject changes to the evaluation order.

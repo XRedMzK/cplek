@@ -14,6 +14,7 @@ unsafe {
 
 - A local `ptr<T>` permits writing. A `ptr<const T>` permits reading. In `let p = &x` the compiler infers the target type and respects the mutability of `x`. A `let const` pointer binding also restricts access to reads.
 - `&x` addresses a scalar or record. `&a` addresses all elements of an array or view. `&a[i]` checks the index once and covers the suffix starting at that element. `&row.field` and `&rows[i].field` each cover one field. An address into a record array advances by the entire record size.
+- `is_aligned(&rows[i].sample, 32)` and `is_null(&rows[i])` take temporary read-only borrows. The index is checked once, before the alignment argument. The borrow lasts through that argument and ends when the query returns. Pass the owner itself to test a possible null allocation, since `&p[0]` first requires an accessible element.
 - `len(p)` counts accessible elements. `*p` selects element zero. Use `p[i]` to select an element, `p[i].field` to update a field, or `(*p).field` to read the first record's field. An empty view has no accessible element.
 - Direct reads and writes through a pointer require an `unsafe { ... }` block at the point of access. Types, constness, bounds, arithmetic and lifetime checks remain active. Taking an address and passing a checked borrow are ordinary operations.
 
