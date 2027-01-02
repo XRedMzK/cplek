@@ -3487,6 +3487,12 @@ fn slot_header(f: i32) {
 }
 
 fn slot_evidence() {
+    if bad_packing != 0 {
+        next_key("record_type")
+        json_string(type_name(record_base + bad_packing))
+        next_key("record_bytes")
+        decimal(record_bytes[bad_packing])
+    }
     if invalid_width >= 0 {
         next_key("requested_width")
         decimal(invalid_width)
@@ -4118,6 +4124,7 @@ fn record_declaration() {
     if field_count[id] == 0 { problem(t, "E0124", "INVALID_RECORD", "empty record") }
     record_alignment[id] = effective_alignment(request_site, requested, record_alignment[id], 0)
     record_bytes[id] = align_up(record_bytes[id], record_alignment[id])
+    record_mask[id] = packed_layout(id)
     expect("}")
 }
 
@@ -6051,6 +6058,8 @@ fn memory_name(t: i32) -> i32 {
     if matches(t, "offsetof") { return 31 }
     if matches(t, "bitoffset") { return 56 }
     if matches(t, "bitwidth") { return 57 }
+    if matches(t, "pack_bits") { return 58 }
+    if matches(t, "unpack_bits") { return 59 }
     if matches(t, "volatile_load") { return 40 }
     if matches(t, "volatile_store") { return 41 }
     if matches(t, "atomic_load") { return 42 }
@@ -6111,6 +6120,96 @@ fn layout_value(kind: i32) -> i32 {
     fact = Bits { lo: value, hi: 0 }
     known = 1
     return 1
+}
+
+// A nonzero mask describes every observable bit of a record that can be
+// copied to an unsigned word. Compute once in declaration order. A nested
+// record may contribute its own named bits, never its padding.
+var record_mask: u64[4097] = 0
+var bad_packing: i32 = 0
+
+fn nested_mask(f: i32) -> u64 {
+    let child = field_type[f] - record_base
+    if child <= 0 || child > symbol_limit { return 0 }
+    return record_mask[child]
+}
+
+fn packed_layout(id: i32) -> u64 {
+    if record_bytes[id] > 8 { return 0 }
+    let mask: u64 = 0
+    for f in field_start[id]..field_start[id] + field_count[id] {
+        let start = field_offset[f] * 8
+        if bit_member(f) {
+            mask |= slot_mask(bit_slots[f].width) << (start + bit_slots[f].shift)
+        } else {
+            let nested = nested_mask(f)
+            if nested == 0 { return 0 }
+            mask |= nested << start
+        }
+    }
+    return mask
+}
+
+fn carrier_type(t: i32, kind: i32) -> i32 {
+    if checked_result(kind) { result_error(t, kind, t, "discard") }
+    if kind <= record_base || tagged(kind) {
+        problem(t, "E0147", "INVALID_BIT_RECORD", "expected a record of bit-fields")
+    }
+    let id = kind - record_base
+    let size = record_bytes[id]
+    if size != 1 && size != 2 && size != 4 && size != 8 {
+        bad_packing = id
+        problem(t, "E0147", "INVALID_BIT_RECORD", "bit packing requires a record of 1, 2, 4 or 8 bytes")
+    }
+    if record_mask[id] == 0 {
+        bad_packing = id
+        for f in field_start[id]..field_start[id] + field_count[id] {
+            if !bit_member(f) && nested_mask(f) == 0 {
+                field_problem = field_token[f]
+                break
+            }
+        }
+        problem(t, "E0147", "INVALID_BIT_RECORD", "all members must be bit-fields or records of bit-fields")
+    }
+    if size == 1 { return 5 }
+    if size == 2 { return 6 }
+    if size == 4 { return 4 }
+    return 11
+}
+
+fn clear_gaps(kind: i32) {
+    let mask = record_mask[kind - record_base]
+    if mask == slot_mask(element_bytes(kind) * 8) { return }
+    let halves = float_bits(mask)
+    ins("48ba")
+    word(halves.lo)
+    word(halves.hi)
+    ins("4821d0")
+}
+
+fn bit_record(unpack: bool) -> i32 {
+    let t = pos
+    if unpack {
+        let kind = layout_type()
+        let carrier = carrier_type(t, kind)
+        expect(",")
+        require_at(pos, typed(1, carrier), carrier)
+        expect(")")
+        clear_gaps(kind)
+        let offset = reserve_record(kind)
+        memory_op(carrier, true)
+        byte(133)
+        word(offset)
+        local_address(offset)
+        return kind
+    }
+    let kind = expression(1)
+    let carrier = carrier_type(t, kind)
+    expect(")")
+    memory_op(carrier, false)
+    byte(0)
+    clear_gaps(kind)
+    return carrier
 }
 
 fn memory_error(t: i32, reason: str) {
@@ -7076,6 +7175,7 @@ fn call(t: i32) -> i32 {
     }
     let kind = builtin(t)
     if layout_query(kind) { return layout_value(kind) }
+    if kind == 58 || kind == 59 { return bit_record(kind == 59) }
     if kind == 32 { return variant_test(t) }
     if kind >= 33 && kind <= 39 { return float_intrinsic(t, kind) }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
