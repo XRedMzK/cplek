@@ -1,0 +1,111 @@
+#import from [standard] *
+#import from <st-system> *
+#import from [support] *
+#import from [json] *
+#import from [schema] *
+#import from [diagnostics] *
+#import from [driver] *
+
+private fn failed_clause(path: str, level: str, expected: str) {
+    json_flags(level)
+    argument("run")
+    argument(path)
+    run("empty", 1)
+    expect_file("out", expected)
+    check_report(level)
+}
+
+private fn failed_pre(level: str, detail: i32) {
+    failed_clause("caller.plek", level, "1\n")
+    expect("code", "E0401")
+    expect("error", "PRECONDITION_FAILED")
+    expect("file", "needs.plek")
+    position(report, "4", "5")
+    expect("end_line", "5")
+    expect("end_column", "15")
+    check(field(report, "return_site") == 0, "precondition has no return site")
+    if detail > 0 {
+        expect("function", "need")
+        expect("contract", "requires c == '\\n' && // λ 🐱\n        x != 0")
+        missing("function")
+        missing("contract")
+    }
+    if detail == 2 {
+        let site = field(report, "call")
+        expect_field(site, "file", "caller.plek")
+        position(site, "6", "5")
+        expect_field(site, "end_line", "6")
+        expect_field(site, "end_column", "22")
+        mutate(level_rule(level), field(site, "column"), synthetic(2, "0"), false)
+    }
+}
+
+private fn failed_post(level: str, detail: i32) {
+    failed_clause("result.plek", level, "-1\n")
+    expect("code", "E0402")
+    expect("error", "POSTCONDITION_FAILED")
+    expect("file", "result.plek")
+    position(report, "4", "5")
+    expect("end_line", "4")
+    expect("end_column", "29")
+    check(field(report, "call") == 0, "postcondition has no caller")
+    if detail > 0 {
+        expect("function", "calc")
+        expect("contract", "ensures result.value < x")
+    }
+    if detail == 2 {
+        let site = field(report, "return_site")
+        position(site, "7", "5")
+        expect_field(site, "file", "result.plek")
+        expect_field(site, "end_line", "7")
+        expect_field(site, "end_column", "24")
+        mutate(level_rule(level), site, synthetic(1, "7"), false)
+    }
+}
+
+private fn actual_origin() {
+    begin("selected clause, exact spelling and active indirect call in a separate module")
+    save("needs.plek", "#import from [standard] *\nfn need(x:i32, c:char)\n    requires x <= 2\n    requires c == '\\n' && // λ 🐱\n        x != 0\n{\n    let y: i32 align(64) = x\n    print(y)\n}\n")
+    save("caller.plek", "#import from \"needs.plek\" *\n#import from [standard] *\nfn main() {\n    need(1, '\\n')\n    let indirect = &need\n    indirect(0, '\\n')\n}\n")
+    failed_pre("D0", 0)
+    failed_pre("D1", 1)
+    failed_pre("D2", 2)
+
+    begin("postcondition on the second return of a record")
+    save("result.plek", "#import from [standard] *\nrecord T { value: i32 }\nfn calc(x:i32)->T\n    ensures result.value < x\n{\n    if x == 0 { return T {value: -1} }\n    return T {value: x}\n}\nfn main() { print(calc(0).value)\nprint(calc(3).value) }\n")
+    failed_post("D0", 0)
+    failed_post("D1", 1)
+    failed_post("D2", 2)
+
+    begin("saved executable, nested calls, recursion and the active foreign adapter")
+    save("recur.plek", "#import from [standard] *\nfn recur(x:i32) requires x > 0 {\nprint(x)\nrecur(\n    x-1)\n}\nfn main(){recur(3)}")
+    detailed_flags()
+    build_args("recur.plek", "recur")
+    run("empty", 0)
+    expect_file("err", "")
+    argument("./recur")
+    run("empty", 1)
+    expect_file("out", "3\n2\n1\n")
+    check_report("D2")
+    expect("code", "E0401")
+    let where = field(report, "call")
+    position(where, "4", "1")
+    expect_field(where, "end_line", "5")
+    expect_field(where, "end_column", "9")
+
+    save("foreign.plek", "#import from [standard] *\n#import from <st-memory> *\nextern \"libc.so.6\" fn qsort(a: ptr<i32>, n:u64, stride:u64, less:fn(ptr<const i32>,ptr<const i32>)->i32)\nfn cmp(a:ptr<const i32>,b:ptr<const i32>)->i32 requires len(a) == 2 {return 1}\nfn main(){\n    let a:i32[2]=0\n    unsafe {\n        qsort(&mut a,0,4,&cmp)\n        qsort(&mut a,2,4,&cmp)\n    }\n}\n")
+    failed_clause("foreign.plek", "D2", "")
+    expect("code", "E0401")
+    expect("function", "cmp")
+    position(field(report, "call"), "9", "9")
+    expect_field(field(report, "call"), "end_column", "31")
+
+    begin("predicate arithmetic keeps its own diagnostic")
+    runtime_report("#import from [standard] *\nfn f(x:i32) requires 10/x > 1 {}\nfn main(){f(0)}", "D2", "E0202")
+    operands("10", "0")
+    check(field(report, "contract") == 0, "arithmetic has priority")
+}
+
+fn contract_report_tests() {
+    actual_origin()
+}

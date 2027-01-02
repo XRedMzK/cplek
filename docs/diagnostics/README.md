@@ -41,7 +41,9 @@ fn main() {
 
 The check succeeds. Running the program reports E0201 at the plus sign in `add`. The two entries in `sources` now point to the parameters. D2 captures their original values once. The result and bit count are computed on the failing path. The program owns stdout, and `run` forwards its exit status.
 
-For a duplicate name, `previous_declaration` identifies the original binding. For a D2 array or view index failure, `index`, `length` and `declaration` give the attempted index, visible length and original backing declaration. Empty slices have zero length. Some other runtime failures, including stream and contract failures, still report plain text.
+For a duplicate name, `previous_declaration` identifies the original binding. For a D2 array or view index failure, `index`, `length` and `declaration` give the attempted index, visible length and original backing declaration. Empty slices have zero length. Some other runtime failures, including stream failures, still report plain text.
+
+For [failed contracts](../contracts.md#locate-a-failed-check), D0 identifies the clause, D1 includes `function` and `contract`, and D2 adds the actual `call` for E0401 or `return_site` for E0402. The caller and the clause can be in different files.
 
 ## Invalid shift counts
 

@@ -41,3 +41,21 @@ The native compiler checks contract syntax, operand types and purity at compile 
 ## Diagnostics
 
 A failed precondition reports E0401. A failed postcondition reports E0402. Both terminate with status 1. The [tests](../tests/programs/conditions.plek) exercise multiple conditions and preservation of original scalar arguments. Mutable view contents have no saved snapshot, so a postcondition can inspect their length but cannot read their elements.
+
+## Locate a failed check
+
+```sh
+./plekc run examples/contracts.plek --format=json --diagnostics=D2
+```
+
+The unmodified example prints `4`. Change `divide(8, 2)` to `divide(8, 0)` and run the command again. The process exits with status 1 before entering the body. Stderr contains one [JSON report](diagnostics/README.md#runtime-diagnostics). A program created by `plekc build` uses the flags selected when it was compiled.
+
+| Level | Report |
+| --- | --- |
+| D0 | `E0401 PRECONDITION_FAILED` or `E0402 POSTCONDITION_FAILED` and the full range of the failing clause. |
+| D1 | Adds a message, the function name and the original `contract` text from its keyword through its last token, including internal comments and whitespace. |
+| D2 | Adds the `call` that violated a precondition or the `return_site` that violated a postcondition. |
+
+Locations use one-based Unicode scalar columns and an exclusive end. The call range starts at the function name for a named call. A call through a function value can start at the opening parenthesis after the expression. For a synchronous foreign callback the location identifies the active C Plek call into the foreign library. A postcondition refers to the executed return statement, including its value expression.
+
+JSON D1 and D2 executables contain the source text of contracts. Keep sensitive data out of those clauses. The default text mode still reports the short code. If evaluating a clause itself raises an arithmetic or bounds error, the original error takes precedence.
