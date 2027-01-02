@@ -88,8 +88,7 @@ private fn array_budget() {
             write_text(fd, "var storageBytes:")
             write_text(fd, scalar(stride))
             write_to(fd, 91)
-            let elements = 268435456 / stride + extra
-            write_u32(fd, u32(elements))
+            write_u32(fd, u32(268435456 / stride + extra))
             write_text(fd, "]=0\nfn main(){}")
             close_file(fd)
             detailed_flags()

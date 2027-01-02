@@ -1,0 +1,100 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [schema] *
+#import from [driver] *
+#import from [rejections] *
+
+private record Cell { n: i32 }
+private var reads: i32 = 0
+
+private fn counted(x: i32) -> i32 {
+    reads += 1
+    return x
+}
+
+private fn make_cell(x: i32) -> Cell {
+    return Cell { n: counted(x) }
+}
+
+private fn distance(n: i32) -> i32
+    requires u32(255 - n) <= 255
+    ensures u8(255 - result) == u8(n)
+{
+    return 255 - n
+}
+
+private fn contextual_values() {
+    begin("literal-first expressions use the operand type before conversion")
+    let table: Cell[2] = Cell { n: 79 }
+    let indirect = &counted
+    for i in 0..256 {
+        let expected = 255 - i
+        let reversed = distance(i)
+        check(u8(255 - i) == u8(expected), "convert i32 difference")
+        check(u8(0xff - i) == u8(expected), "hexadecimal")
+        check(u8(0b1111_1111 - i) == u8(expected), "binary")
+        check(u8((260 - 5) - i) == u8(expected), "intermediate exceeds the target range")
+        check(u8(255 - (255 - i)) == u8(i), "nested subtraction")
+        check(u8(255 - reversed) == u8(i), "reversed")
+        check(fp32(128 - i) == -fp32(i - 128), "both operand orders")
+        check(u64(1 + i * 2) == u64(i * 2 + 1), "precedence")
+        check(i64(-1 - i) == -1 - i64(i), "negative leading literal")
+        check(i64(1024 / (i + 1)) == i64(i32(1024) / (i + 1)), "integer division")
+        check(fp64(1 / (i + 1)) == fp64(i32(1) / (i + 1)), "integer division before fp conversion")
+        check(u8(0xff ^ i) == u8(expected), "bitwise operation")
+        check(u8(255 - counted(i)) == u8(expected), "direct call")
+        check(u8(255 - indirect(i)) == u8(expected), "indirect call")
+        check(u8(255 - make_cell(i).n) == u8(expected), "returned field")
+        table[1].n = i
+        check(u8(255 - table[counted(1)].n) == u8(expected), "field of an indexed record")
+        check(reads == (i + 1) * 4, "type inference did not repeat effects")
+    }
+    check(u8(255 - len(table)) == 253, "length expression")
+    check(u8(255 - sizeof(i64)) == 247, "layout query")
+    check(u32(268435456 / len(table) + 1) == 134217729, "capacity formula")
+    check(u64(18446744073709551615) == 0xffffffffffffffff, "full-width operand")
+    let shift: u8 = 63
+    check(u64(1 << shift) == 0x8000000000000000, "count cannot determine value width")
+    check(fp32(1 / 2) == 0.5, "literal-only floating context")
+    let x: fp32 = 16777216.0
+    check(fp64(1 + x) == 16777216.0, "round before widening")
+    check(fp64(1 + x) == fp64(x + 1), "symmetric fp32 operand")
+}
+
+private fn conversion_errors() {
+    begin("pre-conversion arithmetic failures and checked narrowing are distinct")
+    runtime_report("#import from [standard] *\nfn f(x:i8){print(i64(1+x))}\nfn main(){f(127)}", "D2", "E0201")
+    expect("operator", "+")
+    expect("target", "i8")
+    operands("1", "127")
+    expect("result", "128")
+    expect_field(head[field(report, "sources")], "operand", "1")
+    runtime_report("#import from [standard] *\nfn f(x:u8){print(i64(x+1))}\nfn main(){f(255)}", "D2", "E0201")
+    expect("operator", "+")
+    expect("target", "u8")
+    operands("255", "1")
+    runtime_report("#import from [standard] *\nfn f(x:i32){print(u8(255-x))}\nfn main(){f(-1)}", "D2", "E0201")
+    expect("operator", "=")
+    expect("target", "u8")
+    expect("result", "256")
+    expect("max", "255")
+    check(count[field(report, "operands")] == 1, "one completed value for the conversion")
+    runtime_report("#import from [standard] *\nfn f(x:i32){print(fp32(1/x))}\nfn main(){f(0)}", "D2", "E0202")
+    operands("1", "0")
+    must_reject("fn main(){let a:i32=1\nlet b:u32=2\nlet v=u8(4-a+b)}", "E0102")
+    must_reject("fn main(){let a:i32=1\nlet v=fp32(4.0-a)}", "E0102")
+    must_reject("fn main(){let v=u32(1+u8(255))}", "E0201")
+    must_reject("fn main(){let v=u8(255+i32(1))}", "E0201")
+    must_reject("fn main(){let v=u64(1<<64)}", "E0213")
+    must_reject("fn main(){let v=i32(1+missing)}", "E0104")
+    must_reject("fn main(){let v=u8(1+(2+)}", "E0010")
+}
+
+fn conversion_tests() {
+    contextual_values()
+    conversion_errors()
+}

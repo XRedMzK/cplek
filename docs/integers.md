@@ -24,6 +24,22 @@ let count = u32(high)
 - `print` writes every digit. Functions, contracts, record copies, arrays, views, pointers and heap growth preserve all 64 bits. Array indices, `len`, loop bounds and allocation byte counts still use `i32`. Check the value before narrowing a large count.
 - Known errors fail during compilation, including in an unreachable branch. For values known only at runtime, the program stops before writing an invalid result. Overflow reports E0201 and a zero divisor reports E0202.
 
+## Expressions inside conversions
+
+A checked conversion applies to the result of the expression. If an arithmetic expression starts with a literal and reaches a typed operand, the operand supplies the calculation type. For example, with `i: i32`, `u8(255 - i)` subtracts in `i32` and then checks whether the answer fits a byte. A negative `i` can cause a conversion error. In contrast, with `n: u8`, `i64(1 + n)` can overflow at the addition before widening. D2 identifies the failing operation as `=` or `+` respectively.
+
+```c
+let i: i32 = 3
+let byte_value = u8(255 - i)
+let centered = fp32(128 - i)
+let truncated = fp32(1 / i)
+let fractional = fp32(1) / fp32(i)
+```
+
+Here `truncated` is `0.0` because integer division ran first. `fractional` is about `0.33333334`. Typed operands still have to agree. A real literal cannot participate in integer subtraction without an explicit conversion.
+
+The native compiler looks past a prefix of literals, parentheses and arithmetic operators to a typed name, explicit cast, call, length or layout query. It does not evaluate calls or indices to learn their types. A shift count never selects the width of the shifted value. If no such operand supplies a type, the conversion keeps its literal context, including `u64(18446744073709551615)`, `u64(1 << 63)` and `fp32(1 / 2)`. For more complex expressions, make the calculation type explicit on an operand.
+
 ## Literal bases
 
 Use `0x` or `0X` for hexadecimal and `0b` or `0B` for binary. Both cases of A through F work in hexadecimal. The prefix choices follow [C integer constants](https://en.cppreference.com/w/c/language/integer_constant.html). In C Plek a leading zero alone keeps decimal notation, so `09` means nine. An underscore separates two digits of the selected base. A missing digit, a misplaced separator or an invalid digit reports E0004. A minus sign is a separate token.

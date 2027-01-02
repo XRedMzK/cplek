@@ -122,7 +122,7 @@ private fn inference() {
     for i in 0..4 { check(out[i] == -7.0, "failed shape check changed output") }
     for k in 0..257 {
         input[0] = fp32(k) / 37.0
-        input[1] = fp32(i32(128) - k) / 31.0
+        input[1] = fp32(128 - k) / 31.0
         input[2] = fp32(k - 180) / 19.0
         switch dense_relu_bf16(input, weights[1..7], bias, mut out[1..3]) {
             case Ok(rows) { check(rows == 2, "written rows") }

@@ -75,7 +75,7 @@ private fn values() {
     for n in 0..2048 {
         let row = Frame { lead: 9, header: shared, top: 3, x: i16(n - 1024), low: 7 }
         check(i32(row.x) == n - 1024 && row.low == 7 && row.top == 3, "11-bit scalar")
-        row.x = i16(i32(1023) - n)
+        row.x = i16(1023 - n)
         check(i32(row.x) == 1023 - n && row.low == 7 && row.top == 3 && row.lead == 9, "cross-byte updates")
     }
     let w = Wide { before: 241, value: -18014398509481984, high: 1, first: -1,
@@ -201,7 +201,7 @@ private fn widths() {
     write_text(fd, "fn main(){\n")
     for n in 1..65 {
         write_text(fd, "if true {\nlet mask:u64 = 18446744073709551615 >> ")
-        write_u32(fd, u32(i32(64) - n))
+        write_u32(fd, u32(64 - n))
         write_text(fd, "\nlet high=i64(mask>>1)\nlet low = -high - 1\nlet w=W")
         write_u32(fd, u32(n))
         write_text(fd, "{a:low,b:mask}\nif w.a!=low || w.b!=mask {print(1)}\nw.a=high\nif w.a!=high || w.b!=mask {print(2)}\nw.b=0\nif w.a!=high || w.b!=0 {print(3)}\n}\n")

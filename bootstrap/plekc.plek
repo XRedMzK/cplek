@@ -7155,6 +7155,74 @@ fn view_argument(target: i32, mode: i32, wanted: i32) {
     borrow_argument(t, id, mode, target)
 }
 
+// A conversion provides a fallback for literals, including the full u64
+// range. A typed operand in the same arithmetic expression takes priority.
+// Inspect tokens only. Normal parsing still checks and evaluates each item.
+fn conversion_operand(t: i32) -> i32 {
+    let cast = number_type(t)
+    if cast != 0 { return cast }
+    if matches(t, "len") || layout_query(builtin(t)) { return 1 }
+    if matches(t, "str_len") || matches(t, "code_at") || matches(t, "read_byte") { return 1 }
+    if matches(t, "fp32_from_bits") { return 12 }
+    if matches(t, "fp64_from_bits") { return 13 }
+    let kind = types[find(t)]
+    if predicate == 2 && matches(t, "result") { kind = types[current] }
+    t += 1
+    while t <= tokens {
+        if matches(t, ".") && kind > record_base && t < tokens {
+            let member = field_index(kind - record_base, t + 1)
+            if member < 0 { return 0 }
+            kind = field_type[member]
+            t += 2
+            continue
+        }
+        if !matches(t, "[") && !matches(t, "(") { break }
+        if matches(t, "(") && function_kind(kind) { kind = types[-kind] }
+        if kind <= record_base && !function_kind(kind) { break }
+        // A record projection can follow a call or subscript. Its
+        // arguments and indices are independent numeric expressions.
+        let nesting = 1
+        t += 1
+        while t <= tokens && nesting != 0 {
+            if matches(t, "(") || matches(t, "[") { nesting += 1 }
+            if matches(t, ")") || matches(t, "]") { nesting -= 1 }
+            t += 1
+        }
+    }
+    return kind
+}
+
+fn conversion_hint(target: i32) -> i32 {
+    let nesting = 0
+    let literal_seen = false
+    for t in pos..tokens + 1 {
+        let c = source[first[t]]
+        if digit(c) {
+            literal_seen = true
+            continue
+        }
+        if matches(t, "(") {
+            nesting += 1
+            continue
+        }
+        if matches(t, ")") {
+            if nesting == 0 { break }
+            nesting -= 1
+            continue
+        }
+        if letter(c) {
+            if !literal_seen { break }
+            let candidate = conversion_operand(t)
+            if integer(candidate) || floating(candidate) { return candidate }
+            break
+        }
+        // In particular, a shift count never selects the value width.
+        if !matches(t, "+") && !matches(t, "-") && !matches(t, "*") && !matches(t, "/") &&
+            !matches(t, "%") && !matches(t, "&") && !matches(t, "^") && !matches(t, "|") && !matches(t, "~") { break }
+    }
+    return target
+}
+
 fn call(t: i32) -> i32 {
     if matches(t, "len") {
         let name = identifier()
@@ -7174,7 +7242,7 @@ fn call(t: i32) -> i32 {
     }
     let cast = number_type(t)
     if cast != 0 {
-        let value = typed(1, cast)
+        let value = typed(1, conversion_hint(cast))
         if floating(cast) || floating(value) {
             expect(")")
             return float_cast(t, value, cast)
