@@ -83,6 +83,21 @@
       "type": "integer",
       "description": "Exact decimal JSON integer. Preserve all digits, including products wider than the target."
     },
+    "comparison": {
+      "$ref": "#/$defs/location",
+      "description": "Last executed numeric comparison in a failed clause. The location selects its operator.",
+      "required": ["operator", "type", "matched"],
+      "properties": {
+        "operator": { "enum": ["<", "<=", ">", ">=", "==", "!="] },
+        "type": { "type": "string", "minLength": 1 },
+        "matched": { "enum": [true, false] },
+        "operands": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "$ref": "#/$defs/integer" } },
+        "raw_bits": { "type": "array", "minItems": 2, "maxItems": 2, "items": { "type": "integer", "minimum": 0 } }
+      },
+      "if": { "properties": { "type": { "enum": ["fp32", "fp64"] } } },
+      "then": { "required": ["raw_bits"], "properties": { "operands": false } },
+      "else": { "required": ["operands"], "properties": { "raw_bits": false } }
+    },
     "arithmetic": {
       "required": ["target", "operator", "operands", "min", "max", "write_blocked"],
       "properties": {
@@ -173,12 +188,12 @@
         "selector_type": false, "missing": false, "field_declaration": false, "requested_width": false, "bit_offset": false,
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
         "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false,
-        "module": false, "function": false, "contract": false, "call": false, "return_site": false
+        "module": false, "function": false, "contract": false, "last_comparison": false, "call": false, "return_site": false
       }
     },
     "D1": {
       "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
-      "properties": { "field_declaration": false, "requested_width": false, "bit_offset": false, "sources": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
+      "properties": { "field_declaration": false, "requested_width": false, "bit_offset": false, "sources": false, "last_comparison": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
@@ -249,6 +264,7 @@
         "index": { "type": "integer" },
         "length": { "type": "integer", "minimum": 0 },
         "declaration": { "$ref": "#/$defs/location" },
+        "last_comparison": { "$ref": "#/$defs/comparison" },
         "call": { "$ref": "#/$defs/location", "description": "Call that violated the precondition." },
         "return_site": { "$ref": "#/$defs/location", "description": "Return that violated the postcondition." },
         "sources": { "type": "array", "minItems": 1, "maxItems": 2, "items": { "$ref": "#/$defs/source" } }

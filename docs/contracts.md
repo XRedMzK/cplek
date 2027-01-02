@@ -59,3 +59,20 @@ The unmodified example prints `4`. Change `divide(8, 2)` to `divide(8, 0)` and r
 Locations use one-based Unicode scalar columns and an exclusive end. The call range starts at the function name for a named call. A call through a function value can start at the opening parenthesis after the expression. For a synchronous foreign callback the location identifies the active C Plek call into the foreign library. A postcondition refers to the executed return statement, including its value expression.
 
 JSON D1 and D2 executables contain the source text of contracts. Keep sensitive data out of those clauses. The default text mode still reports the short code. If evaluating a clause itself raises an arithmetic or bounds error, the original error takes precedence.
+
+## Inspect the evaluated comparison
+
+D2 records the last comparison executed inside the failing clause. Its `last_comparison` identifies the operator and its range, operand `type`, both evaluated operands and the boolean `matched`. The report uses values captured during evaluation. It never evaluates the predicate a second time.
+
+For `requires z != 0 && 10 / z > 1` the data depends on the argument.
+
+| `z` | Last operator | `operands` | `matched` |
+| ---: | --- | --- | --- |
+| 0 | `!=` | `[0, 0]` | `false` |
+| 6 | `>` | `[1, 1]` | `false` |
+
+With zero the short-circuit guard skips the division. With six the integer quotient is one. In a negated condition such as `requires !(z > 7)` the comparison itself can be true even when the clause fails.
+
+- Integers keep their full decimal value. Boolean operands use 0 and 1. Enum operands use the declared discriminants. A length comparison reports lengths.
+- Floating-point comparisons use `raw_bits` in place of `operands`. The unsigned integers preserve NaN payloads, signed zero and infinities without using nonstandard JSON numbers.
+- If the failing clause reaches no comparison or the last comparison involves characters or function values, `last_comparison` is absent. A previous clause cannot supply evidence for a later one. Only the two compared values appear. A view element compared directly can reveal its value, so handle detailed reports as program data.

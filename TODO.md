@@ -370,6 +370,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing native tests
 
+- [x] **Contract failures as data.** Calling `dot_bf16` with unequal lengths originally printed only E0401 under `--format=json`. The [contract suite](tests/contract_reports.plek) now checks the original clause, actual caller and both observed lengths at D2, including short-circuit cases.
+- [ ] **Selecting diagnostic examples.** The current `make test-native` runs the whole compiler suite. While working on contracts I needed a separate entry point that imports four helpers to run one group. Support selecting a suite by name without copying the setup, and fail if the selection runs no checks.
+
 - [x] **Native timing and differential checks.** [The benchmark](tools/vector-bench.plek) uses the monotonic clock and validates every result against scalar code. [CI](tests/vector_reference.plek) exercises both widths in default and D2 builds.
 - [ ] **Reusing numeric helpers.** The vector benchmark duplicates its timing loop for `fp32` and `fp64`. It also needs a private insertion sort for seven `i64` samples because the sort module only supports `i32`. These are small, concrete targets for checked generics.
 - [ ] **Explicit scalar reference.** The test oracle uses `while` to stay outside the packed-loop matcher. Specify a per-function way to disable a named transformation, visible in the report, so the reference remains independent as the optimizer evolves.
