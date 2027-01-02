@@ -43,7 +43,7 @@ The check succeeds. Running the program reports E0201 at the plus sign in `add`.
 
 For a duplicate name, `previous_declaration` identifies the original binding. For a D2 array or view index failure, `index`, `length` and `declaration` give the attempted index, visible length and original backing declaration. Empty slices have zero length. Some other runtime failures, including stream failures, still report plain text.
 
-For [failed contracts](../contracts.md#locate-a-failed-check), D0 identifies the clause, D1 includes `function` and `contract`, and D2 adds the actual `call` for E0401 or `return_site` for E0402. The caller and the clause can be in different files.
+For [failed contracts](../contracts.md#locate-a-failed-check), D0 identifies the clause, D1 includes `function` and `contract`, and D2 adds the actual `call` for E0401 or `return_site` for E0402. The caller and the clause can be in different files. When available, [`last_comparison`](../contracts.md#inspect-the-evaluated-comparison) carries the operator location, operand type, exact values or floating-point bits and the comparison result.
 
 ## Invalid shift counts
 

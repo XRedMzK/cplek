@@ -106,6 +106,66 @@ private fn actual_origin() {
     check(field(report, "contract") == 0, "arithmetic has priority")
 }
 
+private fn compared(kind: str, op: str, lhs: str, rhs: str, matched: str) {
+    let c = field(report, "last_comparison")
+    expect_field(c, "type", kind)
+    expect_field(c, "operator", op)
+    expect_field(c, "matched", matched)
+    let pair = field(c, "operands")
+    if pair == 0 { pair = field(c, "raw_bits") }
+    check(count[pair] == 2, "exactly two observed operands")
+    check(scalar_is(head[pair], lhs), "original left operand")
+    check(scalar_is(link[head[pair]], rhs), "original right operand")
+    mutate(level_rule("D2"), field(c, "matched"), synthetic(1, matched), false)
+    mutate(level_rule("D2"), pair, synthetic(2, "1"), false)
+    mutate(level_rule("D2"), field(c, "operator"), synthetic(1, "+"), false)
+}
+
+private fn comparison_tests() {
+    begin("only evaluated comparisons in the failing clause")
+    runtime_report("#import from [standard] *\nfn f(z:i32) requires z != 0 && 10 / z > 1 {}\nfn main(){ f(0) }", "D2", "E0401")
+    compared("i32", "!=", "0", "0", "false")
+    position(field(report, "last_comparison"), "2", "24")
+    runtime_report("#import from [standard] *\nfn f(z:i32) requires z != 0 && 10 / z > 1 {}\nfn main(){ f(6) }", "D2", "E0401")
+    compared("i32", ">", "1", "1", "false")
+    position(field(report, "last_comparison"), "2", "39")
+    runtime_report("#import from [standard] *\nfn f(z:i32) requires !(z > 7 || 10/z == 1) {}\nfn main(){ f(8) }", "D2", "E0401")
+    compared("i32", ">", "8", "7", "true")
+    runtime_report("#import from [standard] *\nfn f(x:i32, ready:bool) requires x > 0 requires ready && x == 42 {}\nfn main(){ f(1, false) }", "D2", "E0401")
+    check(field(report, "last_comparison") == 0, "no comparison carried from an earlier clause")
+    runtime_report("#import from [standard] *\nfn f(x:bool,y:bool) requires x == y {}\nfn main(){f(false,true)}", "D2", "E0401")
+    compared("bool", "==", "0", "1", "false")
+
+    begin("signed widths, enum representations and exact raw floating-point bits")
+    runtime_report("#import from [standard] *\nfn f(x:i64) requires x >= 0 {}\nfn main(){f(-9223372036854775808)}", "D2", "E0401")
+    compared("i64", ">=", "-9223372036854775808", "0", "false")
+    runtime_report("#import from [standard] *\nfn f(x:u64) requires x < 42 {}\nfn main(){f(18446744073709551615)}", "D2", "E0401")
+    compared("u64", "<", "18446744073709551615", "42", "false")
+    runtime_report("#import from [standard] *\nfn f(x:u32) requires x <= 0 {}\nfn main(){f(4294967295)}", "D2", "E0401")
+    compared("u32", "<=", "4294967295", "0", "false")
+    runtime_report("#import from [standard] *\nenum Mode {Low=-1,High=7}\nfn f(x:Mode) requires x == Mode.High {}\nfn main(){f(Mode.Low)}", "D2", "E0401")
+    compared("Mode", "==", "-1", "7", "false")
+    runtime_report("#import from [standard] *\nfn f(x:fp32) requires x >= 1.0 {}\nfn main(){f(fp32_from_bits(0xffc00001))}", "D2", "E0401")
+    compared("fp32", ">=", "4290772993", "1065353216", "false")
+    runtime_report("#import from [standard] *\nfn f(x:fp64) requires x != 0.0 {}\nfn main(){f(-0.0)}", "D2", "E0401")
+    compared("fp64", "!=", "9223372036854775808", "0", "false")
+    mutate(level_rule("D2"), field(field(report, "last_comparison"), "type"), synthetic(1, "i64"), false)
+
+    begin("entry snapshots for reassigned inputs and compact layer lengths")
+    runtime_report("#import from [standard] *\nrecord S { x:i8 bits(3) }\nfn f(a:S)->S ensures result.x == a.x {a.x=3\nreturn a}\nfn main(){let b=f(S{x:-4})}", "D2", "E0402")
+    compared("i8", "==", "3", "-4", "false")
+    runtime_report("#import from [standard] *\nfn f(x:i32)->i32 ensures result < x {x=42\nreturn x}\nfn main(){let y=f(-1)}", "D2", "E0402")
+    compared("i32", "<", "42", "-1", "false")
+    save("short.plek", "#import from [standard] *\n#import from \"lib/vector.plek\" *\n#import from \"lib/bfloat16.plek\" *\nfn main(){let a:fp32[2]=0\nlet b:BFloat16[1]=bf16_from_bits(0)\nprint(dot_bf16(a,b))}")
+    failed_clause("short.plek", "D2", "")
+    expect("function", "dot_bf16")
+    expect("contract", "requires len(input) == len(weights)")
+    compared("i32", "==", "2", "1", "false")
+    expect_field(field(report, "call"), "file", "short.plek")
+    expect_field(field(report, "last_comparison"), "file", "lib/vector.plek")
+}
+
 fn contract_report_tests() {
+    comparison_tests()
     actual_origin()
 }

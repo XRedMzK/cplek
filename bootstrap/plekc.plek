@@ -8528,7 +8528,10 @@ fn typed(min_order: i32, hint: i32) -> i32 {
                 bit_operation(t, kind, rhs, left_id, left_known, a)
             } else {
                 if order != 10 || !lower_division(t, kind, lhs, start) {
+                    let capture = order <= 4 && predicate != 0 && diagnostic_level == 2
+                    if capture { remember_comparison(t, kind) }
                     kind = binary(t, order, kind, left_id)
+                    if capture { ins("8945f4") }
                 }
                 if order > 8 {
                     check_constant(t, kind, left_known, a, left_id)
@@ -9145,6 +9148,73 @@ fn control(loop: bool) -> bool {
     return false
 }
 
+// The last evaluated comparison can be inside !, && or ||. Preserve
+// the actual machine operands before the comparison consumes them.
+// The first eight bytes are reserved for the call origin or return value.
+// Each clause clears its token slot. A skipped branch leaves it untouched.
+var comparison_type: i32[133122] = 0
+
+fn remember_comparison(t: i32, kind: i32) {
+    ins("c745f0") // mov dword [rbp-16], token
+    if function_kind(kind) || kind == 9 {
+        // Do not store addresses or keep evidence from a previous test.
+        word(0)
+        return
+    }
+    word(t)
+    comparison_type[t] = kind
+    ins("4c8b14244c8955e8488945e0") // [rbp-24] = left, [rbp-32] = right
+}
+
+fn comparison_number(kind: i32, offset: i32) {
+    let sign = signed_type(kind) || kind < 0
+    if wide(kind) || kind == 13 { ins("488b45") } else {
+        if sign { ins("486345") } else { ins("8b45") }
+    }
+    byte(offset)
+    if sign { jump(232, wide_signed) } else { jump(232, wide_unsigned) }
+}
+
+fn comparison_report(start: i32, stop: i32) {
+    for t in start..stop {
+        let kind = comparison_type[t]
+        if kind == 0 { continue }
+        ins("817df0")
+        word(t)
+        ins("0f85")
+        let skip = hole()
+        let part = fragment()
+        next_key("last_comparison")
+        message("{")
+        json_position(t)
+        next_key("operator")
+        token_text(t)
+        next_key("type")
+        json_string(type_name(kind))
+        if floating(kind) { next_key("raw_bits") } else { next_key("operands") }
+        message("[")
+        write_fragment(part)
+        comparison_number(kind, 232)
+        part = fragment()
+        message(",")
+        write_fragment(part)
+        comparison_number(kind, 224)
+        ins("837df4000f84") // [rbp-12] holds the comparison's boolean result
+        let no = hole()
+        part = fragment()
+        message("],\"matched\":true}")
+        write_fragment(part)
+        ins("e9")
+        let end = hole()
+        resolve(no)
+        part = fragment()
+        message("],\"matched\":false}")
+        write_fragment(part)
+        resolve(end)
+        resolve(skip)
+    }
+}
+
 fn contract_failure(kind: i32, keyword: i32, site: i32, stop: i32) {
     if diagnostic_level < 0 {
         ins("e9")
@@ -9170,13 +9240,15 @@ fn contract_failure(kind: i32, keyword: i32, site: i32, stop: i32) {
             write_fragment(part)
             ins("488b75f88b164883c604") // length-prefixed location from the actual caller
             emit_stderr()
-            part = fragment()
         } else {
             next_key("return_site")
             message("{")
             json_range(site, stop)
             message("}")
+            write_fragment(part)
         }
+        comparison_report(keyword + 1, pos)
+        part = fragment()
     }
     message("}\n")
     write_fragment(part)
@@ -9189,6 +9261,7 @@ fn contract_check(kind: i32, site: i32, stop: i32) {
     need_bool()
     let keyword = pos - 1
     predicate = kind
+    if diagnostic_level == 2 { ins("c745f000000000") }
     require_type(expression(1), 2)
     clause_end[keyword] = pos
     predicate = 0
@@ -9719,9 +9792,9 @@ fn compile_function(id: i32) {
     ins("4c39f4")          // cmp rsp,r14 before touching any local slot
     stack_guard(names[id], 131, "E0206 STACK_LIMIT_EXCEEDED")
     let body_start = pc
-    if diagnostic_level == 2 && at("requires") {
-        frame = 8
-        ins("4c895df8") // save the origin before evaluating any clause
+    if diagnostic_level == 2 && (at("requires") || at("ensures")) {
+        frame = 32
+        if at("requires") { ins("4c895df8") } // save the origin before evaluating any clause
     }
     while eat("requires") { contract_check(1, 0, 0) }
     post = 0
@@ -9729,7 +9802,7 @@ fn compile_function(id: i32) {
         if types[id] == 0 { problem(pos, "E0120", "INVALID_CONTRACT", "void function cannot have ensures") }
         post = pos
         while at("{") == false { pos = pos + 1 }
-        frame = 8
+        if frame < 8 { frame = 8 }
         i = 1
         while i <= arity[id] {
             let param = globals + i
