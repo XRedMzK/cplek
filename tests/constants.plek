@@ -106,8 +106,76 @@ private fn diagnostics() {
     must_reject("fn f()->i32{return 1}\nvar const a:i32=f()\nfn main(){}", "E0149")
 }
 
+private fn dependencies() {
+    begin("resolve forward declarations once, preserving storage and module visibility")
+    save("dims.plek", "#import from [standard] *\nstatic_assert(READY && SUM == 42)\nvar const SUM:i32 = LEFT + RIGHT\nvar values:i32[2]={RIGHT, SUM}\nprivate var const RIGHT:i32 = BASE + 2\nprivate var const LEFT:i32 align(16) = BASE\nprivate var const BASE:i32 = 20\nvar const READY:bool = SUM == 42\n")
+    save("use.plek", "#import from [standard] *\n#import from \"dims.plek\" *\nvar const TOTAL:i32=SUM*2\nfn main(){print(TOTAL)\nprint(values[0])\nprint(values[1])\nprint(READY)}")
+    detailed_flags()
+    argument("run")
+    argument("use.plek")
+    run("empty", 0)
+    expect_file("out", "84\n22\n42\ntrue\n")
+    expect_file("err", "")
+    invalid("#import from \"dims.plek\" *\nvar const x:i32=BASE\nfn main(){}", "E0104")
+    invalid("#import from \"dims.plek\" *\nvar const SUM:i32=3\nfn main(){}", "E0103")
+    invalid("var x:i32=1\nvar const x:i32=2\nfn main(){}", "E0103")
+    position(report, "2", "11")
+    position(field(report, "previous_declaration"), "1", "5")
+    invalid("var const x:u8=y+1\nvar const y:u8=255\nfn main(){}", "E0201")
+    operands("255", "1")
+    let src = head[field(report, "sources")]
+    position(src, "2", "11")
+    expect_field(src, "name", "y")
+    invalid("#import from [standard] *\nstatic_assert(1 == 2 && READY)\nvar const READY:bool=5 > 3\nfn main(){}", "E0403")
+    expect_field(field(report, "last_comparison"), "operator", "==")
+    invalid("#import from [standard] *\nstatic_assert(READY && 2 != 2)\nvar const READY:bool=5 > 3\nfn main(){}", "E0403")
+    expect_field(field(report, "last_comparison"), "operator", "!=")
+
+    begin("cycle reports use the actual back edge and omit unrelated callers")
+    save("cycle.plek", "var const X:i32=A\nvar const A:i32=1+B\nvar const B:i32=A\n")
+    invalid("#import from \"cycle.plek\" *\nfn main(){}", "E0150")
+    expect("file", "cycle.plek")
+    position(report, "3", "17")
+    let trace = field(report, "cycle")
+    check(count[trace] == 3, "minimal closed path")
+    let a = head[trace]
+    let b = link[a]
+    expect_field(a, "name", "A")
+    expect_field(b, "name", "B")
+    expect_field(link[b], "name", "A")
+    position(a, "2", "11")
+    position(b, "3", "11")
+    position(link[b], "2", "11")
+    mutate(level_rule("D2"), trace, synthetic(1, "4"), false)
+    invalid("var const x:i32=x\nfn main(){}", "E0150")
+    check(count[field(report, "cycle")] == 2, "self-cycle")
+    must_reject("#import from [standard] *\nvar const x:bool=true || y\nvar const y:bool=x\nfn main(){}", "E0150")
+    must_reject("var const a:i32=b\nvar const b:u32=2\nfn main(){}", "E0102")
+
+    begin("a shared dependency graph is bounded by the number of declarations")
+    let fd = writer("chain.plek")
+    write_text(fd, "#import from [standard] *\n")
+    for i in 0..96 {
+        write_text(fd, "var const n")
+        write_u32(fd, u32(i))
+        write_text(fd, ":i32=n")
+        write_u32(fd, u32(i + 1))
+        write_text(fd, "+n")
+        write_u32(fd, u32(i + 1))
+        write_text(fd, "\n")
+    }
+    write_text(fd, "var const n96:i32=0\nfn main(){print(n0)}")
+    close_file(fd)
+    argument("./plekc")
+    argument("run")
+    argument("chain.plek")
+    run("empty", 0)
+    expect_file("out", "0\n")
+}
+
 fn constant_tests() {
     initializers()
     snapshots()
     diagnostics()
+    dependencies()
 }

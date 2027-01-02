@@ -23,6 +23,18 @@ Use [checked integers](integers.md), booleans, enum values, explicit conversions
 
 Overflow, division by zero, invalid shifts and invalid enum codes retain their ordinary diagnostics. E0149 identifies an operand that needs runtime evaluation. At D2, `expression_start` points to the first token of its enclosing constant expression. A [static assertion](contracts.md#static-assertions) uses the same evaluator and retains E0148 for unsupported expressions.
 
+## Declaration order
+
+A file-scope `var const` with an explicit integer or boolean type can refer to another such constant below it in the same file. Each value is checked once and shared by later references. Storage and startup writes keep their source order. The [module rules](modules.md) apply to imported constants. A public constant can depend on a private one without exposing that name to importers.
+
+```c
+var const ELEMENTS: i32 = ROWS * COLS
+private var const COLS: i32 = 8
+private var const ROWS: i32 = 4
+```
+
+The compiler resolves a name when the first expression needs its value. Declare arrays, enum types, enum-valued bindings and record types before their first use. Local bindings still follow statement order. Nested evaluation shares the parser's limit of 128 levels. A cycle reports E0150 at the reference that closes the loop, even if it is in the skipped branch of a boolean expression.
+
 ## Reviewing changes
 
 `plekc api` prints `var const ROW_BYTES: i32 = 6`. Changing `CHANNELS` to `4` changes that public signature even though the text of the public declaration stays the same. Use `plekc api FILE --format=json` to see the expression, range, type and value together.

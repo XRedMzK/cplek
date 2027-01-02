@@ -1079,6 +1079,7 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 json_position(constant_start)
                 message("}")
             }
+            cycle_evidence()
             variadic_evidence()
             list_evidence()
             slot_evidence()
@@ -2863,6 +2864,10 @@ fn lookup(t: i32) -> i32 {
 fn bind(t: i32, kind: i32) -> i32 {
     let existing = find(t)
     if existing != 0 {
+        if unit_of[names[existing]] == active_unit && names[existing] > t {
+            previous_name = t
+            problem(names[existing], "E0103", "DUPLICATE_NAME", "duplicate name")
+        }
         previous_name = names[existing]
         problem(t, "E0103", "DUPLICATE_NAME", "duplicate name")
     }
@@ -2879,6 +2884,7 @@ fn bind(t: i32, kind: i32) -> i32 {
     pointer_extent[symbols] = 0
     released[symbols] = 0
     has_fact[symbols] = 0
+    constant_index[symbols].start = 0
     lengths[symbols] = 0
     names[symbols] = t
     types[symbols] = kind
@@ -4655,9 +4661,93 @@ fn indexed(id: i32) -> bool {
     return lengths[id] != 0
 }
 
+// Index only scalar integer and boolean constants. Other names, storage
+// and generated initializers keep their source order. Each unit is indexed
+// after its imports have been checked, before visiting its declarations.
+record PendingConstant { start:i32, stop:i32, visiting:bool }
+var constant_index: PendingConstant[4097] = PendingConstant { start:0, stop:0, visiting:false }
+var constant_path: i32[4097] = 0
+var constant_depth: i32 = 0
+
+fn index_constants() {
+    let nesting = 0
+    let resume = pos
+    for t in resume..tokens + 1 {
+        if matches(t, "{") { nesting += 1 }
+        if matches(t, "}") { nesting -= 1 }
+        if nesting != 0 || !matches(t, "var") || t + 5 > tokens { continue }
+        if !matches(t + 1, "const") || !matches(t + 3, ":") { continue }
+        let kind = number_type(t + 4)
+        if matches(t + 4, "bool") { kind = 2 }
+        if kind != 2 && !integer(kind) { continue }
+        let equal = t + 5
+        if matches(equal, "align") && equal < tokens && matches(equal + 1, "(") {
+            equal += 2
+            let level = 1
+            while equal <= tokens && level > 0 {
+                if matches(equal, "(") { level += 1 }
+                if matches(equal, ")") { level -= 1 }
+                equal += 1
+            }
+        }
+        if equal > tokens || !matches(equal, "=") { continue }
+        pos = t + 2
+        let name = identifier()
+        let id = bind(name, kind)
+        if kind == 2 && bool_module == 0 { problem(t + 4, "E0032", "MISSING_IMPORT", "missing st-bool import") }
+        fixed[id] = 1
+        if t > resume && matches(t - 1, "private") { hidden[id] = 1 }
+        constant_index[id].start = equal + 1
+    }
+    pos = resume
+}
+
+var cycle_root: i32 = 0
+
+fn cycle_evidence() {
+    if cycle_root == 0 { return }
+    let id = cycle_root
+    next_key("cycle")
+    message("[")
+    let start = 0
+    while constant_path[start] != id { start += 1 }
+    constant_path[constant_depth] = id
+    for i in start..constant_depth + 1 {
+        if i != start { message(",") }
+        let name = names[constant_path[i]]
+        message("{")
+        json_position(name)
+        next_key("name")
+        token_text(name)
+        message("}")
+    }
+    message("]")
+}
+
+fn resolve_constant(id: i32, site: i32) {
+    if has_fact[id] != 0 { return }
+    if constant_index[id].visiting {
+        cycle_root = id
+        problem(site, "E0150", "CYCLIC_CONSTANT", "cyclic constant dependency")
+    }
+    let resume = pos
+    constant_index[id].visiting = true
+    constant_path[constant_depth] = id
+    constant_depth += 1
+    pos = constant_index[id].start
+    let initial = declaration_value(types[id])
+    end_line()
+    facts[id] = initial
+    has_fact[id] = 1
+    constant_index[id].stop = pos
+    constant_index[id].visiting = false
+    constant_depth -= 1
+    pos = resume
+}
+
 // First pass. Record signatures for mutual recursion, skip balanced bodies,
 // allocate global storage and emit initializers in declaration order.
-fn global_binding() {
+fn global_binding() -> i32 {
     let immutable = eat("const")
     let qualified = access_qualifier(immutable)
     let t = identifier()
@@ -4667,9 +4757,10 @@ fn global_binding() {
     if kind > record_base {
         record_binding(t, kind, immutable, true)
         end_line()
-        return
+        return symbols
     }
-    let id = bind(t, kind)
+    let id = find(t)
+    if id == 0 || names[id] != t { id = bind(t, kind) }
     access_mode[id] = qualified
     if immutable { fixed[id] = 1 }
     let size = 4
@@ -4687,6 +4778,14 @@ fn global_binding() {
     locations[id] = 268435456 + global_bytes
     global_bytes = global_bytes + size
     expect("=")
+    if constant_index[id].start != 0 {
+        resolve_constant(id, t)
+        pos = constant_index[id].stop
+        emit_integer(kind, facts[id])
+        access(id, kind, true)
+        end_line()
+        return id
+    }
     if lengths[id] > 0 || function_kind(kind) {
         let n = lengths[id]
         if n > 0 && at("{") {
@@ -4709,6 +4808,7 @@ fn global_binding() {
         access(id, kind, true)
     }
     end_line()
+    return id
 }
 
 fn foreign_error(t: i32, reason: str) {
@@ -5696,12 +5796,14 @@ fn declarations() {
         select_unit(u)
         pos = units[u].body
         check_imports()
+        index_constants()
         while pos <= tokens {
             if eat("static_assert") {
                 check_assertion()
                 continue
             }
             let restricted = eat("private")
+            let declared = 0
             let start = pos
             let library = 0
             if eat("extern") { library = read_library() }
@@ -5719,15 +5821,16 @@ fn declarations() {
                             record_declaration()
                         } else {
                             expect("var")
-                            global_binding()
+                            declared = global_binding()
                         }
                     }
                 }
             }
-            api_start[symbols] = start
-            api_end[symbols] = pos
-            if bodies[symbols] > 0 { api_end[symbols] = bodies[symbols] }
-            if restricted { hidden[symbols] = 1 } else { register_export(symbols) }
+            if declared == 0 { declared = symbols }
+            api_start[declared] = start
+            api_end[declared] = pos
+            if bodies[declared] > 0 { api_end[declared] = bodies[declared] }
+            if restricted { hidden[declared] = 1 } else { register_export(declared) }
         }
     }
     globals = symbols
@@ -8732,6 +8835,7 @@ fn constant_atom(hint: i32) -> i32 {
         return -id
     }
     let kind = types[id]
+    if constant_index[id].start != 0 { resolve_constant(id, t) }
     if fixed[id] == 0 || has_fact[id] == 0 || lengths[id] != 0 ||
         (!integer(kind) && kind != 2 && (kind >= 0 || function_kind(kind))) { nonconstant(t) }
     fact = facts[id]
