@@ -40,6 +40,9 @@ build/test-packages: bootstrap tests/packages.plek
 build/test-stack: bootstrap tests/small-stack.plek
 	PATH=/nonexistent ./plekc build tests/small-stack.plek -o $@
 
+build/test-file-limit: bootstrap tests/file-limit.plek
+	PATH=/nonexistent ./plekc build tests/file-limit.plek -o $@
+
 build/test-heap: bootstrap tests/small-heap.plek
 	PATH=/nonexistent ./plekc build tests/small-heap.plek -o $@
 
@@ -47,7 +50,7 @@ build/api-check: bootstrap tools/api-check.plek lib/text.plek lib/decimal.plek l
 	PATH=/nonexistent ./plekc build tools/api-check.plek -o $@
 
 check-api: build/api-check
-	@set -eu; for module in text decimal input sort vector format cstr bfloat16; do \
+	@set -eu; for module in text decimal input sort vector format cstr bfloat16 io; do \
 	    PATH=/nonexistent ./plekc api "lib/$$module.plek" > "build/$$module.api"; \
 	    PATH=/nonexistent ./build/api-check "api/$$module.api" "build/$$module.api"; \
 	    cmp "api/$$module.api" "build/$$module.api"; \
@@ -124,11 +127,14 @@ test-packages: build/test-packages
 	cp -R plekc packages "$$work/"; \
 	(cd "$$work" && timeout 60 env PATH=/nonexistent ../test-packages $${CPLEK_PACKAGE:+"$$CPLEK_PACKAGE"})
 
-test-limits: build/test-stack build/test-heap
+test-limits: build/test-stack build/test-heap build/test-file-limit
 	@set -eu; work=$$(mktemp -d build/stack.XXXXXXXX); \
 	trap 'rm -rf -- "$$work"' EXIT; \
 	cp build/stage3 "$$work/"; \
-	(cd "$$work" && ulimit -s 1024 && timeout 30 env PATH=/nonexistent ../test-stack)
+	(cd "$$work" && ulimit -s 1024 && timeout 30 env PATH=/nonexistent ../test-stack); \
+	report=$$(cd "$$work" && trap '' XFSZ && ulimit -f 1 && timeout 30 env PATH=/nonexistent ../test-file-limit 2>&1) || \
+	    { printf '%s\n' "$$report" >&2; exit 1; }; \
+	printf '%s\n' "$$report"
 	@ulimit -v 32768 && timeout 30 env PATH=/nonexistent ./build/test-heap
 
 update-diagnostics: bootstrap tests/update.plek
@@ -143,7 +149,7 @@ clean:
 	$(RM) plekc plekc.tmp build/plekc-native build/stage[0123] build/stage[0123].tmp
 	$(RM) build/test-native build/test-packages
 	$(RM) build/test-stack
-	$(RM) build/test-heap
+	$(RM) build/test-heap build/test-file-limit
 	$(RM) build/fixtures
 	$(RM) build/test-sort build/test-sort-d2
 	$(RM) build/test-vector build/test-vector-d2

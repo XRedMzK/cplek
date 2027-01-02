@@ -85,14 +85,16 @@ The standalone compiler supports an explicit `#import from <st-system> *` in add
 | `create_executable(path)` | Create a new executable exclusively. Existing files are left untouched. |
 | `same_handle(a, b)` | Compare the device and inode of two open descriptors. Returns a bool. |
 | `rename_file(from, to)`, `remove_file(path)` | Rename a file or unlink a path, returning zero or a negative Linux error. |
+| `open_metadata(path)`, `sys_mode(fd)` | Obtain an [O_PATH](https://man7.org/linux/man-pages/man2/open.2.html) descriptor for identity checks without opening the data stream. `sys_mode` reads `st_mode` from a live descriptor. Both operations return a negative Linux error on failure. |
 | `open_read(path)` | Open an existing file for reading. |
 | `open_write(path)`, `open_executable(path)` | Create or truncate a file. New files use mode 0600 or 0700 subject to umask. Existing permissions are preserved. |
+| `sys_read(fd, mut out)`, `sys_write(fd, data)` | Transfer a checked `u8` slice in one call. Return a byte count or a negative Linux errno. The [I/O module](io.md) provides typed errors and complete transfers. |
 | `read_from(fd)`, `write_to(fd, byte)` | Read or write one byte. A read returns −1 at EOF. |
-| `close_file(fd)` | Release a descriptor. |
+| `close_file(fd)`, `sys_close(fd)` | Release a descriptor. `close_file` traps on error. `sys_close` returns zero or a negative Linux error. Use `close_checked` from the [I/O module](io.md) to handle delayed errors. |
 | `argument(text)` | Append one UTF-8 argument. Start with the executable path. The limit is 31 strings including the path. |
 | `execute(input, output, error)` | Consume the arguments and run the exact path with three open descriptors. Wait for the child and return its exit status, 128 plus its signal, or 127 if execution failed. |
 
-Paths and arguments are `str` without embedded NUL. All file descriptors, statuses and bytes are `i32`. Open operations return a nonnegative descriptor or a negative Linux error. Use distinct descriptors opened by the module for child streams. The child inherits the environment. No shell expansion or PATH search occurs. Other stream failures terminate with E0304.
+Paths and arguments are `str` without embedded NUL. Descriptors, statuses and single-byte operations use `i32`. Bulk operations use `u8` views. Open operations return a nonnegative descriptor or a negative Linux error. Use distinct descriptors opened by the module for child streams. The child inherits the environment. No shell expansion or PATH search occurs. The single-byte operations and `close_file` terminate with E0304 on system errors.
 
 Use [`fork_process`](https://man7.org/linux/man-pages/man2/fork.2.html) from a single-threaded program. Both processes continue after the call. The child inherits file descriptors and may share file offsets with the parent. Decide which process will write to each output. End the child branch with `exit_process` or return from `main` to avoid duplicating later work. Use [shared mappings](memory.md#shared-storage) for data that must remain visible to both processes.
 

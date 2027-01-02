@@ -1,0 +1,183 @@
+#import from [standard] *
+#import from <st-system> *
+#import from <st-memory> *
+#import from "../lib/io.plek" *
+#import from [support] *
+#import from [diagnostics] *
+#import from [schema] *
+#import from [json] *
+#import from [rejections] *
+
+private fn round_trip() {
+    begin("checked binary transfers preserve guards, EOF and short reads")
+    let data: u8[258] = 77
+    for i in 0..256 { data[i + 1] = u8(i) }
+    let fd = writer("octets")
+    switch write_all(fd, data[1..257]) {
+        case Ok(n) { check(n == 256, "byte count") }
+        case Err(_) { fail("unexpected write failure") }
+    }
+    close_file(fd)
+    fd = reader("octets")
+    for i in 0..256 { check(read_from(fd) == i, "single byte reader sees original bytes") }
+    check(read_from(fd) == -1, "no padding")
+    close_file(fd)
+
+    let dst: u8[260] = 99
+    fd = reader("octets")
+    switch read_some(fd, mut dst[1..259]) {
+        case Ok(n) { check(n == 256, "short read at file boundary") }
+        case Err(_) { fail("unexpected read failure") }
+    }
+    switch read_some(fd, mut dst) {
+        case Ok(n) { check(n == 0, "EOF is an empty successful read") }
+        case Err(_) { fail("EOF treated as a system error") }
+    }
+    close_file(fd)
+    check(dst[0] == 99 && dst[257] == 99 && dst[259] == 99, "guard bytes")
+    for i in 0..256 { check(dst[i + 1] == u8(i), "every byte") }
+
+    fd = reader("octets")
+    let heap: ptr<u8> = malloc(260, 100)
+    switch read_exact(fd, mut heap[2..259]) {
+        case Ok(_) { fail("partial exact read accepted") }
+        case Err(e) {
+            check(e.issue == IOIssue.EndOfFile && e.operation == IOOperation.Read, "partial EOF")
+            check(e.transferred == 256 && e.errno == 0, "known prefix")
+        }
+    }
+    close_file(fd)
+    unsafe {
+        check(heap[1] == 100 && heap[258] == 100, "heap guards")
+        for i in 0..256 { check(heap[2 + i] == u8(i), "heap byte") }
+        free(heap)
+    }
+}
+
+private fn recover() {
+    begin("errors are independent values and empty requests need no descriptor")
+    let data: u8[2] = 88
+    switch read_some(-1, mut data) {
+        case Ok(_) { fail("bad input descriptor") }
+        case Err(e) {
+            check(e.issue == IOIssue.System && e.operation == IOOperation.Read, "read operation")
+            check(e.errno == 9 && e.transferred == 0, "read EBADF")
+            switch write_some(-1, data) {
+                case Ok(_) { fail("bad output descriptor") }
+                case Err(other) {
+                    check(other.operation == IOOperation.Write && other.errno == 9, "write EBADF")
+                    check(e.operation == IOOperation.Read, "first failure survives")
+                }
+            }
+        }
+    }
+    check(data[0] == 88 && data[1] == 88, "failed read preserved bytes")
+    switch read_exact(-1, mut data[1..1]) {
+        case Ok(n) { check(n == 0, "empty exact read") }
+        case Err(_) { fail("empty read touched fd") }
+    }
+    switch write_all(-1, data[0..0]) {
+        case Ok(n) { check(n == 0, "empty write") }
+        case Err(_) { fail("empty write touched fd") }
+    }
+    let fd = reader(".")
+    switch read_some(fd, mut data) {
+        case Ok(_) { fail("directory read") }
+        case Err(e) { check(e.errno == 21 && e.transferred == 0, "EISDIR") }
+    }
+    close_file(fd)
+    fd = reader("octets")
+    switch write_all(fd, data) {
+        case Ok(_) { fail("wrote to a read-only descriptor") }
+        case Err(e) { check(e.errno == 9 && e.operation == IOOperation.Write, "EBADF") }
+    }
+    switch read_exact(fd, mut data) {
+        case Ok(n) { check(n == 2 && data[0] == 0 && data[1] == 1, "recover after an error") }
+        case Err(_) { fail("read after rejected write") }
+    }
+    close_file(fd)
+}
+
+private fn interrupted() {
+    begin("force EINTR before progress, interrupted suffixes, and a stalled write")
+    // Substitute the two raw calls in a private copy. Every wrapper and
+    // slice calculation runs unchanged in both builds.
+    save("script.plek", "#import from [standard] *\nvar reads:i32=0\nvar writes:i32=0\nfn sys_close(fd:i32)->i32{return -4}\nfn sys_read(fd:i32, out:mut view u8)->i32{\nreads+=1\nif reads==1 || reads==3 {return -4}\nif reads==2 {out[0]=42\nreturn 1}\nif len(out)!=2 {exit_process(3)}\nout[0]=17\nout[1]=7\nreturn 2}\nfn sys_write(fd:i32, data:view u8)->i32{\nwrites+=1\nif writes==1 || writes==3 {return -4}\nif writes==2 {if len(data)!=3 || data[0]!=42 {exit_process(4)}\nreturn 1}\nif len(data)!=2 || data[0]!=17 {exit_process(5)}\nif fd==2 {return 0}\nreturn -28}")
+    replace_at("lib/io.plek", "#import from <st-system> *", "#import from \"script.plek\" *", "injected.plek")
+    save("scripted.plek", "#import from [standard] *\n#import from \"injected.plek\" *\nfn main(){let b:u8[3]=0\nswitch read_exact(0,mut b){case Err(_){exit_process(1)} case Ok(n){print(n)\nprint(b[2])}}\nswitch write_all(1,b){case Ok(_){exit_process(2)} case Err(e){print(e.errno)\nprint(e.transferred)}}\nswitch write_all(2,b[1..3]){case Ok(_){exit_process(6)} case Err(e){print(e.issue)\nprint(e.transferred)}}\nswitch close_checked(1){case Ok(_){exit_process(7)} case Err(e){print(e.errno)}}}")
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("scripted.plek")
+        run("empty", 0)
+        expect_file("out", "3\n7\n28\n1\nIOIssue.NoProgress\n0\n4\n")
+        expect_file("err", "")
+    }
+}
+
+private fn descriptors() {
+    begin("metadata access cannot read data and close failures are recoverable")
+    let fd = open_metadata("octets")
+    check(fd >= 0, "metadata handle")
+    let original = reader("octets")
+    check(same_handle(fd, original), "metadata refers to the same file")
+    check((sys_mode(fd) & 0xf000) == 0x8000, "regular file type")
+    let buf: u8[1] = 37
+    check(sys_read(fd, mut buf) == -9 && buf[0] == 37, "metadata only")
+    close_file(original)
+    switch close_checked(fd) {
+        case Ok(n) { check(n == 0, "close succeeded") }
+        case Err(_) { fail("unexpected close failure") }
+    }
+    check(sys_mode(fd) == -9, "bad metadata fd")
+    switch close_checked(fd) {
+        case Ok(_) { fail("duplicate close succeeded") }
+        case Err(e) {
+            check(e.operation == IOOperation.Close && e.issue == IOIssue.System, "close failure")
+            check(e.errno == 9 && e.transferred == 0, "close EBADF")
+        }
+    }
+    fd = open_metadata(".")
+    check(fd >= 0 && (sys_mode(fd) & 0xf000) == 0x4000, "directory type")
+    check(sys_close(fd) == 0, "close metadata")
+    check(open_metadata("missing-dir/file") == -2, "missing path")
+}
+
+private fn rejected_io() {
+    begin("the raw system module requires the correct slice, direction and permissions")
+    must_reject("fn main(){let b:u8[1]=0\nlet n=sys_read(0,mut b)}", "E0032")
+    must_reject("#import from <st-system> *\nfn main(){let b:i32[1]=0\nlet n=sys_read(0,mut b)}", "E0122")
+    must_reject("#import from <st-system> *\nfn main(){let b:u8[1]=0\nlet n=sys_read(0,b)}", "E0122")
+    must_reject("#import from <st-system> *\nfn main(){let b:u8[1]=0\nlet n=sys_write(1,mut b)}", "E0122")
+    must_reject("#import from <st-system> *\nfn f(b:view u8){let n=sys_read(0,mut b)}\nfn main(){}", "E0122")
+    must_reject("#import from <st-system> *\nfn main(){let b:u8[1]=0\nlet n=sys_write(1,b[0..2])}", "E0204")
+    must_reject("#import from <st-system> *\nfn main(){let b:u8[1]=0\nlet n=sys_read(u32(0),mut b)}", "E0102")
+    must_reject("#import from <st-system> *\n#import from <st-memory> *\nfn main(){let p:ptr<u8>=malloc(4)\nunsafe{free(p)}\nlet n=sys_write(1,p)}", "E0208")
+    save("ignored.plek", "#import from \"lib/io.plek\" *\nfn main(){let b:u8[1]=0\nwrite_all(1,b)}")
+    detailed_flags()
+    argument("check")
+    argument("ignored.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0140")
+}
+
+fn io_tests() {
+    round_trip()
+    recover()
+    descriptors()
+    interrupted()
+    rejected_io()
+    begin("copy through stdin and stdout across multiple chunks")
+    let fd = writer("bulk")
+    for i in 0..65537 { write_to(fd, i % 256) }
+    close_file(fd)
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/copy-bytes.plek")
+        run("bulk", 0)
+        check(same_file("out", "bulk"), "bulk round trip")
+        expect_file("err", "")
+    }
+}

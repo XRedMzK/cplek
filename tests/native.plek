@@ -13,6 +13,7 @@
 #import from [modules] *
 #import from [text_tests] *
 #import from [input_tests] *
+#import from [io_tests] *
 #import from [api_tests] *
 #import from [memory] *
 #import from [wide] *
@@ -772,6 +773,7 @@ fn main() {
     suite("modules", &module_tests)
     suite("text", &text_tests)
     suite("input", &input_tests)
+    suite("io", &io_tests)
     suite("api", &api_tests)
     suite("pointers", &pointer_examples)
     suite("typed-views", &typed_view_tests)

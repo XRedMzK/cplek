@@ -89,6 +89,8 @@ fn api_tests() {
     check(same_file("api/text.api", "fresh.api"), "reviewed text API")
     snapshot("lib/decimal.plek", "fresh.api")
     check(same_file("api/decimal.api", "fresh.api"), "reviewed decimal API")
+    snapshot("lib/io.plek", "fresh.api")
+    check(same_file("api/io.api", "fresh.api"), "reviewed I/O API")
     snapshot("lib/input.plek", "fresh.api")
     check(same_file("api/input.api", "fresh.api"), "reviewed checked input API")
 

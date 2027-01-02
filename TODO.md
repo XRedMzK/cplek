@@ -291,7 +291,7 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Carry floating-point facts through expressions.** A known `u8(256.0)` already fails in an unreachable branch. The equivalent `u8(128.0 * 2.0)` currently needs execution. Once the pinned seed supports both widths, use the same rounding model to evaluate these expressions at compile time.
 - [ ] **Width selection in complex expressions.** Inference can see a neighboring scalar but cannot always see through a field path or returned function. Report where an unconstrained decimal defaulted to `fp64` and suggest an explicit width.
 
-- [ ] **Recoverable descriptor errors.** `read_i32` can recover from invalid text, overflow and insufficient space. `read_from` still traps with E0304 on OS read failures. Give callers a typed error including the operation and errno while preserving the original byte API.
+- [x] **Recoverable descriptor errors.** [The I/O module](docs/io.md) returns typed errors with operation, positive errno and byte progress. The original byte calls and `read_i32` keep their existing behavior.
 - [ ] **Selective imports.** The input tests could not use `bytes` or `size` as local names because `[support] *` already exports them. A local `take` in `tests/variadic.plek` also collided with the imported JSON parser. Provide explicit import lists or qualified names and test collisions across direct imports.
 
 - [x] **Checked outcomes.** [The compiler](docs/results.md) rejects missed `Ok` or `Err` arms and tracks local results across joins, early returns, loop exits and forwarding.
@@ -313,7 +313,7 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Recoverable tag parsing.** In `State(read_byte())` an unknown code currently stops the program. A parser needs to retain the offending code and keep reading. Add a fallible conversion with exhaustive handling alongside [typed errors](https://github.com/XRedMzK/cplek/issues/61).
 
 - [x] **Typed arrays and slices.** [Typed views](tests/programs/typed-views.plek) let the input example store one byte per byte and let functions borrow a record table. Previously the same byte stream occupied four times the payload space in an i32 buffer.
-- [ ] **Byte-oriented I/O.** Passing a `view u8` still requires an explicit conversion per `write_byte` and the command-line reader takes a `mut view i32`. Add checked bulk byte reads and writes with partial counts and recoverable errors.
+- [x] **Byte-oriented I/O.** `read_some`, `read_exact`, `write_some` and `write_all` borrow `u8` views. [Native tests](tests/io_tests.plek) cover empty and sliced buffers, partial counts, simulated EINTR and EOF. [The file limit test](tests/file-limit.plek) verifies a kernel short write.
 
 - [x] **Native heap allocations.** The [memory module](docs/memory.md#owning-a-heap-buffer) allocates, initializes and releases typed buffers. Tests force failed mappings and validate cleanup on control transfers.
 - [x] **Growing input.** [The input example](examples/grow.plek) grows with `realloc` and passes a checked prefix to an ordinary function. A failed resize preserves the original buffer.
