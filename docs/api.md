@@ -1,6 +1,6 @@
 # Reviewing a public API
 
-Run the same compiler over the public source before and after a change. CI checks reviewed baselines for [text](../api/text.api), [decimal parsing](../api/decimal.api), [checked input](../api/input.api), [sorting](../api/sort.api), [vectors](../api/vector.api), [formatting](../api/format.api) and [NUL-terminated UTF-8](../api/cstr.api).
+Run the same compiler over the public source before and after a change. CI checks reviewed baselines for [text](../api/text.api), [decimal parsing](../api/decimal.api), [checked input](../api/input.api), [sorting](../api/sort.api), [vectors](../api/vector.api), [bfloat16](../api/bfloat16.api), [formatting](../api/format.api) and [NUL-terminated UTF-8](../api/cstr.api).
 
 ```sh
 make bootstrap

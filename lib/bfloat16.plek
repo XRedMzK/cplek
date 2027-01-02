@@ -1,0 +1,56 @@
+[package bfloat16]
+#import from [standard] *
+#import from <st-memory> *
+
+// A storage format. Arithmetic is performed explicitly in fp32.
+record BFloat16 repr(C) {
+    fraction: u16 bits(7)
+    exponent: u16 bits(8)
+    negative: bool bits(1)
+}
+
+fn bf16_bits(value: BFloat16) -> u16
+    ensures result == pack_bits(value)
+{
+    return pack_bits(value)
+}
+
+fn bf16_from_bits(bits: u16) -> BFloat16
+    ensures pack_bits(result) == bits
+{
+    return unpack_bits(BFloat16, bits)
+}
+
+fn bf16_to_fp32(value: BFloat16) -> fp32 {
+    return fp32_from_bits(u32(pack_bits(value)) << 16)
+}
+
+fn bf16_from_fp32(value: fp32) -> BFloat16 {
+    let raw = fp_bits(value)
+    let upper = u16(raw >> 16)
+    let lower = raw & 0xffff
+    let parts = unpack_bits(BFloat16, upper)
+    if parts.exponent == 255 {
+        // Keep infinity intact. Quiet any NaN, even if its entire
+        // payload would disappear when dropping the low 16 bits.
+        if parts.fraction != 0 || lower != 0 { parts.fraction |= 64 }
+        return parts
+    }
+    // Nearest with ties to even. A carry may increment the exponent.
+    if lower > 0x8000 || (lower == 0x8000 && (upper & 1) != 0) {
+        upper += 1
+    }
+    return unpack_bits(BFloat16, upper)
+}
+
+fn bf16_encode(input: view fp32, out: mut view BFloat16)
+    requires len(input) == len(out)
+{
+    for i in 0..len(input) { out[i] = bf16_from_fp32(input[i]) }
+}
+
+fn bf16_decode(input: view BFloat16, out: mut view fp32)
+    requires len(input) == len(out)
+{
+    for i in 0..len(input) { out[i] = bf16_to_fp32(input[i]) }
+}

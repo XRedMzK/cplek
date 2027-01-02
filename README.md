@@ -55,6 +55,7 @@ A [fixed array](docs/reviewable-code.md#initializing-arrays) takes one value to 
 
 - Use [signed and unsigned integers](docs/integers.md) of 8, 16, 32 or 64 bits, `bool`, `char` and `str`. Use [binary and hexadecimal literals](examples/literals.plek) such as `0b1111_0000` and `0xFF`. Arithmetic, casts and indexing are checked. Logical operators short-circuit.
 - [Floating point](docs/floats.md) supports `fp32` and `fp64`, directly rounded decimal literals, `sqrt`, special values, checked conversions and [bit inspection](examples/fp-bits.plek). `print` preserves finite values across decimal round trips.
+- [bfloat16 weights](docs/bfloat16.md) use two bytes each and keep multiplication and accumulation in `fp32`. Try `./plekc run examples/bfloat16.plek` or `make test-bfloat16`.
 - Try `./plekc run examples/neuron.plek` and [a dense layer](examples/dense.plek). The [vector module](docs/floats.md#vector-operations) checks shapes before writing to caller storage.
 - [Bitwise operators](docs/integers.md#bitwise-operations) keep the declared width. Try `./plekc run examples/bits.plek` for RGB channels and flags. Invalid shifts report E0213 with the count and allowed range at D2.
 - [Control flow and views](docs/reviewable-code.md) cover local arrays, half-open ranges, `while`, [`do`/`while`](examples/do-while.plek), `break`, `continue` and explicit mutation. An [exhaustive switch](examples/switch.plek) lists missing cases at compile time.
@@ -83,10 +84,12 @@ A [fixed array](docs/reviewable-code.md#initializing-arrays) takes one value to 
 - [Typed variadic functions](docs/variadic.md) accept individual values or an existing slice. Try `./plekc run examples/variadic.plek`.
 - [Ordered SIMD](docs/optimization.md#ordered-dot-products) computes four `fp32` or two `fp64` products at a time and accumulates in source order. Compare with a scalar reference using `make test-vector` and `./plekc run tools/vector-bench.plek`.
 - [Optimization reports](docs/optimization.md#inspect-the-implementation) show source ranges, proof conditions and emitted bytes. Try `./plekc explain examples/divide-by-eight.plek --format=json`.
-- [API snapshots](docs/api.md) show public signatures and contracts. Run `./plekc api lib/text.plek --format=json` for machine-readable output or `make check-api` to compare the text, decimal, input, sort, vector, format and cstr modules to their reviewed baselines.
+- [API snapshots](docs/api.md) show public signatures and contracts. Run `./plekc api lib/text.plek --format=json` for machine-readable output or `make check-api` to compare the text, decimal, input, sort, vector, bfloat16, format and cstr modules to their reviewed baselines.
 - The [Linux system module](docs/bootstrap.md#linux-file-and-process-operations) provides file and process operations. [Tests](tests/README.md) run in C Plek.
 
 ## Migration
+
+Starting with v0.20.0, keep `lib/bfloat16.plek` beside `lib/vector.plek` when copying the library. Existing vector signatures are unchanged.
 
 Starting with v0.15.0, `fp32`, `fp64`, `fp_bits`, `fp32_from_bits`, `fp64_from_bits`, `sqrt`, `is_finite`, `is_infinite` and `is_nan` are reserved.
 

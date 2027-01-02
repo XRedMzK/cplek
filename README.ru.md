@@ -42,6 +42,7 @@ make test
 - Цикл [`do`/`while`](examples/do-while.plek) выполняет тело хотя бы один раз. `continue` переводит управление к условию, `break` сразу завершает цикл.
 - [`switch`](examples/switch.plek) проверяет полноту веток для перечислений, `bool` и целых чисел. В D1 и D2 компилятор перечисляет пропущенные варианты.
 - [Числа с плавающей точкой](docs/floats.md) `fp32` и `fp64` поддерживают десятичные литералы, квадратный корень, проверяемые преобразования и [просмотр битов](examples/fp-bits.plek). Десятичный вывод `print` позволяет точно восстановить конечное число.
+- [Веса bfloat16](docs/bfloat16.md) занимают по два байта. Умножение и накопление суммы идут в `fp32`. Запустите `./plekc run examples/bfloat16.plek` или `make test-bfloat16`.
 - Запустите `./plekc run examples/neuron.plek` или [пример полносвязного слоя](examples/dense.plek). [Модуль векторов](docs/floats.md#vector-operations) проверяет размеры до записи в выходной буфер.
 - [Перечисления](docs/enums.md) задают именованные варианты с проверяемыми кодами `i32`. Запустите `./plekc run examples/enums.plek` или посмотрите коды через `./plekc api examples/enums.plek`.
 - [Объединения с меткой](docs/unions.md) хранят один активный вариант. Его данные доступны в соответствующей ветке `switch`. Запуск примера — `./plekc run examples/unions.plek`.
@@ -62,10 +63,12 @@ make test
 - [Функции с переменным числом аргументов](docs/variadic.md) принимают отдельные значения или срез. Пример можно запустить командой `./plekc run examples/variadic.plek`.
 - [SIMD для скалярного произведения](docs/optimization.ru.md#скалярное-произведение) вычисляет параллельно четыре произведения `fp32` или два `fp64` и сохраняет порядок сложения. Запустите `make test-vector` для сравнения со скалярной реализацией и `./plekc run tools/vector-bench.plek` для замеров.
 - [Отчёт об оптимизациях](docs/optimization.ru.md#проверка-реализации) показывает исходное выражение, обоснование и байты машинного кода. Запустите `./plekc explain examples/divide-by-eight.plek --format=json`.
-- [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает модули `text`, `decimal`, `input`, `sort`, `vector`, `format` и `cstr` с эталонами.
+- [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает модули `text`, `decimal`, `input`, `sort`, `vector`, `bfloat16`, `format` и `cstr` с эталонами.
 - [Контракты функций](docs/contracts.md), [операции с файлами и процессами](docs/bootstrap.md#linux-file-and-process-operations) и [тесты на самом C|](tests/README.md).
 
 Ряд возможностей старых версий ещё предстоит перенести. [Примеры для переноса](docs/proposals/) и [заметки о разработке](TODO.md) отделены от исполняемых примеров.
+
+С v0.20.0 при копировании `lib/vector.plek` положите рядом `lib/bfloat16.plek`. Прежние сигнатуры векторных функций сохранены.
 
 С v0.15.0 зарезервированы `fp32`, `fp64`, `fp_bits`, `fp32_from_bits`, `fp64_from_bits`, `sqrt`, `is_finite`, `is_infinite` и `is_nan`.
 

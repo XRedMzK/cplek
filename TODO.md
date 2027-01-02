@@ -233,6 +233,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Standard library
 
+- [x] **Compact weights.** The [bfloat16 module](docs/bfloat16.md) stores two bytes per weight. The [tests](tests/bfloat16_tests.plek) cover every encoding and distinguish source-ordered `fp32` accumulation from lower or higher precision.
+- [ ] **Mixed-precision layer reuse.** Adding `dense_relu_bf16` required a third copy of the row loop. Factor out the traversal once typed abstraction can specialize the weight reader. Keep the existing shape errors, no-write guarantee and observable rounding order. Check emitted code for extra allocations and indirect calls.
+
 - [x] **Native sorting library.** [Eight algorithms](docs/sort.md) handle mutable `i32` views. The [native tests](tests/sort_tests.plek) check permutations, stability, bounded recursion and scratch requirements.
 - [ ] **Sort typed data directly.** The keyed variants can reorder integer row indices. Sorting the actual records still needs a generic mutable view, a checked comparator and a policy for copying large values.
 - [x] **Checked formatting.** [number-sort](tools/number-sort.plek) now uses [format_into](docs/format.md) for diagnostic messages. The module validates the whole call before modifying caller storage.
@@ -250,7 +253,7 @@ def process(data, limit=100, *, strict=True):
 
 - [x] **Native variadic functions.** [Typed argument lists](docs/variadic.md) work with values, read-only spreads, contracts and function pointers. The tests verify type evidence and alignment through indirect calls.
 - [x] **Complete array lists.** [The dense example](examples/dense.plek) shows each weight row in source order. E0145 reports the first missing or extra element.
-- [ ] **Cast context in expressions.** In [the list tests](tests/arrays.plek) `u8(255 - i)` with `i: i32` types the first literal as `u8`, leading to E0102. The workaround is `u8(i32(255) - i)`. Distinguish the operand's calculation type from the destination of a checked conversion, preserving overflow evidence.
+- [ ] **Cast context in expressions.** In [the list tests](tests/arrays.plek) `u8(255 - i)` with `i: i32` types the first literal as `u8`, leading to E0102. The workaround is `u8(i32(255) - i)`. The [inference test](tests/bfloat16_tests.plek) also needs `fp32(i32(128) - k)` where `fp32(k - 180)` works directly. Distinguish the operand's calculation type from the destination of a checked conversion, preserving overflow evidence.
 - [x] **Repeated values in array initializers.** [The variadic example](examples/variadic.plek) fills five elements with `let data: i32[5] = 7`. A computed local initializer runs once per declaration.
 - [ ] **Inline borrows in pointer queries.** [The array tests](tests/arrays.plek) need `let base = &e` to call `is_aligned(base, 64)`. Accept `is_aligned(&e, 64)` under the same checks and end the borrow at the call.
 

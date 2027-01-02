@@ -52,7 +52,7 @@ The compiler builds the formatter once per executable that prints floats. Its C 
 
 ## Vector operations
 
-Inspect the [ordered SIMD loop](optimization.md#ordered-dot-products) with `./plekc explain examples/dot.plek`. The public vector API and its preconditions are unchanged.
+Inspect the [ordered SIMD loop](optimization.md#ordered-dot-products) with `./plekc explain examples/dot.plek`. The existing dot products retain their preconditions. For two-byte weights and binary32 accumulation, see [bfloat16](bfloat16.md).
 
 Run `./plekc run examples/neuron.plek` for a single weighted sum and `./plekc run examples/dense.plek` for two rows. Both examples print `1.25` and `0.0`. The [vector module](../lib/vector.plek) exports functions for both widths. See the [API snapshot](../api/vector.api).
 

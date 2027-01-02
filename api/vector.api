@@ -1,7 +1,10 @@
 record ShapeError { part: VectorPart, required: i64, available: i32 }
 enum VectorPart { Weights = 0, Output = 1 }
+fn dense_relu_bf16(input: view fp32, weights: view BFloat16, bias: view fp32, out: mut view fp32) -> i32 or ShapeError
 fn dense_relu_fp32(input: view fp32, weights: view fp32, bias: view fp32, out: mut view fp32) -> i32 or ShapeError
 fn dense_relu_fp64(input: view fp64, weights: view fp64, bias: view fp64, out: mut view fp64) -> i32 or ShapeError
+fn dot_bf16(input: view fp32, weights: view BFloat16) -> fp32
+    requires len(input) == len(weights)
 fn dot_fp32(a: view fp32, b: view fp32) -> fp32
     requires len(a) == len(b)
 fn dot_fp64(a: view fp64, b: view fp64) -> fp64
