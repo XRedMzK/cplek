@@ -191,7 +191,7 @@
     "D0": {
       "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
       "properties": {
-        "selector_type": false, "missing": false, "field_declaration": false, "requested_width": false, "bit_offset": false,
+        "selector_type": false, "missing": false, "expression_start": false, "field_declaration": false, "requested_width": false, "bit_offset": false,
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
         "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false,
         "assertion": false, "note": false, "module": false, "function": false, "contract": false, "last_comparison": false, "call": false, "return_site": false
@@ -199,12 +199,13 @@
     },
     "D1": {
       "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
-      "properties": { "field_declaration": false, "requested_width": false, "bit_offset": false, "sources": false, "last_comparison": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
+      "properties": { "expression_start": false, "field_declaration": false, "requested_width": false, "bit_offset": false, "sources": false, "last_comparison": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
       "properties": {
         "enum": { "type": "string", "minLength": 1 },
+        "expression_start": { "$ref": "#/$defs/location" },
         "enum_declaration": { "$ref": "#/$defs/location" },
         "union": { "type": "string", "minLength": 1 },
         "union_declaration": { "$ref": "#/$defs/location" },
@@ -308,6 +309,10 @@
         {
           "if": { "properties": { "code": { "const": "E0139" } } },
           "then": { "required": ["variant"] }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0149" } } },
+          "then": { "required": ["expression_start"] }
         },
         {
           "if": { "properties": { "code": { "const": "E0140" } } },

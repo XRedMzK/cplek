@@ -15,6 +15,8 @@ make check-api
 
 The compiler sorts exports by ASCII name. It includes public functions, enums, record fields in layout order and global declarations including their initializers. Function parameters retain their names, types and `mut view` permissions. Preconditions and postconditions retain evaluation order. Comments, whitespace, declaration order, private declarations and function bodies do not affect the output. Each source file has its own public API. The entry point and declarations from imported files are excluded under the [module visibility rules](modules.md).
 
+For [constant expressions](constants.md), text signatures use the effective values. Plain integer literals retain their original base and digit separators. JSON adds a `constant_expressions` array in source order. Each entry contains a source range, `source`, `type` and `value`. An enum uses a qualified variant in the signature and its signed code in `value`. A JSON consumer should preserve full-width integer tokens, including `18446744073709551615`.
+
 For [bit-fields](layout.md#choosing-a-bit-offset), the signature includes `bits(N)` and any explicit `at(P)` request. JSON adds the effective `bit_offset` and `bit_width` to each such field. Its `offset` and `size` still use bytes for the containing storage unit.
 
 For [enum declarations](enums.md), the text signature lists every code in decimal, including implicit values. JSON adds `"representation":"i32"` and a `variants` array with `name` and `value` in declaration order. Changing a code or adding a variant triggers review because callers may rely on the current set of values.

@@ -1,0 +1,113 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [schema] *
+#import from [rejections] *
+
+private enum Mode { Idle = -1, Busy = 3 }
+private record Flags repr(C) { x:i8 bits(4), y:u8 bits(3), z:bool bits(1) }
+private record Pair { a:Flags, b:Mode }
+private union Item { First:Pair, Other }
+private var const BASE: i32 = 3 << 2
+private var const HIGH: u64 = (u64(1) << 63) | 3
+private var const LOW: i64 = i64(-9223372036854775808) >> 62
+private var const READY: bool = BASE > 8 && (HIGH & 1) == 1
+private var const DEFAULT: Mode = Mode(i32(Mode.Busy) - 4)
+private var computed: i32 = BASE * sizeof(i64)
+private var repeated: u16[3] = u16(BASE + 1)
+private var direct: u8[3] = {u8(len(repeated) - 1), u8(BASE), u8(~u8(1))}
+private var enabled: bool[2] = !READY || HIGH > 0
+private var flags: Flags[2] = { Flags {x:i8(4-BASE), y:u8(BASE / 2), z:READY}, Flags{x:i8(1<<2), y:3+1, z:!READY} }
+private var item: Item = Item.First(Pair{ a:Flags{x:-4+1, y:7-1, z:!READY}, b:DEFAULT })
+
+static_assert(DEFAULT == Mode.Idle && READY && LOW == -2)
+
+private fn initializers() {
+    begin("checked declarations initialize global storage and nested aggregates")
+    check(computed == 96 && HIGH == 9223372036854775811, "full precision and layout")
+    check(repeated[2] == 13 && direct[0] == 2 && direct[1] == 12 && direct[2] == 254, "fill and list")
+    check(enabled[0] && enabled[1], "boolean fill")
+    check(flags[0].x == -8 && flags[0].y == 6 && flags[0].z, "signed bit-field")
+    check(flags[1].x == 4 && flags[1].y == 4 && !flags[1].z, "second record")
+    switch item {
+        case Item.First(p) { check(p.a.x == -3 && p.a.y == 6 && !p.a.z && p.b == Mode.Idle, "union payload") }
+        case Item.Other { fail("unexpected payload") }
+    }
+}
+
+private fn snapshots() {
+    begin("effective public constants and original expressions")
+    save("const.plek", "#import from [standard] *\nprivate var const BASE:i32=7\nvar const Count:i32=BASE *\n  6\nvar const Flag:bool=Count > 40\nvar const Mask:u64=~u64(0)\n")
+    argument("./plekc")
+    argument("api")
+    argument("const.plek")
+    run("empty", 0)
+    expect_file("out", "var const Count: i32 = 42\nvar const Flag: bool = true\nvar const Mask: u64 = 18446744073709551615\n")
+    json_flags("D0")
+    argument("api")
+    argument("const.plek")
+    run("empty", 0)
+    read_report("out")
+    let exports = field(report, "exports")
+    check(count[exports] == 3, "private symbol omitted")
+    let first = head[exports]
+    let expr = head[field(first, "constant_expressions")]
+    position(expr, "3", "21")
+    expect_field(expr, "end_line", "4")
+    expect_field(expr, "source", "BASE *\n  6")
+    expect_field(expr, "type", "i32")
+    expect_field(expr, "value", "42")
+    expect_field(head[field(link[first], "constant_expressions")], "value", "true")
+    expect_field(head[field(link[link[first]], "constant_expressions")], "value", "18446744073709551615")
+}
+
+private fn invalid(src: str, expected: str) {
+    save("const.plek", src)
+    detailed_flags()
+    argument("check")
+    argument("const.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", expected)
+}
+
+private fn diagnostics() {
+    begin("constant diagnostics preserve the failing expression, operand and destination")
+    invalid("var low:i32=2\nvar const high:i32=1+low\nfn main(){}", "E0149")
+    position(report, "2", "22")
+    position(field(report, "expression_start"), "2", "20")
+    let start = field(report, "expression_start")
+    let old = key[start]
+    key[start] = 0
+    check(!validates(level_rule("D2"), report), "D2 requires the start of the expression")
+    key[start] = old
+    invalid("var const low:u8=250\nvar values:u8[2]={1, low+10}\nfn main(){}", "E0201")
+    operands("250", "10")
+    expect("target", "u8")
+    expect("max", "255")
+    expect("result", "260")
+    expect("element_index", "1")
+    expect_field(head[field(report, "sources")], "name", "low")
+    invalid("record R { x:u8 bits(3) }\nvar r:R=R{x:2*4}\nfn main(){}", "E0217")
+    expect("value", "8")
+    expect("max", "7")
+    must_reject("var const a:i32=sizeof(i32)\nfn main(){}", "E0032")
+    must_reject("var const a:i32=1/0\nfn main(){}", "E0202")
+    must_reject("var const a:i32=1<<32\nfn main(){}", "E0213")
+    must_reject("var const a:u8=u8(30*10)\nfn main(){}", "E0201")
+    must_reject("enum E { A }\nvar const a:E=E(1+2)\nfn main(){}", "E0214")
+    must_reject("var const a:i32=u32(1)\nfn main(){}", "E0102")
+    must_reject("var const a:i32=1.5\nfn main(){}", "E0149")
+    must_reject("#import from [standard] *\nvar const a:bool=true || read_byte()==1\nfn main(){}", "E0149")
+    must_reject("fn f()->i32{return 1}\nvar const a:i32=f()\nfn main(){}", "E0149")
+}
+
+fn constant_tests() {
+    initializers()
+    snapshots()
+    diagnostics()
+}

@@ -8,6 +8,7 @@
 #import from [contract_reports] *
 #import from [conversions] *
 #import from [static_assertions] *
+#import from [constants] *
 #import from [capacity] *
 #import from [modules] *
 #import from [text_tests] *
@@ -680,6 +681,7 @@ fn main() {
     wide_tests()
     floating_tests()
     static_assertion_tests()
+    constant_tests()
     conversion_tests()
     contract_report_tests()
     vector_tests()
