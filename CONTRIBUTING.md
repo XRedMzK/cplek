@@ -26,6 +26,8 @@ For an [optimization](docs/optimization.md), show the original expression and it
    git diff --check
    ```
 
+   While iterating, use `make -s list-suites` and `make -s test-suite SUITE=constants` to run one group. Run `make -B test` before submitting.
+
    All [tests](tests/README.md) run as native C Plek programs. Add a regression and check error codes, locations and structured fields where possible. For diagnostic changes, [refresh and review the examples](docs/diagnostics/README.md#maintaining-the-examples).
 
    For changes to the bootstrap subset, run `make bootstrap` on Linux x86-64. The [bootstrap guide](docs/bootstrap.md) lists the available constructs and explains how to start with an existing seed. Keep [the standalone compiler](bootstrap/plekc.plek) within that subset. Add an independent program or a rejection case to [the bootstrap tests](tests/native.plek).

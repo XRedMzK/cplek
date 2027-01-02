@@ -5,6 +5,8 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 | Command | Coverage |
 | --- | --- |
 | `make bootstrap` | Verify the seed and compare stages 1, 2 and 3. |
+| `make list-suites` | List the suite names registered in the native compiler test runner. |
+| `make test-suite SUITE=constants` | Run a single named suite with its own inputs and schema. |
 | `make test-native` | Compile and run independent programs, malformed inputs, JSON reports and a changed compiler. |
 | `make test-sort` | Check all eight sorts with default diagnostics and D2 under a 1 MiB stack. Also runs under `make test-native`. |
 | `make test-vector` | Compare ordered SIMD and scalar arithmetic for both widths. |
@@ -16,6 +18,20 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 | `make test SEED=/path/to/plekc` | Repeat with another trusted native seed. |
 | `make update-diagnostics` | Regenerate six native JSON reports and validate them. |
 | `make check-api` | Compare the text, decimal, input, sorting, vector, bfloat16, formatting and cstr snapshots with their reviewed baselines using [the native checker](../tools/api-check.plek). |
+
+## Running a single compiler suite
+
+```sh
+make -s list-suites
+make -s test-suite SUITE=contracts
+make -s test-suite SUITE=diagnostics
+```
+
+Names are exact. `make test-suite` fails for an empty or unknown name. The runner also fails if the selected suite executes zero checks. The summary for a selected suite excludes shared setup checks. `make test` and `make test-native` always run the full set, including the independent library and package targets, even if `SUITE` is set.
+
+Register a compiler suite once in [native.plek](native.plek) with a name and a function of type `fn()`. Put any additional setup in the suite itself so it can run alone. The regular CI run checks the list, a successful selection and invalid selections.
+
+## Coverage
 
 The runners [native.plek](native.plek), [small-stack.plek](small-stack.plek), [small-heap.plek](small-heap.plek) and [update.plek](update.plek) import their own dependencies. Make builds each entry file directly. [Module tests](modules.plek) cover nested imports, aliasing, independent file scopes, cycles, deterministic builds and cross-file diagnostic positions.
 
