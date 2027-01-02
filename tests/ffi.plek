@@ -122,6 +122,13 @@ private fn check_image() {
 private fn bit_field_abi() {
     begin("System V bit-field bytes, register classes, padding, spills and callbacks")
     start_probe()
+    machine("b8ffff0000c3") // return all bits set, including unused space in the record
+    run_probe("#import from [standard] *\n#import from <st-memory> *\nrecord S repr(C){a:u16 bits(4),b:u16 bits(4) at(8)}\nextern \"libplekprobe.so\" fn probe()->S\nfn main(){unsafe{print(pack_bits(probe()))}}", "3855\n")
+    start_probe()
+    verify("81ff0f0f0000") // only the two named nibbles may reach the ABI
+    machine("b801000000c3")
+    run_probe("#import from [standard] *\n#import from <st-memory> *\nrecord S repr(C){a:u16 bits(4),b:u16 bits(4) at(8)}\nextern \"libplekprobe.so\" fn probe(s:S)->bool\nfn main(){unsafe{print(probe(unpack_bits(S,65535)))}}", "true\n")
+    start_probe()
     verify("81ff01bf0203") // prefix, five low bits and signed three high bits, adjacent ordinary bytes
     machine("b809430504c3")
     run_probe("#import from [standard] *\nrecord S repr(C){prefix:u8, low:u32 bits(5), sign:i16 bits(3), n:u8, tail:u8}\nextern \"libplekprobe.so\" fn probe(s:S)->S\nfn main(){let s=S{tail:3,n:2,sign:-3,prefix:1,low:31}\nunsafe{let r=probe(s)\nprint(r.prefix)\nprint(r.low)\nprint(r.sign)\nprint(r.n)\nprint(r.tail)}}", "9\n3\n2\n5\n4\n")

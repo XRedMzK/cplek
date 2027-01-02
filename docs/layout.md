@@ -98,6 +98,37 @@ Run `./plekc api examples/bit-layout.plek --format=json`. The layout lists `bit_
 
 Match the external layout before passing a `repr(C)` value across the ABI. A gap represents unused bits. The [native ABI probes](../tests/ffi.plek) check register and stack values without generating C source, including a leading eight-byte gap, nested fields and callbacks. An entire eightbyte of padding consumes no argument or result register.
 
+### Converting a record to an unsigned word
+
+Import `<st-memory>` to use `pack_bits(record_value)` or `unpack_bits(RecordType, word)`. The [status example](../examples/packed-word.plek) decodes a byte and updates just its signed field.
+
+```c
+record Status {
+    level: u8 bits(3)
+    delta: i8 bits(4)
+    ready: bool bits(1)
+}
+
+let status = unpack_bits(Status, 0xe5)
+status.delta = 0
+let encoded: u8 = pack_bits(status)
+```
+
+The original values are 5, −4 and true. The updated byte is `0x85`. Bit zero in the record corresponds to the least significant bit of the word. Each operation evaluates its argument once and returns a value copy. Neither function retains a reference. Both are allowed in contracts.
+
+| Record size including padding | Word type |
+| --- | --- |
+| 1 byte | `u8` |
+| 2 bytes | `u16` |
+| 4 bytes | `u32` |
+| 8 bytes | `u64` |
+
+Only records composed entirely of named bit-fields and nested records of bit-fields qualify. The compiler rejects ordinary scalar members, unions and other sizes with [E0147](diagnostics/README.md#bit-fields). The word type must match exactly. For example, an `i16` input for a two-byte record reports E0102.
+
+Each direction clears gaps and padding, including gaps in nested records. Packing a record received from a foreign caller cannot expose unnamed bits. `pack_bits(unpack_bits(T, word))` preserves every named bit and clears all others. Use a named field for any reserved bits that must survive a round trip. This operation describes a word value. Define the byte order separately for file and network I/O.
+
+The [native checks](../tests/packed_words.plek) cover all byte and halfword patterns, wide signed fields, single evaluations, invalid layouts and masks. [ABI probes](../tests/ffi.plek) exercise nonzero padding supplied by an independent caller.
+
 ## Nested records
 
 Like a [C structure member](https://en.cppreference.com/w/c/language/struct.html), a nested record occupies its full size including its own tail padding. Its alignment can be smaller than its size. For example, a `repr(C)` record containing three `u8` channels needs three bytes and aligns to one. In a `repr(C)` parent it can immediately follow a one-byte field. In a native parent the minimum slot size and alignment are four. Native records can also contain tagged unions.

@@ -1,0 +1,135 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [schema] *
+#import from [json] *
+#import from [rejections] *
+
+private record Status { level: u8 bits(3), delta: i8 bits(4), ready: bool bits(1) }
+private record Sample { x: u16 bits(4), y: i16 bits(11), top: bool bits(1) }
+private record Flags repr(C) { x: u16 bits(4), y: i16 bits(5) at(8), b: bool bits(1) at(15) }
+private record Pair repr(C) { low: Flags, high: Flags }
+private record Sign { value: i64 bits(1) at(63) }
+private record Full { value: i64 bits(64) }
+private record Large { low: u64 bits(7), rest: i64 bits(57) }
+private record Padded align(8) { data: u8 bits(5) }
+
+private fn checked_word(s: Sample) -> u16
+    ensures result == pack_bits(s)
+    ensures unpack_bits(Sample, result).y == s.y
+{
+    return pack_bits(s)
+}
+
+private fn small() {
+    begin("round trip every byte and halfword using independent division and remainders")
+    for n in 0..256 {
+        let v = unpack_bits(Status, u8(n))
+        let delta = n / 8 % 16
+        if delta >= 8 { delta -= 16 }
+        check(i32(v.level) == n % 8 && i32(v.delta) == delta && v.ready == (n >= 128), "byte fields")
+        check(pack_bits(v) == u8(n), "exact byte")
+    }
+    for n in 0..65536 {
+        let s = unpack_bits(Sample, u16(n))
+        let y = n / 16 % 2048
+        if y >= 1024 { y -= 2048 }
+        check(i32(s.x) == n % 16 && i32(s.y) == y && s.top == (n >= 32768), "unpacked values")
+        check(checked_word(s) == u16(n), "exact word")
+        let reconstructed = Sample { top: n >= 32768, y: i16(y), x: u16(n % 16) }
+        check(pack_bits(reconstructed) == u16(n), "independent constructor")
+        let flags = unpack_bits(Flags, u16(n))
+        check(pack_bits(flags) == (u16(n) & 0x9f0f), "gaps cleared")
+    }
+}
+
+private var calls: i32 = 0
+
+private fn source() -> u32 {
+    calls += 1
+    return 0xffff1234
+}
+
+private fn next_pair() -> Pair {
+    calls += 1
+    return unpack_bits(Pair, 0xffff1234)
+}
+
+private fn large() {
+    begin("all bit positions, nested masks, alignment padding and single evaluation")
+    let p = unpack_bits(Pair, source())
+    check(calls == 1 && pack_bits(p) == 0x9f0f1204, "unpack once")
+    check(pack_bits(next_pair()) == 0x9f0f1204 && calls == 2, "pack once")
+    check(pack_bits(p.low) == 0x1204 && p.high.y == -1, "nested field")
+    p.low.y = -4
+    check(pack_bits(p) == 0x9f0f1c04, "nested change")
+    check(pack_bits(unpack_bits(Padded, 0xffffffffffffffff)) == 31, "tail padding excluded")
+    check(unpack_bits(Sign, 0x8000000000000000).value == -1, "one-bit sign")
+    check(pack_bits(Sign { value: -1 }) == 0x8000000000000000, "uppermost bit")
+    check(pack_bits(Full { value: -9223372036854775808 }) == 0x8000000000000000, "signed minimum")
+    check(unpack_bits(Full, 0xffffffffffffffff).value == -1, "signed full width")
+    for n in 0..64 {
+        let b = u64(1) << n
+        check(pack_bits(unpack_bits(Large, b)) == b, "single bit")
+        check(pack_bits(unpack_bits(Large, ~b)) == ~b, "single hole")
+    }
+    let raw: u64 = 0x9876543210fedcba
+    for i in 0..4096 {
+        raw ^= raw << 13
+        raw ^= raw >> 7
+        raw ^= raw << 17
+        let bits = unpack_bits(Large, raw)
+        check(bits.low == (raw & 127), "low bits")
+        check(pack_bits(bits) == raw, "wide round trip")
+        let word = u32(raw & 0xffffffff)
+        check(pack_bits(unpack_bits(Pair, word)) == (word & 0x9f0f9f0f), "two independent masks")
+    }
+}
+
+private fn rejected() {
+    begin("invalid storage types, size and signedness")
+    must_reject("record H{n:u8 bits(3)} fn main(){let x=unpack_bits(H,0)}", "E0032")
+    must_reject("#import from <st-memory> *\nfn main(){let x=pack_bits(3)}", "E0147")
+    must_reject("#import from <st-memory> *\nfn main(){let x=unpack_bits(u32,0)}", "E0147")
+    must_reject("#import from <st-memory> *\nunion S{X:i32,Y}\nfn main(){let x=pack_bits(S.Y)}", "E0147")
+    must_reject("#import from <st-memory> *\nrecord S{a:u8 bits(7)}\nfn main(){let x=unpack_bits(S,i8(1))}", "E0102")
+    must_reject("#import from <st-memory> *\nrecord S{a:u8 bits(7)}\nfn main(){let x=unpack_bits(S,256)}", "E0201")
+    must_reject("#import from <st-memory> *\nrecord S{a:u8 bits(7)}\nfn main(){let x:u16=pack_bits(S{a:1})}", "E0102")
+    must_reject("#import from <st-memory> *\nrecord S{a:u8 bits(7)}\nfn main(){let x=pack_bits(S{a:128})}", "E0217")
+    must_reject("#import from <st-memory> *\nrecord S{a:u64 bits(64),b:u64 bits(1)}\nfn main(){let x=unpack_bits(S,0)}", "E0147")
+    must_reject("#import from <st-memory> *\nrecord T{a:i32} record S{b:T}\nfn main(){let x=unpack_bits(S,0)}", "E0147")
+    save("bad-packing.plek", "#import from <st-memory> *\nrecord S{a:u8 bits(1) at(16)}\nfn main(){let x=unpack_bits(S,0)}")
+    detailed_flags()
+    argument("check")
+    argument("bad-packing.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0147")
+    expect("record_type", "S")
+    expect("record_bytes", "3")
+    save("bad-packing.plek", "#import from <st-memory> *\nrecord S repr(C){a:u8 bits(1), b:u8}\nfn main(){let x=pack_bits(S{a:1,b:2})}")
+    detailed_flags()
+    argument("check")
+    argument("bad-packing.plek")
+    run("empty", 1)
+    check_report("D2")
+    expect("code", "E0147")
+    expect("field", "b")
+}
+
+fn packed_tests() {
+    small()
+    large()
+    rejected()
+    begin("packed status example")
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/packed-word.plek")
+        run("empty", 0)
+        expect_file("out", "5\n-4\ntrue\n133\n")
+        expect_file("err", "")
+    }
+}
