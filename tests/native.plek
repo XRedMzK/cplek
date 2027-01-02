@@ -30,6 +30,7 @@
 #import from [simd] *
 #import from [variadic] *
 #import from [arrays] *
+#import from [bit_fields] *
 #import from [nested] *
 #import from [functions] *
 #import from [sort_cli] *
@@ -692,6 +693,7 @@ fn main() {
     simd_tests()
     variadic_tests()
     array_tests()
+    bit_field_tests()
     nested_tests()
     function_tests()
     sort_cli_tests()

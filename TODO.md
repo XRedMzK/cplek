@@ -241,6 +241,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Checked bit-fields.** [Packed fields](docs/layout.md#bit-fields) keep their declared types and reject writes that exceed their width. The tests include a right-hand side that updates another field in the same byte.
+- [ ] **Name collisions across scopes.** The compiler's global token array `width` prevented several unrelated locals from using the same name in the bit-field code. Distinguish genuine duplicate declarations from intentional shadowing and include both locations in any warning.
+
 - [x] **System V variadic imports.** The compiler promotes unnamed arguments and records each call's register count. [Tests](tests/ffi.plek) cover nested calls, spills and record layout.
 - [x] **Native C string buffers.** [The snprintf example](examples/ffi-variadic.plek) now calls [cstr_into](docs/ffi.md#nul-terminated-utf-8). It validates the full input before writing UTF-8 bytes and the terminator.
 - [ ] **Reusable text storage.** [The Unicode test](tests/cstr_tests.plek) runs in two processes because repeated `text_from` allocations live until exit. Provide scoped string storage with clear lifetime errors and keep immutable strings valid during nested calls. Test the full scalar range repeatedly in one process.

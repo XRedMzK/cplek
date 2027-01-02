@@ -1,0 +1,17 @@
+#import from [standard] *
+#import from <st-memory> *
+
+record Header repr(C) {
+    kind: u8 bits(3)
+    delta: i8 bits(4)
+    ready: bool bits(1)
+}
+
+fn main() {
+    let h = Header { kind: 5, delta: -4, ready: true }
+    h.delta += 1
+    print(sizeof(Header))
+    print(h.kind)
+    print(h.delta)
+    print(h.ready)
+}

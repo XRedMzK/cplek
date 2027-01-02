@@ -134,6 +134,23 @@
         "result": false
       }
     },
+    "bitFieldRange": {
+      "required": ["field", "field_declaration", "target", "bit_width", "bit_offset", "min", "max", "write_blocked", "value"],
+      "properties": {
+        "field": { "type": "string", "minLength": 1 },
+        "field_declaration": {
+          "$ref": "#/$defs/location", "required": ["name"],
+          "properties": { "name": { "type": "string", "minLength": 1 } }
+        },
+        "target": { "enum": ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64"] },
+        "bit_width": { "type": "integer", "minimum": 1 },
+        "bit_offset": { "type": "integer", "minimum": 0 },
+        "min": { "$ref": "#/$defs/integer" },
+        "max": { "$ref": "#/$defs/integer" },
+        "value": { "$ref": "#/$defs/integer" },
+        "write_blocked": { "const": true }
+      }
+    },
     "noFloatDetails": {
       "properties": {
         "source_type": false, "target_type": false, "decimal_literal": false, "max_finite": false,
@@ -153,7 +170,7 @@
     "D0": {
       "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
       "properties": {
-        "selector_type": false, "missing": false,
+        "selector_type": false, "missing": false, "field_declaration": false, "requested_width": false, "bit_offset": false,
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
         "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false,
         "module": false, "function": false, "contract": false, "call": false, "return_site": false
@@ -161,7 +178,7 @@
     },
     "D1": {
       "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
-      "properties": { "sources": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
+      "properties": { "field_declaration": false, "requested_width": false, "bit_offset": false, "sources": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
@@ -219,6 +236,9 @@
         "requested_bytes": { "type": "integer" },
         "radix": { "enum": [2, 16] },
         "literal": { "type": "string", "minLength": 3 },
+        "requested_width": { "type": "integer", "minimum": 0 },
+        "min_width": { "const": 1 },
+        "max_width": { "enum": [1, 8, 16, 32, 64] },
         "requested_elements": { "type": "integer", "minimum": 1 },
         "element_bytes": { "type": "integer", "minimum": 1 },
         "max_elements": { "type": "integer", "minimum": 1 },
@@ -248,6 +268,7 @@
         "requested_alignment": ["minimum_alignment", "maximum_alignment"],
         "minimum_alignment": ["requested_alignment", "maximum_alignment"],
         "maximum_alignment": ["requested_alignment", "minimum_alignment"],
+        "requested_width": ["min_width", "max_width"],
         "requested_elements": ["element_bytes", "max_elements", "byte_limit"],
         "index": ["length", "declaration"],
         "length": ["index", "declaration"],
@@ -327,7 +348,11 @@
       "else": {
         "if": { "properties": { "code": { "const": "E0213" } } },
         "then": { "$ref": "#/$defs/shift" },
-        "else": { "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }] }
+        "else": {
+          "if": { "properties": { "code": { "const": "E0217" } } },
+          "then": { "$ref": "#/$defs/bitFieldRange" },
+          "else": { "anyOf": [{ "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/arithmetic" }] }
+        }
       }
     }
   }
