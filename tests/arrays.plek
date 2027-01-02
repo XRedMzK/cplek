@@ -21,8 +21,7 @@ private var guard2: i32 = 405
 
 private fn globals() {
     begin("global nonzero fills, element widths and alignment")
-    let base = &negative
-    check(is_aligned(base, 64), "aligned global")
+    check(is_aligned(&negative, 64), "aligned global")
     for i in 0..5 {
         check(small[i] == -128 && medium[i] == 65534, "packed scalar")
         check(negative[i] == -2147483648 && maximum[i] == 18446744073709551615, "word and doubleword")
@@ -65,8 +64,7 @@ private fn fills() {
         let colors: Color[7] = color(i)
         let last = 43
         check(calls == i + 1, "one evaluation on each loop entry")
-        let base = &e
-        check(is_aligned(base, 64), "aligned local")
+        check(is_aligned(&e, 64), "aligned local")
         for j in 0..7 {
             check(i32(a[j]) == i && i32(b[j]) == i - 128, "byte fill")
             check(i32(c[j]) == i * 257 - 32768 && i32(d[j]) == i * 257, "halfword fill")
@@ -149,8 +147,7 @@ private fn lists() {
         case Sample.Value(p) { check(p.x == 7 && p.y == 8, "nested payload") }
     }
     let snapshot: Pair[3] = {rows[0], replace_row(10, 20), rows[0]}
-    let ptr1 = &snapshot[1]
-    check(is_aligned(ptr1, 32), "list element alignment")
+    check(is_aligned(&snapshot[1], 32), "list element alignment")
     check(snapshot[0].x == 3 && snapshot[1].x == 10 && snapshot[1].y == 20 && snapshot[2].x == 10,
         "earlier value copied before later mutation")
     let funcs: fn(i32) -> i32[3] = {table[1], &plus, &minus}

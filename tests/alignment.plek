@@ -37,8 +37,7 @@ private fn descend(n: i32, row: Row, values: mut view i32) -> Row
 
 private fn check_buffers(data: view Row) {
     for i in 0..len(data) {
-        let field_ptr = &data[i].y
-        check(is_aligned(field_ptr, 32), "field alignment across a borrowed slice")
+        check(is_aligned(&data[i].y, 32), "field alignment across a borrowed slice")
         check_row(&data[i], 5)
     }
 }
@@ -87,7 +86,7 @@ private fn alignment_grid() {
         let n: u32 = 1 << shift
         write_text(fd, "if true {let items:u8[5] align(")
         write_u32(fd, n)
-        write_text(fd, ")=0\nlet p=&items\nif !is_aligned(p,")
+        write_text(fd, ")=0\nif !is_aligned(&items,")
         write_u32(fd, n)
         write_text(fd, "){exit_process(1)}}\n")
     }
@@ -109,7 +108,55 @@ private fn alignment_grid() {
     }
 }
 
+private var visited: i32 = 0
+
+private fn query_index() -> i32 {
+    visited += 1
+    return 1
+}
+
+private fn query_boundary() -> i32 {
+    check(visited == 1, "index before boundary")
+    visited += 1
+    return 32
+}
+
+private fn inline_queries() {
+    begin("scoped read-only pointer queries evaluate once and release the loan")
+    let const n: i32 align(64) = 4
+    check(is_aligned(&n, 64) && !is_null(&n), "immutable scalar")
+    check(is_aligned(&rows[query_index()].y, query_boundary()) && visited == 2, "one address, one boundary")
+    check(!is_aligned(&pages[1], 4096) && is_aligned(&pages, 4096), "suffix bounds and alignment")
+    let p: ptr<i32> = malloc(4, 17)
+    check(!is_null(&p[0]) && is_aligned(&p[0], sizeof(i32)), "borrowed allocation")
+    unsafe {
+        check(realloc(mut p, 16, 9), "call ended before resize")
+        check(is_aligned(&p[3], 4) && p[3] == 9, "resized address")
+        free(p)
+    }
+    let empty: ptr<u8> = malloc(0)
+    check(is_null(empty) && !is_aligned(empty, 1), "nullable owner retains null semantics")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let x=1\nprint(is_null(&mut x))}", "E0127")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let x:i32[2]=0\nprint(is_aligned(&x[2],4))}", "E0204")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn n(ok:bool)->i32{return 8}\nfn main(){let p:ptr<i32> = malloc(4)\nunsafe{print(is_aligned(&p[0],n(realloc(mut p,8))))}}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn update(p:ptr<i32>)->i32{return 4}\nfn main(){let x=0\nprint(is_aligned(&x,update(&mut x)))}", "E0123")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nfn main(){let atomic x:i32=1\nprint(is_aligned(&x,4))}", "E0142")
+    must_reject("#import from [standard] *\n#import from <st-memory> *\nrecord R{x:i8 bits(3)}\nfn main(){let r=R{x:0}\nprint(is_null(&r.x))}", "E0146")
+    save("query.plek", "#import from [standard] *\n#import from <st-memory> *\nfn from_view(a:view u8, i:i32)->bool {return is_aligned(&a[i],8)}\nfn main(){let x:u8[6]=0\nprint(from_view(x[1..3], 2))}")
+    detailed_flags()
+    argument("run")
+    argument("query.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0204")
+    expect("index", "2")
+    expect("length", "2")
+    position(field(report, "declaration"), "4", "15")
+}
+
 fn alignment_tests() {
+    inline_queries()
     alignment_runtime()
     alignment_grid()
     begin("alignment limits and public layout evidence")
