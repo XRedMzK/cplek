@@ -1073,6 +1073,12 @@ fn report(t: i32, code: str, tag: str, reason: str, expected: str, received: str
                 decimal(maximum_alignment)
             }
             if same_text(code, "E0102") { operand_sources(evidence.left_id, evidence.right_id) }
+            if same_text(code, "E0149") {
+                next_key("expression_start")
+                message("{")
+                json_position(constant_start)
+                message("}")
+            }
             variadic_evidence()
             list_evidence()
             slot_evidence()
@@ -1375,7 +1381,7 @@ fn scan() {
         initial = false
         if skip == false {
             source[n] = value
-            if diagnostic_level > 0 { spelling[n] = value }
+            if diagnostic_level > 0 || (command_mode == 4 && diagnostic_level >= 0) { spelling[n] = value }
             n = n + 1
             if value == 10 {
                 line_of[0] = line_of[0] + 1
@@ -4180,19 +4186,8 @@ fn global_field(kind: i32) {
         require_at(pos, native_reference(), kind)
         return
     }
-    if kind < 0 {
-        constant(variants[qualified_variant(kind)].value)
-        return
-    }
-    if integer(kind) || floating(kind) {
-        emit_integer(kind, literal(kind, eat("-")))
-        return
-    }
-    if kind == 2 {
-        if eat("true") { constant(1) } else {
-            expect("false")
-            constant(0)
-        }
+    if kind < 0 || integer(kind) || floating(kind) || kind == 2 {
+        emit_integer(kind, global_number(kind))
         return
     }
     if kind == 3 {
@@ -4417,11 +4412,7 @@ fn initialize_slot(f: i32, offset: i32) {
     let t = pos
     let kind = field_type[f]
     if offset > 0 {
-        if kind == 2 { global_field(kind) } else {
-            fact = literal(kind, eat("-"))
-            known = 1
-            emit_integer(kind, fact)
-        }
+        global_field(kind)
     } else {
         require_at(t, typed(1, kind), kind)
     }
@@ -4705,38 +4696,15 @@ fn global_binding() {
             scalar_fill(kind, locations[id], n)
         }
     } else {
-        if integer(kind) || floating(kind) || kind < 0 {
-            let initial = Bits { lo: 0, hi: 0 }
-            if kind < 0 {
-                initial = signed_fact(variants[qualified_variant(kind)].value)
-            } else {
-                initial = literal(kind, eat("-"))
-            }
+        if integer(kind) || floating(kind) || kind < 0 || kind == 2 {
+            let initial = global_number(kind)
             emit_integer(kind, initial)
             if immutable {
                 has_fact[id] = 1
                 facts[id] = initial
             }
         } else {
-            if kind == 2 {
-                if immutable {
-                    has_fact[id] = 1
-                    facts[id] = truth(at("true"))
-                }
-                if eat("true") { constant(1) } else {
-                    expect("false")
-                    constant(0)
-                }
-            } else {
-                if kind == 3 {
-                    if source[first[pos]] != 34 { syntax("a string literal") }
-                }
-                if kind == 9 {
-                    if source[first[pos]] != 39 { syntax("a character literal") }
-                }
-                emit_string(pos)
-                pos = pos + 1
-            }
+            global_field(kind)
         }
         access(id, kind, true)
     }
@@ -4927,13 +4895,12 @@ fn native_reference() -> i32 {
 // visible. Global storage starts zeroed, so preserve demand-zero pages.
 fn scalar_fill(kind: i32, destination: i32, count: i32) {
     if destination > 0 {
-        if integer(kind) || floating(kind) {
-            let initial = literal(kind, eat("-"))
+        if function_kind(kind) {
+            global_field(kind)
+        } else {
+            let initial = global_number(kind)
             if initial.lo == 0 && initial.hi == 0 { return }
             emit_integer(kind, initial)
-        } else {
-            if kind == 2 && eat("false") { return }
-            global_field(kind)
         }
         ins("bf")
     } else {
@@ -5356,10 +5323,67 @@ fn api_space(t: i32) -> bool {
     return true
 }
 
+// Canonical signatures depend on the effective value, even when a
+// declaration references a private constant in the same source file.
+record Evaluation { stop:i32, kind:i32, value:Bits }
+var evaluated: Evaluation[133122] = Evaluation { stop:0, kind:0, value:Bits { lo:0, hi:0 } }
+
+fn api_value(item: Evaluation, json: bool) {
+    if item.kind == 2 {
+        if item.value.lo == 0 { message("false") } else { message("true") }
+    } else {
+        if item.kind < 0 {
+            if json { signed_decimal(item.value.lo) } else {
+                let id = -item.kind
+                emit_name(names[id])
+                message(".")
+                for i in enums[id].start..enums[id].start + enums[id].count {
+                    if variants[i].value == item.value.lo {
+                        emit_name(variants[i].name)
+                        break
+                    }
+                }
+            }
+        } else {
+            write_static_integer(item.value, item.kind)
+        }
+    }
+}
+
+fn api_expressions(start: i32, end: i32) {
+    let any = false
+    for t in start..end {
+        let item = evaluated[t]
+        if item.stop == 0 { continue }
+        if any { message(",") } else {
+            next_key("constant_expressions")
+            message("[")
+            any = true
+        }
+        message("{")
+        json_range(t, item.stop - 1)
+        next_key("source")
+        original_text(t, item.stop - 1)
+        next_key("type")
+        json_string(type_name(item.kind))
+        next_key("value")
+        api_value(item, true)
+        message("}")
+    }
+    if any { message("]") }
+}
+
+fn preserve_literal(t: i32, stop: i32) -> bool {
+    if matches(t, "-") { t += 1 }
+    return stop == t + 1 && digit(source[first[t]])
+}
+
 fn api_range(start: i32, end: i32) {
     let members = false
+    let resume = start
     if diagnostic_level >= 0 { diagnostic_byte(34) }
     for t in start..end {
+        if t < resume { continue }
         if t > start {
             if matches(t, ",") && matches(t + 1, "}") { continue }
             // A newline and a comma are equivalent between record fields.
@@ -5369,7 +5393,12 @@ fn api_range(start: i32, end: i32) {
             if api_space(t) { diagnostic_byte(32) }
         }
         if matches(t, "{") { members = true }
-        api_token(t)
+        if evaluated[t].stop != 0 && !preserve_literal(t, evaluated[t].stop) {
+            api_value(evaluated[t], false)
+            resume = evaluated[t].stop
+        } else {
+            api_token(t)
+        }
     }
     if diagnostic_level >= 0 { diagnostic_byte(34) }
 }
@@ -5485,6 +5514,7 @@ fn api_snapshot() {
         } else {
             if enums[id].count != 0 { enum_snapshot(id) } else { api_range(api_start[id], api_end[id]) }
         }
+        if json { api_expressions(api_start[id], api_end[id]) }
         if json && field_count[id] != 0 { api_layout(id) }
         if json && checked_result(types[id]) {
             next_key("outcome")
@@ -6156,7 +6186,7 @@ fn layout_value(kind: i32) -> i32 {
     }
 
     expect(")")
-    if !checking_assertion { constant(value) }
+    if !evaluating_constant { constant(value) }
     fact = Bits { lo: value, hi: 0 }
     known = 1
     return 1
@@ -7276,7 +7306,7 @@ fn call(t: i32) -> i32 {
                 evidence.target = 0
                 evidence.left_id = 0
             }
-            if !checking_assertion { emit_cast(t, cast, value) }
+            if !evaluating_constant { emit_cast(t, cast, value) }
         }
 
         return cast
@@ -7675,7 +7705,7 @@ fn project(kind: i32) -> i32 {
 }
 
 fn primary(hint: i32) -> i32 {
-    if checking_assertion { return assertion_atom(hint) }
+    if evaluating_constant { return constant_atom(hint) }
     return call_suffix(atom(hint))
 }
 
@@ -8585,7 +8615,38 @@ fn lower_division(t: i32, kind: i32, lhs: i32, start: i32) -> bool {
 // Static assertions use the regular precedence parser and checked integer
 // evaluator. Only constant atoms are admissible, even in a skipped branch.
 // No instruction, call, stack slot or optimization note is produced.
-var checking_assertion: bool = false
+var evaluating_constant: bool = false
+var constant_start: i32 = 0
+
+// The parser and checked arithmetic are shared with static_assert. Only
+// a finished initializer can contribute instructions to the program.
+fn global_number(kind: i32) -> Bits {
+    if floating(kind) { return literal(kind, eat("-")) }
+    return declaration_value(kind)
+}
+
+fn declaration_value(wanted: i32) -> Bits {
+    let start = pos
+    let outer = constant_start
+    let active = evaluating_constant
+    let saved = observed
+    constant_start = start
+    evaluating_constant = true
+    let actual = typed(1, wanted)
+    if wanted < 0 && integer(actual) {
+        problem(start, "E0132", "INVALID_ENUM", "use a qualified variant or checked enum conversion")
+    }
+    require_at(start, actual, wanted)
+    if command_mode == 4 {
+        evaluated[start] = Evaluation { stop:pos, kind:wanted, value:fact }
+    }
+    constant_start = outer
+    evaluating_constant = active
+    observed = saved
+    known = 1
+    operand_id = 0
+    return fact
+}
 
 record AssertionComparison {
     op: i32
@@ -8598,7 +8659,10 @@ var observed: AssertionComparison = AssertionComparison {
     op: 0, kind: 0, left: Bits { lo: 0, hi: 0 }, right: Bits { lo: 0, hi: 0 }, matched: false
 }
 
-fn assertion_error(t: i32) {
+fn nonconstant(t: i32) {
+    if constant_start != 0 {
+        problem(t, "E0149", "NON_CONSTANT_EXPRESSION", "declaration requires a compile-time value")
+    }
     problem(t, "E0148", "NON_CONSTANT_ASSERTION", "expected a compile-time integer or boolean expression")
 }
 
@@ -8607,7 +8671,7 @@ fn truth(value: bool) -> Bits {
     return signed_fact(0)
 }
 
-fn assertion_atom(hint: i32) -> i32 {
+fn constant_atom(hint: i32) -> i32 {
     operand_id = 0
     known = 1
     let t = pos
@@ -8630,13 +8694,13 @@ fn assertion_atom(hint: i32) -> i32 {
     let negative = eat("-")
     if digit(source[first[pos]]) {
         let kind = number_hint(hint)
-        if !integer(kind) { assertion_error(pos) }
+        if !integer(kind) { nonconstant(pos) }
         fact = literal(kind, negative)
         return kind
     }
     if negative || eat("~") {
         let kind = typed(11, hint)
-        if !integer(kind) { assertion_error(t) }
+        if !integer(kind) { nonconstant(t) }
         if negative { check_constant(t, kind, 1, signed_fact(0), 0) }
         else { fact = fold_bits(kind, 126, fact, fact) }
         operand_id = 0
@@ -8647,14 +8711,17 @@ fn assertion_atom(hint: i32) -> i32 {
     if eat("(") {
         if matches(t, "len") {
             let item = lookup(identifier())
-            if lengths[item] <= 0 { assertion_error(t) }
+            if lengths[item] <= 0 { nonconstant(t) }
             expect(")")
             fact = signed_fact(lengths[item])
             return 1
         }
         let query = builtin(t)
         if layout_query(query) { return layout_value(query) }
-        if !integer(number_type(t)) && enums[find(t)].count == 0 { assertion_error(t) }
+        if memory_module == 0 && layout_query(memory_name(t)) && find(t) == 0 {
+            problem(t, "E0032", "MISSING_IMPORT", "missing st-memory import")
+        }
+        if !integer(number_type(t)) && enums[find(t)].count == 0 { nonconstant(t) }
         let value = call(t)
         operand_id = 0
         return value
@@ -8666,7 +8733,7 @@ fn assertion_atom(hint: i32) -> i32 {
     }
     let kind = types[id]
     if fixed[id] == 0 || has_fact[id] == 0 || lengths[id] != 0 ||
-        (!integer(kind) && kind != 2 && (kind >= 0 || function_kind(kind))) { assertion_error(t) }
+        (!integer(kind) && kind != 2 && (kind >= 0 || function_kind(kind))) { nonconstant(t) }
     fact = facts[id]
     operand_id = id
     return kind
@@ -8674,15 +8741,15 @@ fn assertion_atom(hint: i32) -> i32 {
 
 // The portable evaluator stores every narrow number already extended to
 // 64 bits. Biasing the sign bit orders signed numbers on the unsigned axis.
-fn assertion_order(v: Bits, kind: i32) -> u64 {
+fn constant_order(v: Bits, kind: i32) -> u64 {
     let n = (unpack_word(v.hi) << 32) | unpack_word(v.lo)
     if signed_type(kind) || kind < 0 { n ^= 0x8000000000000000 }
     return n
 }
 
-fn assertion_compare(t: i32, kind: i32, left: Bits) -> bool {
-    let a = assertion_order(left, kind)
-    let b = assertion_order(fact, kind)
+fn constant_compare(t: i32, kind: i32, left: Bits) -> bool {
+    let a = constant_order(left, kind)
+    let b = constant_order(fact, kind)
     if matches(t, "==") { return a == b }
     if matches(t, "!=") { return a != b }
     if kind == 2 || kind < 0 { problem(t, "E0113", "INVALID_OPERATION", "only equality and inequality are defined") }
@@ -8692,7 +8759,7 @@ fn assertion_compare(t: i32, kind: i32, left: Bits) -> bool {
     return a >= b
 }
 
-fn assertion_binary(t: i32, order: i32, kind: i32) -> i32 {
+fn constant_binary(t: i32, order: i32, kind: i32) -> i32 {
     let left = fact
     let left_id = operand_id
     if order <= 2 {
@@ -8710,7 +8777,7 @@ fn assertion_binary(t: i32, order: i32, kind: i32) -> i32 {
     let rhs = typed(order + 1, context)
     if order != 8 { require_at(t, rhs, kind) }
     if order <= 4 {
-        let matched = assertion_compare(t, kind, left)
+        let matched = constant_compare(t, kind, left)
         observed = AssertionComparison { op:t, kind:kind, left:left, right:fact, matched:matched }
         fact = truth(matched)
         return 2
@@ -8781,10 +8848,10 @@ fn check_assertion() {
     let start = pos - 1
     need_bool()
     expect("(")
-    checking_assertion = true
+    evaluating_constant = true
     observed.op = 0
     let kind = expression(1)
-    checking_assertion = false
+    evaluating_constant = false
     require_at(start + 2, kind, 2)
     let stop = pos - 1
     let note = 0
@@ -8808,8 +8875,8 @@ fn typed(min_order: i32, hint: i32) -> i32 {
     while order >= min_order {
         let t = pos
         pos = pos + 1
-        if checking_assertion {
-            kind = assertion_binary(t, order, kind)
+        if evaluating_constant {
+            kind = constant_binary(t, order, kind)
             operand_id = 0
             order = precedence()
             continue

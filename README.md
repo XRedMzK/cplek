@@ -77,6 +77,7 @@ A [fixed array](docs/reviewable-code.md#initializing-arrays) takes one value to 
 - [Checked input](docs/input.md) parses byte slices, strings and UTF-8 lines with `i32 or ParseError`. Try `printf '1\nbad\n42\n' | ./plekc run examples/checked-input.plek` to see recovery.
 - [Text and decimal input](docs/text.md) use caller-owned buffers and return a status with each result. Try `printf '42\n' | ./plekc run examples/input.plek`.
 - [Contracts](docs/contracts.md) check `requires` at entry and `ensures` on return. [D2 reports](docs/contracts.md#inspect-the-evaluated-comparison) show the failing clause, active call or return, and observed comparison operands.
+- [Constant expressions](docs/constants.md) give global initializers checked arithmetic and let reviewers see the effective values in `plekc api`.
 - [Static assertions](docs/contracts.md#static-assertions) check constant properties during compilation. Run `./plekc run examples/static-assert.plek` for a packet layout check.
 - [Arena-backed text](packages/text/) and [bounded collections](packages/collections/) are native source modules. Run their demos and contract tests with `make test-packages`.
 - [UTF-8 buffers for foreign calls](docs/ffi.md#nul-terminated-utf-8) reject interior NUL and short output before writing. Run `./plekc run examples/cstr.plek` on glibc or `make test-cstr` for the native checks.
