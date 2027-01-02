@@ -45,6 +45,8 @@ The [nested record tests](nested.plek) exercise deep projections, checked size l
 
 The [foreign call tests](ffi.plek) require glibc and `/lib64/ld-linux-x86-64.so.2` on the test host. The runner writes its own independent test library in the private directory and passes the search path only to that child. It checks all six integer and eight floating-point argument registers, bank rollback, mixed and nested records, callback rounding, stack slots, alignment, narrow returns, by-value record spills and hidden result pointers. It also checks callbacks with deliberately changed register values, nested calls, depth limits, cross-module diagnostics and a real `qsort` call. The small-stack suite verifies that callback frames share the original budget. Bootstrap and ordinary programs keep the two-segment static ELF check.
 
+The [UTF-8 suite](utf8_tests.plek) compares every valid scalar against an independent encoder and parses its JSON strings. Invalid input beyond the first buffer must leave the descriptor untouched. The file limit also checks byte counts for a partial multibyte character.
+
 The [I/O suite](io_tests.plek) checks byte slices, permission errors, early EOF and calls interrupted before and after a short transfer. The [file limit test](file-limit.plek) compares the actual file contents with the reported prefix after EFBIG.
 
 The [constant expression suite](constants.plek) compares 256 table entries per integer type against native arithmetic with runtime inputs. The inputs cover every `i8` and `u8` value, plus 128 values at either end of each wider type. The suite runs the generated programs in default and D2 modes. It also checks layout dependencies, cycle paths, API output and the [two-layer example](../examples/model.plek).

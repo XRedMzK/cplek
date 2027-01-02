@@ -4,20 +4,12 @@
 #import from "../lib/format.plek" *
 #import from "../lib/input.plek" *
 #import from "../lib/sort.plek" *
+#import from "../lib/utf8.plek" *
 
 private fn error_text(text: str) {
-    for i in 0..str_len(text) { write_error_byte(code_at(text, i)) }
-}
-
-private fn error_name(reason: InputError) -> str {
-    switch reason {
-        case InputError.Empty { return "Empty" }
-        case InputError.Digit { return "Digit" }
-        case InputError.Overflow { return "Overflow" }
-        case InputError.BufferFull { return "BufferFull" }
-        case InputError.InvalidUtf8 { return "InvalidUtf8" }
-        case InputError.TruncatedUtf8 { return "TruncatedUtf8" }
-        case InputError.EndOfFile { return "EndOfFile" }
+    switch write_utf8(2, text) {
+        case Ok(_) {}
+        case Err(_) { exit_process(1) }
     }
 }
 
@@ -25,10 +17,13 @@ private fn invalid(line: i32, e: ParseError) {
     let buffer: i32[128] = 0
     // The only text field is a fixed ASCII name from the InputError enum.
     switch format_into(mut buffer, "{{\"error\":\"{}\",\"line\":{},\"offset\":{}}}\n",
-        FormatValue.Text(error_name(e.kind)), FormatValue.Signed(i64(line)),
+        FormatValue.Text(enum_name(e.kind)), FormatValue.Signed(i64(line)),
         FormatValue.Signed(i64(e.offset))) {
         case Ok(n) {
-            for i in 0..n { write_error_byte(buffer[i]) }
+            switch write_utf8_codes(2, buffer[0..n]) {
+                case Ok(_) {}
+                case Err(_) { exit_process(1) }
+            }
         }
         case Err(_) { error_text("{\"error\":\"Format\"}\n") }
     }

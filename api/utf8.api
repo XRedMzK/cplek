@@ -1,0 +1,5 @@
+union TextWriteError { InvalidScalar: i32, Stream: IOError }
+fn write_json_codes(fd: i32, codes: view i32) -> i64 or TextWriteError
+fn write_json_string(fd: i32, text: str) -> i64 or TextWriteError
+fn write_utf8(fd: i32, text: str) -> i64 or TextWriteError
+fn write_utf8_codes(fd: i32, codes: view i32) -> i64 or TextWriteError

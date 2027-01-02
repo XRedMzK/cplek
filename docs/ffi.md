@@ -27,7 +27,7 @@ A typical module makes `extern` private and publishes a wrapper with checked len
 
 ## NUL-terminated UTF-8
 
-[The native cstr module](../lib/cstr.plek) encodes a `str` into a caller-owned `mut view u8`. The module needs no foreign library. Run `./plekc run examples/cstr.plek` to compare the result with glibc.
+[The native cstr module](../lib/cstr.plek) encodes a `str` into a caller-owned `mut view u8`. The module needs no foreign library. Keep [encoding.plek](../lib/encoding.plek) beside it for the shared UTF-8 encoder. Run `./plekc run examples/cstr.plek` to compare the result with glibc.
 
 ```c
 #import from [standard] *

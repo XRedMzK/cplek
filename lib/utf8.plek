@@ -1,0 +1,88 @@
+[package utf8]
+#import from [standard] *
+#import from [io] *
+#import from [encoding] *
+
+union TextWriteError { InvalidScalar: i32, Stream: IOError }
+
+private fn flush(fd: i32, chunk: view u8, completed: i64) -> i64 or TextWriteError {
+    switch write_all(fd, chunk) {
+        case Ok(n) { return Ok(completed + i64(n)) }
+        case Err(e) {
+            return Err(TextWriteError.Stream(IOError {
+                operation: e.operation, issue: e.issue, errno: e.errno,
+                transferred: completed + e.transferred
+            }))
+        }
+    }
+}
+
+private fn json_escape(out: mut view u8, c: i32) -> i32 {
+    out[0] = 92
+    if c == 34 || c == 92 {
+        out[1] = u8(c)
+        return 2
+    }
+    out[1] = 117
+    out[2] = 48
+    out[3] = 48
+    out[4] = u8(48 + (c >> 4))
+    out[5] = u8(code_at("0123456789abcdef", c & 15))
+    return 6
+}
+
+// Exactly one source is populated. A str already holds valid scalars.
+// Reject malformed slices before emitting even the opening quote.
+private fn stream_text(fd: i32, text: str, codes: view i32, json: bool) -> i64 or TextWriteError {
+    for i in 0..len(codes) {
+        if utf8_width(codes[i]) == 0 { return Err(TextWriteError.InvalidScalar(i)) }
+    }
+    let scratch: u8[256] = 0
+    let pos = 0
+    let completed: i64 = 0
+    if json {
+        scratch[0] = 34
+        pos = 1
+    }
+    let n = str_len(text) + len(codes)
+    for i in 0..n {
+        // Reserve room for the longest escape and a final quote.
+        if len(scratch) - pos < 7 {
+            switch flush(fd, scratch[0..pos], completed) {
+                case Err(e) { return Err(e) }
+                case Ok(total) { completed = total }
+            }
+            pos = 0
+        }
+        let c = 0
+        if len(codes) == 0 { c = code_at(text, i) } else { c = codes[i] }
+        if json && (c < 32 || c == 34 || c == 92) {
+            pos += json_escape(mut scratch[pos..len(scratch)], c)
+        } else {
+            pos += utf8_encode(mut scratch[pos..len(scratch)], c)
+        }
+    }
+    if json {
+        scratch[pos] = 34
+        pos += 1
+    }
+    return flush(fd, scratch[0..pos], completed)
+}
+
+fn write_utf8(fd: i32, text: str) -> i64 or TextWriteError {
+    let empty: i32[1] = 0
+    return stream_text(fd, text, empty[0..0], false)
+}
+
+fn write_utf8_codes(fd: i32, codes: view i32) -> i64 or TextWriteError {
+    return stream_text(fd, "", codes, false)
+}
+
+fn write_json_string(fd: i32, text: str) -> i64 or TextWriteError {
+    let empty: i32[1] = 0
+    return stream_text(fd, text, empty[0..0], true)
+}
+
+fn write_json_codes(fd: i32, codes: view i32) -> i64 or TextWriteError {
+    return stream_text(fd, "", codes, true)
+}

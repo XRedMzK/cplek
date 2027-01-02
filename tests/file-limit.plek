@@ -1,6 +1,7 @@
 #import from [standard] *
 #import from <st-system> *
 #import from "../lib/io.plek" *
+#import from "../lib/utf8.plek" *
 #import from [support] *
 
 // Run with a small RLIMIT_FSIZE and SIGXFSZ ignored. The kernel accepts
@@ -31,6 +32,27 @@ fn main() {
     fd = reader("limited")
     for i in 0..prefix { check(read_from(fd) == i32(data[i + 1]), "prefix starts at slice offset") }
     check(read_from(fd) == -1, "no duplicate bytes")
+    close_file(fd)
+    begin("text stream errors include every completed chunk and the short suffix")
+    fd = writer("limited")
+    let codes: i32[2048] = 0x1f431
+    switch write_json_codes(fd, codes) {
+        case Ok(_) { fail("oversized JSON was accepted") }
+        case Err(e) {
+            switch e {
+                case TextWriteError.InvalidScalar(_) { fail("valid scalar rejected") }
+                case TextWriteError.Stream(reason) {
+                    check(reason.errno == 27 && reason.transferred == i64(prefix), "EFBIG across chunks")
+                }
+            }
+        }
+    }
+    close_file(fd)
+    fd = reader("limited")
+    check(read_from(fd) == 34, "opening quote")
+    let cat: u8[4] = {0xf0, 0x9f, 0x90, 0xb1}
+    for i in 1..prefix { check(read_from(fd) == i32(cat[(i - 1) % 4]), "prefix including partial scalar") }
+    check(read_from(fd) == -1, "partial JSON has no closing quote")
     close_file(fd)
     done()
 }

@@ -1,0 +1,45 @@
+[package encoding]
+#import from [standard] *
+
+// A zero width marks an invalid scalar. U+0000 itself occupies one byte.
+fn utf8_width(c: i32) -> i32
+    ensures result >= 0 && result <= 4
+{
+    if c < 0 || c > 0x10ffff || (c >= 0xd800 && c <= 0xdfff) { return 0 }
+    if c < 0x80 { return 1 }
+    if c < 0x800 { return 2 }
+    if c < 0x10000 { return 3 }
+    return 4
+}
+
+private fn continuation(c: i32) -> u8 {
+    return u8((c & 0x3f) | 0x80)
+}
+
+// Call after checking the scalar and available space with utf8_width.
+fn utf8_encode(out: mut view u8, c: i32) -> i32
+    requires c >= 0 && c <= 0x10ffff && (c < 0xd800 || c > 0xdfff)
+    requires len(out) >= 1 && (c < 0x80 || len(out) >= 2) && (c < 0x800 || len(out) >= 3) && (c < 0x10000 || len(out) >= 4)
+    ensures result >= 1 && result <= 4 && result <= len(out)
+{
+    if c < 0x80 {
+        out[0] = u8(c)
+        return 1
+    }
+    if c < 0x800 {
+        out[0] = u8((c >> 6) | 0xc0)
+        out[1] = continuation(c)
+        return 2
+    }
+    if c < 0x10000 {
+        out[0] = u8((c >> 12) | 0xe0)
+        out[1] = continuation(c >> 6)
+        out[2] = continuation(c)
+        return 3
+    }
+    out[0] = u8((c >> 18) | 0xf0)
+    out[1] = continuation(c >> 12)
+    out[2] = continuation(c >> 6)
+    out[3] = continuation(c)
+    return 4
+}
