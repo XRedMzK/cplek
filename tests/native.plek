@@ -6,6 +6,7 @@
 #import from [diagnostics] *
 #import from [driver] *
 #import from [contract_reports] *
+#import from [conversions] *
 #import from [capacity] *
 #import from [modules] *
 #import from [text_tests] *
@@ -677,6 +678,7 @@ fn main() {
     example("examples/wide.plek", "12884901889\n")
     wide_tests()
     floating_tests()
+    conversion_tests()
     contract_report_tests()
     vector_tests()
     literal_tests()

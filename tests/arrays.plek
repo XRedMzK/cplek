@@ -163,9 +163,9 @@ private fn lists() {
         let seq: i32[3] = {next(), next(), next(),}
         check(calls == 3 * i + 3, "three calls on every entry")
         for j in 0..3 { check(seq[j] == 3 * i + j + 1, "strict left to right") }
-        let packed: u8[5] = {255, u8(i), 0, u8(i32(255) - i), 255}
+        let packed: u8[5] = {255, u8(i), 0, u8(255 - i), 255}
         check(packed[0] == 255 && packed[1] == u8(i) && packed[2] == 0 &&
-            packed[3] == u8(i32(255) - i) && packed[4] == 255, "byte stride")
+            packed[3] == u8(255 - i) && packed[4] == 255, "byte stride")
     }
 }
 

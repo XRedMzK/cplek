@@ -253,7 +253,7 @@ def process(data, limit=100, *, strict=True):
 
 - [x] **Native variadic functions.** [Typed argument lists](docs/variadic.md) work with values, read-only spreads, contracts and function pointers. The tests verify type evidence and alignment through indirect calls.
 - [x] **Complete array lists.** [The dense example](examples/dense.plek) shows each weight row in source order. E0145 reports the first missing or extra element.
-- [ ] **Cast context in expressions.** In [the list tests](tests/arrays.plek) `u8(255 - i)` with `i: i32` types the first literal as `u8`, leading to E0102. The workaround is `u8(i32(255) - i)`. The [inference test](tests/bfloat16_tests.plek) also needs `fp32(i32(128) - k)` where `fp32(k - 180)` works directly. Distinguish the operand's calculation type from the destination of a checked conversion, preserving overflow evidence.
+- [x] **Cast context in expressions.** The [conversion tests](tests/conversions.plek) check `u8(255 - i)` and `fp32(128 - k)` with `i32` variables, including both operand orders. [The conversion rules](docs/integers.md#expressions-inside-conversions) preserve checked arithmetic before conversion.
 - [x] **Repeated values in array initializers.** [The variadic example](examples/variadic.plek) fills five elements with `let data: i32[5] = 7`. A computed local initializer runs once per declaration.
 - [ ] **Inline borrows in pointer queries.** [The array tests](tests/arrays.plek) need `let base = &e` to call `is_aligned(base, 64)`. Accept `is_aligned(&e, 64)` under the same checks and end the borrow at the call.
 
@@ -302,7 +302,7 @@ def process(data, limit=100, *, strict=True):
 
 - [x] **Post-test loops.** The [digit counter](examples/do-while.plek) counts zero without a special branch. A `continue` reaches the trailing condition and drops any owners that leave scope.
 - [ ] **Make loop exits clear.** In the first stream sorter, `break` inside an EOF switch arm exited only the switch. The outer loop read EOF forever. Diagnose a redundant final `break` inside a loop and consider a named loop exit.
-- [ ] **Literal context in casts.** In the sorter tests, `u32(1024 - i)` with `i: i32` pushed the cast's target type into the left operand, causing a mismatch before conversion. Separate expression typing from the final checked conversion and test both operand orders.
+- [x] **Literal context in casts.** `u32(1024 - i)` now takes its calculation type from `i: i32`. The sorter no longer needs to force that literal to `i32`.
 - [ ] **Typed control-flow state in the compiler.** `loop_next` currently encodes three states in an integer. Zero means no loop, a negative value means a pending test and a positive value is a code offset. When the seed accepts enums, replace these sentinels with a named state and test the transition on nested loops and switches.
 - [x] **Exhaustive selection.** [Switch statements](docs/reviewable-code.md#exhaustive-switch) check every label. The [byte tests](tests/selection.plek) exercise each of 256 destinations per type.
 - [ ] **Inspect dispatch costs.** The generated 256-way test emits a linear chain of comparisons. Measure sparse and dense inputs before choosing jump tables or balanced comparisons. Expose the choice and preserve the single evaluation rule in [`plekc explain`](https://github.com/XRedMzK/cplek/issues/63).
@@ -361,7 +361,7 @@ def process(data, limit=100, *, strict=True):
 - [ ] **Literal readability.** The lexer spells a quote as 34 and a backslash as 92. A checked conversion between a Unicode scalar and `char` would let code compare named characters directly. The ELF emitter now has a packed byte buffer and the language accepts [hexadecimal and binary literals](docs/integers.md#literal-bases).
 - [x] **Bootstrapping new features.** Pin the native seed and [document the upgrade process](bootstrap/seed/README.md).
 - [x] **Storage by byte size.** Large fixed arrays now use the same byte budget as the surrounding storage. The [layout suite](tests/layout_tests.plek) checks the first rejected length at every scalar stride.
-- [ ] **Conversion context.** In the layout test `u32(268435456 / stride + extra)` forced the leading literal to `u32` even though `stride` and `extra` were `i32`. A temporary for the expression was enough. Separate an explicit conversion of an expression from a literal type annotation while preserving support for `u64(18446744073709551615)`.
+- [x] **Conversion context.** The [layout test](tests/layout_tests.plek) can pass `u32(268435456 / stride + extra)` directly. `u64(18446744073709551615)` keeps the full unsigned width.
 - [ ] **Numeric context.** The standalone parser emits code as it parses. An untyped literal on the left of a comparison can require a later operand's type. A typed intermediate representation would avoid relying on lookahead and enable compile-time checks.
 - [x] **Unrelated statements changing a literal's type.** A local `let x = 256` could overflow just because the next statement was `return n` for a parameter of type `u8`. The native parser now looks ahead only across arithmetic and comparison operators.
 - [ ] **Argument parsing.** Comparing an option with `"--format=json"` currently takes a hand-written loop over `code_at`. Define value equality and splitting for `str` so CLI tools can share this logic.
