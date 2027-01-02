@@ -25,6 +25,10 @@ For [the overflowing addition](../../examples/overflow.plek), the operator is on
 
 Use a JSON reader that preserves integer digits. The [64-bit checks](../integers.md#overflow-evidence) can produce an exact product with 128 bits. The [JSON specification, section 6](https://www.rfc-editor.org/rfc/rfc8259#section-6), discusses interoperability limits for readers using binary64. A conversion or out-of-range literal uses operator `=` and one operand. For an overflowing [binary or hexadecimal literal](../integers.md#literal-bases), `radix` is 2 or 16 and `literal` keeps the original digit token. A preceding minus is included in the numeric result. For a decimal literal with more than 1,024 significant digits, the compiler preserves the exact result and emits `required_bits_omitted` in place of the expensive bit count. Zero divisors have no result or bit count. Folded subexpressions do not claim a single source declaration.
 
+## Compile-time assertions
+
+[`static_assert`](../contracts.md#static-assertions) reports E0403 when a constant condition is false. D1 includes the expression and any user-supplied note. D2 adds the last evaluated comparison when present. E0148 reports an unsupported operand such as a runtime parameter. Ordinary type and arithmetic errors keep their specific codes.
+
 ## Runtime diagnostics
 
 `build` and `run` carry the selected format and level into generated arithmetic and array checks. For example, save this program as `sum.plek` and execute `./plekc run sum.plek --format=json --diagnostics=D2`.

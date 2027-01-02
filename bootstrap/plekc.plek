@@ -179,11 +179,7 @@ fn diagnostic_byte(value: i32) {
 }
 
 fn message(text: str) {
-    let i = 0
-    while i < str_len(text) {
-        diagnostic_byte(code_at(text, i))
-        i = i + 1
-    }
+    for i in 0..str_len(text) { utf8(code_at(text, i)) }
 }
 
 fn decimal(n: i32) {
@@ -274,7 +270,7 @@ fn options() {
         i += 1
         if str_len(opt) == 0 { usage_error("empty argument") }
         if same_text(opt, "--version") {
-            print("plekc 0.20.0 (Linux x86-64)")
+            print("plekc 0.21.0 (Linux x86-64)")
             exit_process(0)
         }
         if same_text(opt, "--help") || same_text(opt, "-h") {
@@ -1399,6 +1395,7 @@ fn tokenize(n: i32) {
     let start = tokens + 1
     let row = 1
     let row_start = source_used
+    let assertion_nesting = 0
     let c = 0
     let capacity = token_limit
     if active_unit == 0 { capacity += 2048 }
@@ -1456,7 +1453,12 @@ fn tokenize(n: i32) {
                 if c == 34 && tokens > start && matches(pos - 1, "extern") { dynamic_image = true }
                 if at("print") { text_output = 1 }
                 if at("text_from") { dynamic_text = 1 }
-                if at("u32") || at("u64") || at("fp_bits") { unsigned_output = 1 }
+                // A type used only by an assertion needs no runtime printer.
+                if c == 40 && (assertion_nesting > 0 || (tokens > start && matches(pos - 1, "static_assert"))) {
+                    assertion_nesting += 1
+                }
+                if c == 41 && assertion_nesting > 0 { assertion_nesting -= 1 }
+                if assertion_nesting == 0 && (at("u32") || at("u64") || at("fp_bits")) { unsigned_output = 1 }
             }
         }
     }
@@ -3277,7 +3279,7 @@ fn reserved() -> bool {
     if at("false") { return true }
     if at("let") { return true }
     if at("var") { return true }
-    if at("const") { return true }
+    if at("const") || at("static_assert") { return true }
     if at("fn") { return true }
     if at("return") { return true }
     if at("while") || at("do") { return true }
@@ -4717,6 +4719,10 @@ fn global_binding() {
             }
         } else {
             if kind == 2 {
+                if immutable {
+                    has_fact[id] = 1
+                    facts[id] = truth(at("true"))
+                }
                 if eat("true") { constant(1) } else {
                     expect("false")
                     constant(0)
@@ -5661,6 +5667,10 @@ fn declarations() {
         pos = units[u].body
         check_imports()
         while pos <= tokens {
+            if eat("static_assert") {
+                check_assertion()
+                continue
+            }
             let restricted = eat("private")
             let start = pos
             let library = 0
@@ -6146,7 +6156,7 @@ fn layout_value(kind: i32) -> i32 {
     }
 
     expect(")")
-    constant(value)
+    if !checking_assertion { constant(value) }
     fact = Bits { lo: value, hi: 0 }
     known = 1
     return 1
@@ -7266,7 +7276,7 @@ fn call(t: i32) -> i32 {
                 evidence.target = 0
                 evidence.left_id = 0
             }
-            emit_cast(t, cast, value)
+            if !checking_assertion { emit_cast(t, cast, value) }
         }
 
         return cast
@@ -7664,7 +7674,10 @@ fn project(kind: i32) -> i32 {
     return path.kind
 }
 
-fn primary(hint: i32) -> i32 { return call_suffix(atom(hint)) }
+fn primary(hint: i32) -> i32 {
+    if checking_assertion { return assertion_atom(hint) }
+    return call_suffix(atom(hint))
+}
 
 fn atom(hint: i32) -> i32 {
     operand_id = 0
@@ -7675,6 +7688,7 @@ fn atom(hint: i32) -> i32 {
         enter()
         require_type(primary(0), 2)
         depth = depth - 1
+        if known != 0 { fact = truth(fact.lo == 0) }
         ins("83f001")     // bool values are normalized to 0 or 1
         return 2
     }
@@ -7752,11 +7766,15 @@ fn atom(hint: i32) -> i32 {
     }
     if !star && eat("true") {
         need_bool()
+        known = 1
+        fact = signed_fact(1)
         constant(1)
         return 2
     }
     if !star && eat("false") {
         need_bool()
+        known = 1
+        fact = signed_fact(0)
         constant(0)
         return 2
     }
@@ -8204,6 +8222,14 @@ fn shift_guard(t: i32, info: ShiftInfo) {
     resolve(ok)
 }
 
+fn check_shift(t: i32, info: ShiftInfo, left: Bits) {
+    if fact.hi != 0 || fact.lo < 0 || fact.lo >= element_bytes(info.target) * 8 {
+        bad_shift = info
+        evidence_left = left
+        problem(t, "E0213", "INVALID_SHIFT_COUNT", "shift count outside the operand width")
+    }
+}
+
 fn bit_operation(t: i32, kind: i32, rhs: i32, left_id: i32, left_known: i32, left: Bits) {
     if !integer(kind) || !integer(rhs) {
         problem(t, "E0113", "INVALID_OPERATION", "bitwise operations require integer operands")
@@ -8217,11 +8243,7 @@ fn bit_operation(t: i32, kind: i32, rhs: i32, left_id: i32, left_known: i32, lef
             has_left: left_known != 0, to_left: op == 60
         }
         if known != 0 {
-            if fact.hi != 0 || fact.lo < 0 || fact.lo >= element_bytes(kind) * 8 {
-                bad_shift = info
-                evidence_left = left
-                problem(t, "E0213", "INVALID_SHIFT_COUNT", "shift count outside the operand width")
-            }
+            check_shift(t, info, left)
         } else {
             shift_guard(t, info)
         }
@@ -8560,6 +8582,224 @@ fn lower_division(t: i32, kind: i32, lhs: i32, start: i32) -> bool {
     return true
 }
 
+// Static assertions use the regular precedence parser and checked integer
+// evaluator. Only constant atoms are admissible, even in a skipped branch.
+// No instruction, call, stack slot or optimization note is produced.
+var checking_assertion: bool = false
+
+record AssertionComparison {
+    op: i32
+    kind: i32
+    left: Bits
+    right: Bits
+    matched: bool
+}
+var observed: AssertionComparison = AssertionComparison {
+    op: 0, kind: 0, left: Bits { lo: 0, hi: 0 }, right: Bits { lo: 0, hi: 0 }, matched: false
+}
+
+fn assertion_error(t: i32) {
+    problem(t, "E0148", "NON_CONSTANT_ASSERTION", "expected a compile-time integer or boolean expression")
+}
+
+fn truth(value: bool) -> Bits {
+    if value { return signed_fact(1) }
+    return signed_fact(0)
+}
+
+fn assertion_atom(hint: i32) -> i32 {
+    operand_id = 0
+    known = 1
+    let t = pos
+    if eat("(") {
+        let kind = typed(1, hint)
+        expect(")")
+        return kind
+    }
+    if at("true") || at("false") {
+        fact = truth(at("true"))
+        pos += 1
+        return 2
+    }
+    if eat("!") {
+        require_type(typed(11, 0), 2)
+        fact = truth(fact.lo == 0)
+        operand_id = 0
+        return 2
+    }
+    let negative = eat("-")
+    if digit(source[first[pos]]) {
+        let kind = number_hint(hint)
+        if !integer(kind) { assertion_error(pos) }
+        fact = literal(kind, negative)
+        return kind
+    }
+    if negative || eat("~") {
+        let kind = typed(11, hint)
+        if !integer(kind) { assertion_error(t) }
+        if negative { check_constant(t, kind, 1, signed_fact(0), 0) }
+        else { fact = fold_bits(kind, 126, fact, fact) }
+        operand_id = 0
+        return kind
+    }
+    if !letter(source[first[t]]) { syntax("a constant expression") }
+    pos += 1
+    if eat("(") {
+        if matches(t, "len") {
+            let item = lookup(identifier())
+            if lengths[item] <= 0 { assertion_error(t) }
+            expect(")")
+            fact = signed_fact(lengths[item])
+            return 1
+        }
+        let query = builtin(t)
+        if layout_query(query) { return layout_value(query) }
+        if !integer(number_type(t)) && enums[find(t)].count == 0 { assertion_error(t) }
+        let value = call(t)
+        operand_id = 0
+        return value
+    }
+    let id = lookup(t)
+    if enums[id].count != 0 {
+        fact = signed_fact(variants[variant_index(id)].value)
+        return -id
+    }
+    let kind = types[id]
+    if fixed[id] == 0 || has_fact[id] == 0 || lengths[id] != 0 ||
+        (!integer(kind) && kind != 2 && (kind >= 0 || function_kind(kind))) { assertion_error(t) }
+    fact = facts[id]
+    operand_id = id
+    return kind
+}
+
+// The portable evaluator stores every narrow number already extended to
+// 64 bits. Biasing the sign bit orders signed numbers on the unsigned axis.
+fn assertion_order(v: Bits, kind: i32) -> u64 {
+    let n = (unpack_word(v.hi) << 32) | unpack_word(v.lo)
+    if signed_type(kind) || kind < 0 { n ^= 0x8000000000000000 }
+    return n
+}
+
+fn assertion_compare(t: i32, kind: i32, left: Bits) -> bool {
+    let a = assertion_order(left, kind)
+    let b = assertion_order(fact, kind)
+    if matches(t, "==") { return a == b }
+    if matches(t, "!=") { return a != b }
+    if kind == 2 || kind < 0 { problem(t, "E0113", "INVALID_OPERATION", "only equality and inequality are defined") }
+    if matches(t, "<") { return a < b }
+    if matches(t, ">") { return a > b }
+    if matches(t, "<=") { return a <= b }
+    return a >= b
+}
+
+fn assertion_binary(t: i32, order: i32, kind: i32) -> i32 {
+    let left = fact
+    let left_id = operand_id
+    if order <= 2 {
+        require_at(t, kind, 2)
+        let previous = observed
+        require_at(t, typed(order + 1, 0), 2)
+        if (order == 1 && left.lo != 0) || (order == 2 && left.lo == 0) {
+            observed = previous
+            fact = left
+        }
+        return 2
+    }
+    let context = kind
+    if order == 8 { context = 0 }
+    let rhs = typed(order + 1, context)
+    if order != 8 { require_at(t, rhs, kind) }
+    if order <= 4 {
+        let matched = assertion_compare(t, kind, left)
+        observed = AssertionComparison { op:t, kind:kind, left:left, right:fact, matched:matched }
+        fact = truth(matched)
+        return 2
+    }
+    if !integer(kind) || !integer(rhs) {
+        problem(t, "E0113", "INVALID_OPERATION", "integer operands required")
+    }
+    if order <= 8 {
+        if order == 8 {
+            check_shift(t, ShiftInfo {
+                target:kind, count_type:rhs, left_id:left_id, right_id:operand_id,
+                has_left:true, to_left:matches(t, "<<")
+            }, left)
+        }
+        fact = fold_bits(kind, source[first[t]], left, fact)
+    } else {
+        check_constant(t, kind, 1, left, left_id)
+    }
+    return kind
+}
+
+fn static_comparison_report() {
+    let t = observed.op
+    next_key("last_comparison")
+    message("{")
+    json_position(t)
+    next_key("operator")
+    token_text(t)
+    next_key("type")
+    json_string(type_name(observed.kind))
+    next_key("operands")
+    let kind = observed.kind
+    if kind < 0 { kind = 1 }
+    message("[")
+    write_static_integer(observed.left, kind)
+    message(",")
+    write_static_integer(observed.right, kind)
+    message("]")
+    next_key("matched")
+    if observed.matched { message("true") } else { message("false") }
+    message("}")
+}
+
+fn assertion_failure(start: i32, stop: i32, note: i32) {
+    if diagnostic_level < 0 {
+        if note != 0 {
+            problem(start, "E0403", "STATIC_ASSERTION_FAILED", text_from(source[first[note] + 1..last[note] - 1]))
+        }
+        problem(start, "E0403", "STATIC_ASSERTION_FAILED", "static assertion evaluated to false")
+    }
+    range_prefix(start, pos - 1, "E0403", "STATIC_ASSERTION_FAILED", "static assertion evaluated to false")
+    if diagnostic_level > 0 {
+        next_key("assertion")
+        original_text(start + 2, stop)
+        if note != 0 {
+            next_key("note")
+            diagnostic_byte(34)
+            for i in first[note] + 1..last[note] - 1 { json_scalar(source[i]) }
+            diagnostic_byte(34)
+        }
+    }
+    if diagnostic_level == 2 && observed.op != 0 { static_comparison_report() }
+    message("}\n")
+    exit_process(1)
+}
+
+fn check_assertion() {
+    let start = pos - 1
+    need_bool()
+    expect("(")
+    checking_assertion = true
+    observed.op = 0
+    let kind = expression(1)
+    checking_assertion = false
+    require_at(start + 2, kind, 2)
+    let stop = pos - 1
+    let note = 0
+    if eat(",") {
+        if source[first[pos]] != 34 { syntax("a string literal") }
+        note = pos
+        pos += 1
+    }
+    expect(")")
+    end_line()
+    if fact.lo == 0 { assertion_failure(start, stop, note) }
+    known = 0
+    operand_id = 0
+}
+
 fn typed(min_order: i32, hint: i32) -> i32 {
     enter()
     let lhs = pos
@@ -8568,6 +8808,12 @@ fn typed(min_order: i32, hint: i32) -> i32 {
     while order >= min_order {
         let t = pos
         pos = pos + 1
+        if checking_assertion {
+            kind = assertion_binary(t, order, kind)
+            operand_id = 0
+            order = precedence()
+            continue
+        }
         if order <= 2 {
             need_bool()
             require_type(kind, 2)
@@ -9352,6 +9598,10 @@ fn postconditions(site: i32) {
 }
 
 fn statement() -> bool {
+    if eat("static_assert") {
+        check_assertion()
+        return false
+    }
     if at("unsafe") && pos < tokens && matches(pos + 1, "{") {
         pos += 1
         unsafe_depth += 1

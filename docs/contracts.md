@@ -76,3 +76,35 @@ With zero the short-circuit guard skips the division. With six the integer quoti
 - Integers keep their full decimal value. Boolean operands use 0 and 1. Enum operands use the declared discriminants. A length comparison reports lengths.
 - Floating-point comparisons use `raw_bits` in place of `operands`. The unsigned integers preserve NaN payloads, signed zero and infinities without using nonstandard JSON numbers.
 - If the failing clause reaches no comparison or the last comparison involves characters or function values, `last_comparison` is absent. A previous clause cannot supply evidence for a later one. Only the two compared values appear. A view element compared directly can reveal its value, so handle detailed reports as program data.
+
+## Static assertions
+
+Use `static_assert` to check a property during compilation. The shape follows [the C23 draft, section 6.7.11](https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3096.pdf#page=159). In C Plek the condition must have type `bool`. The optional second argument is a string literal.
+
+```c
+#import from [standard] *
+#import from <st-memory> *
+
+record Header repr(C) {
+    kind: u8 bits(3)
+    ready: bool bits(1)
+    count: u16
+}
+
+static_assert(sizeof(Header) == 4, "packet header size changed")
+static_assert(bitoffset(Header, ready) == 3)
+static_assert(offsetof(Header, count) == 2)
+
+fn main() {
+    let packet: u8[16] = 0
+    static_assert(len(packet) % sizeof(Header) == 0, "partial header")
+    print(len(packet) / sizeof(Header))
+}
+```
+
+Run `./plekc run examples/static-assert.plek` to print `4`. The [bfloat16 module](../lib/bfloat16.plek) uses the same checks to verify its two-byte stride, alignment, sign, exponent and fraction fields whenever it is imported.
+
+- Put an assertion at file scope after the declarations it uses, or inside a function block. The compiler checks it in imported files, unused functions and dead branches. A successful assertion emits no instructions or API entry. `plekc api` also rejects a failing assertion.
+- Import `[standard]` or `<st-bool>`. Use integer and boolean literals, typed integer conversions, enum constants, fixed array lengths and scalar `const` bindings with known values. Layout queries require `<st-memory>`. Arithmetic, shifts and comparisons follow the ordinary [checked integer rules](integers.md).
+- Every subexpression must be constant and valid. Even `true || 1 / 0 == 0` reports E0202. Short-circuiting controls which comparison is reported when the assertion itself is false. Use `requires` or `ensures` for properties that depend on parameters, view lengths or return values.
+- E0148 rejects runtime dependencies and unsupported expressions, including floating-point calculations. E0403 identifies a false assertion. D1 gives the original condition in `assertion` and the optional user message in `note`. At D2 inspect `last_comparison` for the actual operands when available.

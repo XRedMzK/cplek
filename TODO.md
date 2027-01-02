@@ -244,6 +244,9 @@ def process(data, limit=100, *, strict=True):
 
 ## Writing the compiler
 
+- [x] **Layout guards.** The [bfloat16 module](lib/bfloat16.plek) now checks field offsets and widths at compile time. [Native tests](tests/static_assertions.plek) compare the ELF bytes with and without successful assertions.
+- [ ] **Reuse static expressions in declarations.** A constant expression like `len(packet) % sizeof(Header) == 0` works in `static_assert`, but `let packet: u8[4 * sizeof(Header)]` still needs a hand-computed literal. Reuse the checked evaluator for lengths, widths and alignment requests. Record evaluated values in API snapshots and detect cyclic references.
+
 - [x] **Checked bit-fields.** [Packed fields](docs/layout.md#bit-fields) keep their declared types and reject writes that exceed their width. The tests include a right-hand side that updates another field in the same byte.
 - [ ] **Name collisions across scopes.** The compiler's global token array `width` prevented several unrelated locals from using the same name in the bit-field code. Distinguish genuine duplicate declarations from intentional shadowing and include both locations in any warning.
 

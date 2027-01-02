@@ -64,9 +64,13 @@ make test
 - [SIMD для скалярного произведения](docs/optimization.ru.md#скалярное-произведение) вычисляет параллельно четыре произведения `fp32` или два `fp64` и сохраняет порядок сложения. Запустите `make test-vector` для сравнения со скалярной реализацией и `./plekc run tools/vector-bench.plek` для замеров.
 - [Отчёт об оптимизациях](docs/optimization.ru.md#проверка-реализации) показывает исходное выражение, обоснование и байты машинного кода. Запустите `./plekc explain examples/divide-by-eight.plek --format=json`.
 - [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает модули `text`, `decimal`, `input`, `sort`, `vector`, `bfloat16`, `format` и `cstr` с эталонами.
-- [Контракты функций](docs/contracts.md), [операции с файлами и процессами](docs/bootstrap.md#linux-file-and-process-operations) и [тесты на самом C|](tests/README.md).
+- [Контракты функций](docs/contracts.md) проверяют `requires` и `ensures`. В [отчёте D2](docs/contracts.md#inspect-the-evaluated-comparison) видны условие, место вызова или возврата и значения операндов последнего сравнения.
+- [Статические проверки](docs/contracts.md#static-assertions) выполняются при компиляции. Пример проверки заголовка пакета можно запустить командой `./plekc run examples/static-assert.plek`.
+- [Операции с файлами и процессами](docs/bootstrap.md#linux-file-and-process-operations) и [тесты на самом C|](tests/README.md).
 
 Ряд возможностей старых версий ещё предстоит перенести. [Примеры для переноса](docs/proposals/) и [заметки о разработке](TODO.md) отделены от исполняемых примеров.
+
+С v0.21.0 слово `static_assert` зарезервировано. [Приведения типов](docs/integers.md#expressions-inside-conversions) допускают выражения вида `u8(255 - i)` при `i: i32`. Ошибки контрактов выводятся на выбранном уровне JSON.
 
 С v0.20.0 при копировании `lib/vector.plek` положите рядом `lib/bfloat16.plek`. Прежние сигнатуры векторных функций сохранены.
 
