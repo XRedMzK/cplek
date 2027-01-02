@@ -1,0 +1,17 @@
+#import from [standard] *
+#import from <st-memory> *
+
+record Flags repr(C) {
+    channel: u16 bits(4)
+    quality: u16 bits(5) at(8)
+    active: bool bits(1) at(15)
+}
+
+record Packet repr(C) { code: u8, flags: Flags }
+
+fn main() {
+    print(sizeof(Flags))
+    print(bitoffset(Flags, quality))
+    print(bitwidth(Flags, quality))
+    print(bitoffset(Packet, flags.active))
+}

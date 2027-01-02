@@ -3325,6 +3325,7 @@ var bad_alignment: i32 = -1
 var minimum_alignment: i32 = 0
 var explicit_field: i32[4096] = 0
 var record_extent: i32[4097] = 0
+var first_used: i32[4097] = 0
 
 fn natural_alignment(kind: i32) -> i32 {
     if kind > record_base { return record_alignment[kind - record_base] }
@@ -3366,6 +3367,10 @@ record BitSlot { shift: i32, width: i32 }
 var bit_slots: BitSlot[4096] = BitSlot { shift: 0, width: 0 }
 var partial: i32[4097] = 0
 var invalid_width: i32 = -1
+var invalid_position: i32 = -1
+var next_byte: i32 = 0
+var next_bit: i32 = 0
+var unit_width: i32 = 0
 var width_limit: i32 = 0
 var failed_slot: i32 = -1
 
@@ -3405,11 +3410,36 @@ fn place_bits(id: i32, f: i32) {
     if partial[id] != 0 { cursor -= 1 }
     let unit = cursor / size * size
     let shift = (cursor - unit) * 8 + partial[id]
-    if shift + nbits > bits {
-        unit += size
-        shift = 0
+    if field_modifier("at") {
+        pos += 2
+        let site = pos
+        if !digit(source[first[site]]) || float_token[site] { slot_problem(site, f, "expected a nonnegative bit offset") }
+        let requested_offset = literal(1, false).lo
+        expect(")")
+        if field_modifier("at") { slot_problem(pos, f, "duplicate bit offset") }
+        unit = requested_offset / bits * size
+        shift = requested_offset % bits
+        let earlier = requested_offset / 8 < cursor ||
+            (requested_offset / 8 == cursor && requested_offset % 8 < partial[id])
+        if earlier || shift + nbits > bits {
+            invalid_position = requested_offset
+            invalid_width = nbits
+            width_limit = max_width
+            next_byte = cursor
+            next_bit = partial[id]
+            unit_width = bits
+            if earlier { slot_problem(site, f, "bit offset overlaps an earlier field or padding") }
+            slot_problem(site, f, "bit-field crosses its aligned storage unit")
+        }
+    } else {
+        if shift + nbits > bits {
+            unit += size
+            shift = 0
+        }
     }
     if unit > storage_limit - size { slot_problem(t, f, "bit-field exceeds the 256 MiB storage limit") }
+    if f == field_start[id] { first_used[id] = unit + shift / 8 }
+
     field_offset[f] = unit
     bit_slots[f] = BitSlot { shift: shift, width: nbits }
     if size > record_alignment[id] { record_alignment[id] = size }
@@ -3465,6 +3495,14 @@ fn slot_evidence() {
         next_key("max_width")
         decimal(width_limit)
     }
+    if invalid_position >= 0 {
+        next_key("requested_bit_offset")
+        decimal(invalid_position)
+        next_key("first_free_bit")
+        if next_byte == storage_limit { message("2147483648") } else { decimal(next_byte * 8 + next_bit) }
+        next_key("unit_bits")
+        decimal(unit_width)
+    }
     if failed_slot >= 0 {
         slot_header(failed_slot)
         write_static_integer(fact, field_type[failed_slot])
@@ -3498,6 +3536,10 @@ fn place_field(id: i32, f: i32) {
         layout_error(pos - 1, "record exceeds the 256 MiB storage limit")
     }
     record_bytes[id] = field_offset[f] + size
+    if f == field_start[id] {
+        first_used[id] = field_offset[f]
+        if kind > record_base && c_layout[id] != 0 { first_used[id] += first_used[kind - record_base] }
+    }
     // Tail padding contributes no INTEGER or SSE return slot.
     record_extent[id] = record_bytes[id]
     if kind > record_base && c_layout[id] != 0 {
@@ -5367,6 +5409,12 @@ fn api_layout(id: i32) {
         decimal(field_offset[f])
         next_key("size")
         decimal(element_bytes(field_type[f]))
+        if bit_member(f) {
+            next_key("bit_offset")
+            decimal(field_offset[f] * 8 + bit_slots[f].shift)
+            next_key("bit_width")
+            decimal(bit_slots[f].width)
+        }
         if explicit_field[f] != 0 || field_type[f] > record_base {
             next_key("alignment")
             if explicit_field[f] != 0 { decimal(explicit_field[f]) } else {
@@ -6001,6 +6049,8 @@ fn memory_name(t: i32) -> i32 {
     if matches(t, "realloc") { return 29 }
     if matches(t, "alignof") { return 30 }
     if matches(t, "offsetof") { return 31 }
+    if matches(t, "bitoffset") { return 56 }
+    if matches(t, "bitwidth") { return 57 }
     if matches(t, "volatile_load") { return 40 }
     if matches(t, "volatile_store") { return 41 }
     if matches(t, "atomic_load") { return 42 }
@@ -6029,7 +6079,7 @@ fn layout_error(t: i32, reason: str) {
 }
 
 fn layout_query(kind: i32) -> bool {
-    return kind == 27 || kind == 30 || kind == 31
+    return kind == 27 || kind == 30 || kind == 31 || kind == 56 || kind == 57
 }
 
 // These queries have no effects. Propagate the value so the regular
@@ -6041,13 +6091,21 @@ fn layout_value(kind: i32) -> i32 {
     if kind == 30 && element > record_base {
         value = record_alignment[element - record_base]
     }
-    if kind == 31 {
-        if element <= record_base { layout_error(t, "offsetof expects a record type") }
+    if kind == 31 || kind == 56 || kind == 57 {
+        if element <= record_base { layout_error(t, "field layout requires a record type") }
         expect(",")
         let path = field_path(element)
-        if bit_member(path.member) { slot_problem(pos - 1, path.member, "a bit-field has no byte address") }
-        value = path.offset
+        let f = path.member
+        if kind == 31 {
+            if bit_member(f) { slot_problem(pos - 1, f, "use bitoffset for a bit-field") }
+            value = path.offset
+        } else {
+            if !bit_member(f) { slot_problem(pos - 1, f, "expected a bit-field") }
+            value = bit_slots[f].width
+            if kind == 56 { value = path.offset * 8 + bit_slots[f].shift }
+        }
     }
+
     expect(")")
     constant(value)
     fact = Bits { lo: value, hi: 0 }
@@ -9108,6 +9166,12 @@ fn abi_size(kind: i32, mode: i32) -> i32 {
     return align_up(element_bytes(kind), 8)
 }
 
+// An explicit position can leave the entire first eightbyte empty.
+// It occupies memory but has NO_CLASS in the System V register banks.
+fn abi_leading_pad(kind: i32) -> bool {
+    return kind > record_base && first_used[kind - record_base] >= 8
+}
+
 // A 16-byte record may consist of a single eightbyte plus tail
 // padding. Padding has NO_CLASS and consumes no register.
 fn abi_parts(kind: i32, mode: i32) -> i32 {
@@ -9138,6 +9202,10 @@ fn abi_classify(id: i32, shape: CallShape) -> AbiFrame {
             let g = gp
             let x = sse
             for part in 0..abi_parts(arg_types[a], arg_mode[a]) {
+                if part == 0 && arg_mode[a] == 0 && abi_leading_pad(arg_types[a]) {
+                    abi_place[a] = 0 // mark as register-passed, skip the low half
+                    continue
+                }
                 let location = g
                 if abi_sse(arg_types[a], arg_mode[a], part) {
                     location = x
@@ -9175,6 +9243,10 @@ fn abi_record_result(kind: i32, callback: bool) {
         ins("48c7470800000000") // clear the unused high eightbyte
     }
     for part in 0..abi_parts(kind, 0) {
+        if part == 0 && abi_leading_pad(kind) {
+            if !callback { ins("48c70700000000") }
+            continue
+        }
         if abi_sse(kind, 0, part) {
             if callback {
                 ins("f3410f7e") // movq xmmN, [r10 + offset]
@@ -9213,8 +9285,11 @@ fn foreign_argument(base: i32, a: i32) {
             word(span)
             ins("f3a4")
         } else {
-            ins("4989c2498b02") // r10 = snapshot, rax = first eightbyte
-            abi_register(location)
+            ins("4989c2") // r10 = snapshot
+            if !abi_leading_pad(kind) {
+                ins("498b02")
+                abi_register(location)
+            }
             if abi_parts(kind, 0) == 2 {
                 ins("498b4208")
                 abi_register(abi_second[a])
@@ -9292,7 +9367,7 @@ fn spill_offset(location: i32) -> i32 {
 
 fn callback_copy(a: i32) -> bool {
     if abi_place[a] < 0 || arg_mode[a] != 0 || arg_types[a] <= record_base { return false }
-    if natural_alignment(arg_types[a]) == 16 { return true }
+    if natural_alignment(arg_types[a]) == 16 || abi_leading_pad(arg_types[a]) { return true }
     return abi_size(arg_types[a], 0) == 16 &&
         spill_offset(abi_second[a]) != spill_offset(abi_place[a]) + 8
 }
@@ -9332,8 +9407,10 @@ fn callback_adapter(id: i32, foreign_call: i32) {
             } else {
                 ins("6a00")
             }
-            ins("ffb5")
-            word(spill_offset(abi_place[a]))
+            if abi_leading_pad(arg_types[a]) { ins("6a00") } else {
+                ins("ffb5")
+                word(spill_offset(abi_place[a]))
+            }
         }
     }
     if types[id] > record_base {
