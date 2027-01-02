@@ -14,7 +14,7 @@ fn main() {
 }
 ```
 
-This dot product is `1.75`. The [bfloat16 module](../lib/bfloat16.plek) defines a two-byte record with one sign bit, eight exponent bits and seven fraction bits. It has the same exponent bias as `fp32`. The [bit-field layout](layout.md#bit-fields) is visible in `./plekc api lib/bfloat16.plek --format=json`. All conversions are ordinary C Plek code. The module needs no special processor support.
+This dot product is `1.75`. The [bfloat16 module](../lib/bfloat16.plek) defines a two-byte record with one sign bit, eight exponent bits and seven fraction bits. It has the same exponent bias as `fp32`. The [bit-field layout](layout.md#bit-fields) is visible in `./plekc api lib/bfloat16.plek --format=json`. The module checks these positions with [static assertions](contracts.md#static-assertions) when imported. All conversions are ordinary C Plek code. The module needs no special processor support.
 
 ## Conversion rules
 

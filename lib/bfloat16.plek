@@ -9,6 +9,11 @@ record BFloat16 repr(C) {
     negative: bool bits(1)
 }
 
+static_assert(sizeof(BFloat16) == 2 && alignof(BFloat16) == 2, "two-byte weight")
+static_assert(bitoffset(BFloat16, fraction) == 0 && bitwidth(BFloat16, fraction) == 7)
+static_assert(bitoffset(BFloat16, exponent) == 7 && bitwidth(BFloat16, exponent) == 8)
+static_assert(bitoffset(BFloat16, negative) == 15 && bitwidth(BFloat16, negative) == 1)
+
 fn bf16_bits(value: BFloat16) -> u16
     ensures result == pack_bits(value)
 {

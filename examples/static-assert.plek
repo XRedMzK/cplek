@@ -1,0 +1,18 @@
+#import from [standard] *
+#import from <st-memory> *
+
+record Header repr(C) {
+    kind: u8 bits(3)
+    ready: bool bits(1)
+    count: u16
+}
+
+static_assert(sizeof(Header) == 4, "packet header size changed")
+static_assert(bitoffset(Header, ready) == 3)
+static_assert(offsetof(Header, count) == 2)
+
+fn main() {
+    let packet: u8[16] = 0
+    static_assert(len(packet) % sizeof(Header) == 0, "partial header")
+    print(len(packet) / sizeof(Header))
+}

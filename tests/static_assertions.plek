@@ -1,0 +1,176 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from <st-system> *
+#import from [support] *
+#import from [diagnostics] *
+#import from [json] *
+#import from [schema] *
+#import from [rejections] *
+
+private enum Code { Bad = -1, Good = 7 }
+private var const base_count: i32 = 8
+private var const enabled: bool = true
+private var const state: Code = Code.Good
+
+static_assert(enabled && state == Code(7))
+static_assert(Code.Bad != Code.Good && i32(Code.Bad) == -1)
+static_assert((base_count * 2 + 3) / 4 == 4 && base_count % 3 == 2)
+static_assert(!false && (true || false) && !(!enabled))
+static_assert((~u8(1) & 7) == 6 && (i8(-128) >> 3) == -16)
+static_assert(u64(1) << 63 == 0x8000000000000000)
+static_assert(i64(-9223372036854775808) < -1)
+static_assert(u64(18446744073709551615) >= 0)
+static_assert(u8(255 - base_count) == 247 && i8(-127) < i8(0))
+
+private fn compile_case(output: str, d2: bool) {
+    if d2 { detailed_flags() } else { argument("./plekc") }
+    argument("build")
+    argument("compile.plek")
+    argument("-o")
+    argument(output)
+    run("empty", 0)
+    expect_file("err", "")
+    elf(output)
+}
+
+private fn no_code() {
+    begin("file and block assertions leave the executable unchanged")
+    let data: u8[16] = 0
+    let const n = 2 * base_count
+    static_assert(len(data) == n)
+    static_assert(sizeof(Code) == 4)
+    for i in 0..2 {
+        // Keep all executable lines and source positions identical.
+        save("compile.plek", "#import from [standard] *\n\nfn main(){\n\nprint(42)}")
+        compile_case("plain", i == 1)
+        save("compile.plek", "#import from [standard] *\nstatic_assert(u64(1)<<63 == 0x8000000000000000, \"no printer\")\nfn main(){\nstatic_assert(u32(32)/8 == 4)\nprint(42)}")
+        compile_case("checked", i == 1)
+        check(same_file("plain", "checked"), "same bytes including the printer table")
+        argument("./checked")
+        run("empty", 0)
+        expect_file("out", "42\n")
+        expect_file("err", "")
+    }
+    detailed_flags()
+    argument("explain")
+    argument("compile.plek")
+    run("empty", 0)
+    read_report("out")
+    check(count[field(report, "optimizations")] == 0, "no code offsets for compile-time expressions")
+    argument("./plekc")
+    argument("run")
+    argument("examples/static-assert.plek")
+    run("empty", 0)
+    expect_file("out", "4\n")
+    expect_file("err", "")
+}
+
+private fn layouts() {
+    begin("calculate storage boundaries independently for all u64 field widths")
+    let fd = writer("layouts.plek")
+    write_text(fd, "#import from [standard] *\n#import from <st-memory> *\n")
+    for n in 1..65 {
+        write_text(fd, "record R")
+        write_u32(fd, u32(n))
+        write_text(fd, " repr(C) { x:u64 bits(")
+        write_u32(fd, u32(n))
+        write_text(fd, "), y:u64 bits(9) }\nstatic_assert(bitwidth(R")
+        write_u32(fd, u32(n))
+        write_text(fd, ",x) == ")
+        write_u32(fd, u32(n))
+        write_text(fd, " && bitoffset(R")
+        write_u32(fd, u32(n))
+        write_text(fd, ", y) == ")
+        if n <= 55 { write_u32(fd, u32(n)) } else { write_text(fd, "64") }
+        write_text(fd, " && sizeof(R")
+        write_u32(fd, u32(n))
+        write_text(fd, ") == ")
+        if n <= 55 { write_text(fd, "8") } else { write_text(fd, "16") }
+        write_text(fd, ")\n")
+    }
+    write_text(fd, "fn main(){}\n")
+    close_file(fd)
+    detailed_flags()
+    argument("check")
+    argument("layouts.plek")
+    run("empty", 0)
+    expect_file("out", "{\"ok\":true}\n")
+    expect_file("err", "")
+}
+
+private fn invalid_layout(level: str, detail: i32) {
+    json_flags(level)
+    argument("check")
+    argument("uses.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report(level)
+    expect("code", "E0403")
+    expect("error", "STATIC_ASSERTION_FAILED")
+    expect("file", "wire.plek")
+    position(report, "4", "1")
+    expect("end_line", "5")
+    if detail > 0 {
+        expect("assertion", "sizeof(Wire) ==\n    8")
+        expect("note", "size λ \"wire\"")
+        missing("assertion")
+    }
+    if detail == 2 {
+        let c = field(report, "last_comparison")
+        position(c, "4", "28")
+        expect_field(c, "type", "i32")
+        expect_field(c, "matched", "false")
+        let pair = head[field(c, "operands")]
+        check(scalar_is(pair, "4") && scalar_is(link[pair], "8"), "actual and required byte counts")
+        mutate(level_rule(level), field(c, "operands"), synthetic(1, "4"), false)
+    }
+}
+
+private fn rejected() {
+    begin("source ranges, notes, API errors and output preservation")
+    save("wire.plek", "#import from [standard] *\n#import from <st-memory> *\nrecord Wire repr(C) { n:i32 }\nstatic_assert(sizeof(Wire) ==\n    8, \"size λ \\\"wire\\\"\")\n")
+    save("uses.plek", "#import from \"wire.plek\" *\nfn main(){}")
+    invalid_layout("D0", 0)
+    invalid_layout("D1", 1)
+    invalid_layout("D2", 2)
+    argument("./plekc")
+    argument("api")
+    argument("wire.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    load("err")
+    contains("E0403")
+    contains("size λ \"wire\"")
+    save("kept", "previous")
+    detailed_flags()
+    argument("build")
+    argument("uses.plek")
+    argument("-o")
+    argument("kept")
+    run("empty", 1)
+    expect_file("kept", "previous")
+    check_report("D2")
+    expect("code", "E0403")
+
+    begin("pure expressions, checked operators and static errors inside unused code")
+    must_reject("#import from [standard] *\nfn f(n:i32){static_assert(n>0)}\nfn main(){}", "E0148")
+    must_reject("#import from [standard] *\nfn main(){let x=2\nstatic_assert(x==2)}", "E0148")
+    must_reject("#import from [standard] *\nfn main(){static_assert(true || read_byte()==1)}", "E0148")
+    must_reject("#import from [standard] *\nfn f(a:view i32){static_assert(len(a)>0)}\nfn main(){}", "E0148")
+    must_reject("#import from [standard] *\nfn main(){static_assert(1.0<2.0)}", "E0148")
+    must_reject("#import from [standard] *\nfn main(){if false {static_assert(false)}}", "E0403")
+    must_reject("#import from [standard] *\nstatic_assert(1)\nfn main(){}", "E0102")
+    must_reject("#import from [standard] *\nstatic_assert(i32(1)==u8(1))\nfn main(){}", "E0102")
+    must_reject("#import from [standard] *\nstatic_assert(i8(127)+1 == 0)\nfn main(){}", "E0201")
+    must_reject("#import from [standard] *\nstatic_assert(false && 1/0 == 0)\nfn main(){}", "E0202")
+    must_reject("#import from [standard] *\nstatic_assert(u64(1)<<64 == 1)\nfn main(){}", "E0213")
+    must_reject("#import from [standard] *\nstatic_assert(true,1)\nfn main(){}", "E0010")
+    must_reject("#import from [standard] *\nstatic_assert()\nfn main(){}", "E0010")
+    must_reject("#import from [standard] *\nstatic_assert(true\nfn main(){}", "E0010")
+}
+
+fn static_assertion_tests() {
+    no_code()
+    layouts()
+    rejected()
+}

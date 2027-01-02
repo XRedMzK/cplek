@@ -29,6 +29,8 @@ The [nested record tests](nested.plek) exercise deep projections, checked size l
 
 The [foreign call tests](ffi.plek) require glibc and `/lib64/ld-linux-x86-64.so.2` on the test host. The runner writes its own independent test library in the private directory and passes the search path only to that child. It checks all six integer and eight floating-point argument registers, bank rollback, mixed and nested records, callback rounding, stack slots, alignment, narrow returns, by-value record spills and hidden result pointers. It also checks callbacks with deliberately changed register values, nested calls, depth limits, cross-module diagnostics and a real `qsort` call. The small-stack suite verifies that callback frames share the original budget. Bootstrap and ordinary programs keep the two-segment static ELF check.
 
+The [static assertion tests](static_assertions.plek) compare executable bytes in ordinary and D2 builds. They generate 64 independent layout checks and verify failed assertions inside imports, dead branches and unused functions. A rejected build must preserve an existing output file.
+
 The [conversion tests](conversions.plek) check both operand orders, casts after integer and floating-point operations, effects in calls and indices, shift counts and D2 errors at the operation or the conversion.
 
 The [contract tests](contract_reports.plek) check the failing clause and active call or return through the public JSON flags. They cover separate files, indirect calls, recursion, a reused foreign callback, aligned locals, multiple returns and errors inside the predicate.

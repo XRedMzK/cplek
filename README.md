@@ -76,7 +76,8 @@ A [fixed array](docs/reviewable-code.md#initializing-arrays) takes one value to 
 - [Native sorting](docs/sort.md) provides eight algorithms over `mut view i32`, custom order and stable key sorting. Try `printf '8\n-3\n2\n' | ./plekc run tools/number-sort.plek`.
 - [Checked input](docs/input.md) parses byte slices, strings and UTF-8 lines with `i32 or ParseError`. Try `printf '1\nbad\n42\n' | ./plekc run examples/checked-input.plek` to see recovery.
 - [Text and decimal input](docs/text.md) use caller-owned buffers and return a status with each result. Try `printf '42\n' | ./plekc run examples/input.plek`.
-- [Contracts](docs/contracts.md) check `requires` at entry and `ensures` on return. [Diagnostics](docs/diagnostics/README.md) have stable codes and source ranges.
+- [Contracts](docs/contracts.md) check `requires` at entry and `ensures` on return. [D2 reports](docs/contracts.md#inspect-the-evaluated-comparison) show the failing clause, active call or return, and observed comparison operands.
+- [Static assertions](docs/contracts.md#static-assertions) check constant properties during compilation. Run `./plekc run examples/static-assert.plek` for a packet layout check.
 - [Arena-backed text](packages/text/) and [bounded collections](packages/collections/) are native source modules. Run their demos and contract tests with `make test-packages`.
 - [UTF-8 buffers for foreign calls](docs/ffi.md#nul-terminated-utf-8) reject interior NUL and short output before writing. Run `./plekc run examples/cstr.plek` on glibc or `make test-cstr` for the native checks.
 - [Checked formatting](docs/format.md) validates a pattern and all arguments before writing Unicode scalars to a caller buffer. Run `./plekc run examples/format.plek` or `make test-format`.
@@ -88,6 +89,8 @@ A [fixed array](docs/reviewable-code.md#initializing-arrays) takes one value to 
 - The [Linux system module](docs/bootstrap.md#linux-file-and-process-operations) provides file and process operations. [Tests](tests/README.md) run in C Plek.
 
 ## Migration
+
+Starting with v0.21.0, `static_assert` is reserved. [Numeric conversions](docs/integers.md#expressions-inside-conversions) now accept literal-first arithmetic such as `u8(255 - i)` with `i: i32`. Contract failures honor the selected JSON level.
 
 Starting with v0.20.0, keep `lib/bfloat16.plek` beside `lib/vector.plek` when copying the library. Existing vector signatures are unchanged.
 
