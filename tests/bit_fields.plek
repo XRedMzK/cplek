@@ -218,10 +218,135 @@ private fn widths() {
     }
 }
 
+private record Positioned repr(C) {
+    id: u8
+    code: u16 bits(4)
+    gap: u32 bits(7) at(18)
+    mode: u16 bits(8)
+    flag: bool bits(1)
+    tail: u8
+}
+private record Envelope repr(C) { x: u8, data: Positioned }
+private record LastBit repr(C) { flag: bool bits(1) at(2147483647) }
+
+private fn offset_contract(s: Positioned) -> u8
+    requires bitoffset(Positioned, gap) == 18
+    ensures bitwidth(Positioned, flag) == 1 && result == s.tail
+{
+    return s.tail
+}
+
+private fn positions() {
+    begin("explicit gaps, nested offsets, layout constants and storage ceiling")
+    check(bitoffset(Positioned, code) == 8 && bitwidth(Positioned, code) == 4, "share prefix storage")
+    check(bitoffset(Positioned, gap) == 18 && bitwidth(Positioned, gap) == 7, "explicit gap")
+    check(bitoffset(Positioned, mode) == 32 && bitoffset(Positioned, flag) == 40, "skip short unit")
+    check(offsetof(Positioned, tail) == 6 && sizeof(Positioned) == 8, "trailing byte and alignment")
+    check(bitoffset(Envelope, data.gap) == 50 && bitwidth(Envelope, data.mode) == 8, "nested field path")
+    check(bitoffset(LastBit, flag) == 2147483647 && sizeof(LastBit) == 268435456, "largest bit offset")
+    let s = Positioned { tail: 99, flag: false, code: 14, gap: 120, mode: 255, id: 21 }
+    check(offset_contract(s) == 99 && s.code == 14 && s.gap == 120 && s.mode == 255, "layout predicates")
+    s.gap = 97
+    check(s.id == 21 && s.gap == 97 && !s.flag && s.mode == 255, "explicit gap write")
+    must_reject("record H{b:u8 bits(3) at(-1)} fn main(){}", "E0146")
+    must_reject("record H{b:u8 bits(3) at(0) at(1)} fn main(){}", "E0146")
+    must_reject("record H{b:u8 bits(1) at(2147483647),x:u8 bits(1)} fn main(){}", "E0146")
+    must_reject("#import from <st-memory> *\nrecord H{a:u8} fn main(){let x=bitwidth(H,a)}", "E0146")
+    must_reject("#import from <st-memory> *\nrecord H{a:u8} fn main(){let x=bitoffset(H,a)}", "E0146")
+    must_reject("#import from <st-memory> *\nrecord H{a:u8 bits(2)} fn main(){let x=1/bitoffset(H,a)}", "E0202")
+    must_reject("record H{a:u8 bits(2)} fn main(){let x=bitwidth(H,a)}", "E0032")
+    failure("record H{a:u16 bits(9), b:u16 bits(3) at(8)} fn main(){}", "E0146")
+    expect("requested_bit_offset", "8")
+    expect("first_free_bit", "9")
+    expect("unit_bits", "16")
+    failure("record H{a:u16 bits(9) at(8)} fn main(){}", "E0146")
+    expect("requested_bit_offset", "8")
+    expect("first_free_bit", "0")
+    expect("unit_bits", "16")
+    failure("record H{a:u8, b:u8 bits(1) at(2)} fn main(){}", "E0146")
+    expect("first_free_bit", "32")
+    failure("record H repr(C){a:u8, b:u8 bits(1) at(2)} fn main(){}", "E0146")
+    expect("first_free_bit", "8")
+    failure("record H{a:u8 bits(2) at(6)} fn main(){let h=H{a:4}}", "E0217")
+    expect("bit_offset", "6")
+    detailed_flags()
+    argument("run")
+    argument("examples/bit-layout.plek")
+    run("empty", 0)
+    expect_file("out", "2\n8\n5\n31\n")
+    expect_file("err", "")
+    detailed_flags()
+    argument("api")
+    argument("examples/bit-layout.plek")
+    run("empty", 0)
+    read_report("out")
+    let flags = head[field(report, "exports")]
+    expect_field(flags, "signature", "record Flags repr(C) { channel: u16 bits(4), quality: u16 bits(5) at(8), active: bool bits(1) at(15) }")
+    let layout = field(flags, "layout")
+    expect_field(layout, "size", "2")
+    let item = link[head[field(layout, "fields")]]
+    expect_field(item, "offset", "0")
+    expect_field(item, "size", "2")
+    expect_field(item, "bit_offset", "8")
+    expect_field(item, "bit_width", "5")
+    expect_field(link[item], "offset", "1")
+    expect_field(link[item], "bit_offset", "15")
+    check(field(head[field(field(link[flags], "layout"), "fields")], "bit_offset") == 0, "ordinary field unchanged")
+}
+
+private fn layout_grid() {
+    begin("512 placements against an independent bit-by-bit search")
+    let fd = writer("positions.plek")
+    let answer = writer("positions.expected")
+    write_text(fd, "#import from [standard] *\n#import from <st-memory> *\n")
+    let units: i32[4] = {8,16,32,64}
+    let id = 0
+    for i in 0..4 {
+        let unit = units[i]
+        for j in 0..2 {
+            let width = 1
+            if j == 1 { width = unit / 2 + 1 }
+            for n in 1..65 {
+                let start = n
+                while start / unit != (start + width - 1) / unit { start += 1 }
+                write_u32(answer, u32(start))
+                write_to(answer, 10)
+                write_text(fd, "record R")
+                write_u32(fd, u32(id))
+                write_text(fd, " repr(C){p:u64 bits(")
+                write_u32(fd, u32(n))
+                write_text(fd, "),v:u")
+                write_u32(fd, u32(unit))
+                write_text(fd, " bits(")
+                write_u32(fd, u32(width))
+                write_text(fd, ")}\n")
+                id += 1
+            }
+        }
+    }
+    write_text(fd, "fn main(){\n")
+    for n in 0..id {
+        write_text(fd, "print(bitoffset(R")
+        write_u32(fd, u32(n))
+        write_text(fd, ",v))\n")
+    }
+    write_text(fd, "}\n")
+    close_file(fd)
+    close_file(answer)
+    detailed_flags()
+    argument("run")
+    argument("positions.plek")
+    run("empty", 0)
+    expect_file("err", "")
+    check(same_file("positions.expected", "out"), "all aligned bit offsets")
+}
+
 fn bit_field_tests() {
     values()
     rejected()
     widths()
+    positions()
+    layout_grid()
     begin("bit-field example")
     for mode in 0..2 {
         if mode == 0 { argument("./plekc") } else { detailed_flags() }

@@ -119,6 +119,34 @@ private fn check_image() {
     contains("bzero\0")
 }
 
+private fn bit_field_abi() {
+    begin("System V bit-field bytes, register classes, padding, spills and callbacks")
+    start_probe()
+    verify("81ff01bf0203") // prefix, five low bits and signed three high bits, adjacent ordinary bytes
+    machine("b809430504c3")
+    run_probe("#import from [standard] *\nrecord S repr(C){prefix:u8, low:u32 bits(5), sign:i16 bits(3), n:u8, tail:u8}\nextern \"libplekprobe.so\" fn probe(s:S)->S\nfn main(){let s=S{tail:3,n:2,sign:-3,prefix:1,low:31}\nunsafe{let r=probe(s)\nprint(r.prefix)\nprint(r.low)\nprint(r.sign)\nprint(r.n)\nprint(r.tail)}}", "9\n3\n2\n5\n4\n")
+    start_probe()
+    verify("81ff42001380") // code at byte 0, natural padding, nested flags at bytes 2 and 3
+    machine("89f8c3")
+    run_probe("#import from [standard] *\nrecord Flags repr(C){code:u16 bits(5), ready:bool bits(1) at(15)}\nrecord S repr(C){x:u8, flags:Flags}\nextern \"libplekprobe.so\" fn probe(s:S)->S\nfn main(){let s=S{x:66,flags:Flags{ready:true,code:19}}\nunsafe{let r=probe(s)\nprint(r.flags.code)\nprint(r.flags.ready)}}", "19\ntrue\n")
+    start_probe()
+    verify("81ffa0020000") // first eightbyte has no members
+    verify("83fe09")       // next scalar still receives esi
+    machine("b8b0020000c3")
+    run_probe("#import from [standard] *\nrecord S repr(C){a:u64 bits(6) at(68)}\nextern \"libplekprobe.so\" fn probe(s:S,n:i32)->S\nfn main(){let s=S{a:42}\nunsafe{print(probe(s,9).a)}}", "43\n")
+    start_probe()
+    machine("4989fbbfa0020000be0100000041ffe3") // tail-call callback with packed 42 and increment 1
+    run_probe("#import from [standard] *\nrecord S repr(C){a:u64 bits(6) at(68)}\nextern \"libplekprobe.so\" fn probe(cb:fn(S,u64)->S)->S\nfn step(s:S,n:u64)->S{s.a+=n\nreturn s}\nfn main(){unsafe{print(probe(&step).a)}}", "43\n")
+    start_probe()
+    verify("83ff2a")
+    machine("89f8c3") // preserve xmm0, return gp part in eax
+    run_probe("#import from [standard] *\nrecord S repr(C){x:fp64,a:u32 bits(6)}\nextern \"libplekprobe.so\" fn probe(s:S)->S\nfn main(){let s=S{x:1.75,a:42}\nunsafe{let r=probe(s)\nprint(r.x)\nprint(r.a)}}", "1.75\n42\n")
+    start_probe()
+    verify("807c2408e5") // byte at rsp + 8, after all six GP argument registers
+    machine("b87f000000c3")
+    run_probe("#import from [standard] *\nrecord S repr(C){a:u8 bits(3),b:i8 bits(4),c:bool bits(1)}\nextern \"libplekprobe.so\" fn probe(a:i32,b:i32,c:i32,d:i32,e:i32,f:i32,s:S)->S\nfn main(){let s=S{a:5,b:-4,c:true}\nunsafe{let r=probe(1,2,3,4,5,6,s)\nprint(r.a)\nprint(r.b)\nprint(r.c)}}", "7\n-1\nfalse\n")
+}
+
 private fn record_abi() {
     begin("System V record results from libc")
     detailed_flags()
@@ -472,6 +500,7 @@ fn ffi_tests() {
     float_abi()
     callback_abi()
     record_abi()
+    bit_field_abi()
     begin("native ELF imports with a separate read-only relocation area")
     argument("./plekc")
     child("examples/ffi.plek", "foreign", true, 0)

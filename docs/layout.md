@@ -71,6 +71,33 @@ The [C23 draft, section 6.7.2.1](https://www.open-std.org/jtc1/sc22/wg14/www/doc
 
 See the [native bit-field tests](../tests/bit_fields.plek) for all 256 one-byte headers, widths 1 through 64, nested arrays, contracts and storage after heap growth.
 
+### Choosing a bit offset
+
+Use `bits(width) at(offset)` to leave a gap or to match a documented layout. The offset is a zero-based bit index from the start of this record. Both numbers are literals. Each subsequent field starts at or after the previous field's end. The compiler rejects overlaps, a move backwards and a field that would cross the aligned unit of its type. Omitting `at` lets the compiler advance to the next unit when necessary.
+
+```c
+record Flags repr(C) {
+    channel: u16 bits(4)
+    quality: u16 bits(5) at(8)
+    active: bool bits(1) at(15)
+}
+
+record Packet repr(C) { code: u8, flags: Flags }
+```
+
+Import `<st-memory>` for `bitoffset` and `bitwidth`. Both are compile-time `i32` values and can appear in contracts. Only bit-fields accept these queries. For ordinary members use `offsetof` in bytes. Try `./plekc run examples/bit-layout.plek`.
+
+| Query | Result | Meaning |
+| --- | ---: | --- |
+| `sizeof(Flags)` | 2 | Bytes per element |
+| `bitoffset(Flags, quality)` | 8 | First bit of the second byte |
+| `bitwidth(Flags, quality)` | 5 | Five bits hold values from 0 to 31 |
+| `bitoffset(Packet, flags.active)` | 31 | The nested record starts at byte 2 |
+
+Run `./plekc api examples/bit-layout.plek --format=json`. The layout lists `bit_offset` relative to the immediate record and `bit_width` for each packed member. `offset` and `size` describe its aligned storage unit in bytes. Two members may share that unit. An explicit offset does not change the alignment rule for the entire record.
+
+Match the external layout before passing a `repr(C)` value across the ABI. A gap represents unused bits. The [native ABI probes](../tests/ffi.plek) check register and stack values without generating C source, including a leading eight-byte gap, nested fields and callbacks. An entire eightbyte of padding consumes no argument or result register.
+
 ## Nested records
 
 Like a [C structure member](https://en.cppreference.com/w/c/language/struct.html), a nested record occupies its full size including its own tail padding. Its alignment can be smaller than its size. For example, a `repr(C)` record containing three `u8` channels needs three bytes and aligns to one. In a `repr(C)` parent it can immediately follow a one-byte field. In a native parent the minimum slot size and alignment are four. Native records can also contain tagged unions.

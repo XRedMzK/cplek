@@ -113,6 +113,6 @@ E0145 (`ARRAY_LENGTH_MISMATCH`) identifies an incomplete or oversized [initializ
 
 ## Bit-fields
 
-E0146 (`INVALID_BIT_FIELD`) reports an invalid [bit-field declaration or address](../layout.md#bit-fields). D2 includes `requested_width`, `min_width` and `max_width` for a literal outside the allowed width range.
+E0146 (`INVALID_BIT_FIELD`) reports an invalid [bit-field declaration or address](../layout.md#bit-fields). D2 includes `requested_width`, `min_width` and `max_width` for a literal outside the allowed width range. A rejected explicit position includes `requested_bit_offset`, `first_free_bit` and `unit_bits` so the caller can distinguish overlap from a field crossing its aligned unit.
 
 E0217 (`BIT_FIELD_RANGE`) identifies a value that fits the declared type but cannot fit the stored bit width. Known failures are rejected while compiling. Other writes are checked at runtime. D2 gives the field and its declaration, the declared `target` type, `bit_offset` within its immediate record, `bit_width`, `min`, `max`, `value` and `write_blocked: true`. For `delta: i8 bits(4)`, assigning −9 reports limits −8 and 7. A value that already overflows the declared integer type still reports E0201.
