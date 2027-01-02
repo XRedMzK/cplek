@@ -1,0 +1,51 @@
+#import from [standard] *
+#import from <st-memory> *
+#import from "../lib/bfloat16.plek" *
+#import from "../lib/vector.plek" *
+
+// The first matrix and the second matrix share one row-major buffer.
+var const WEIGHT_BYTES: i32 = WEIGHTS * sizeof(BFloat16)
+private var const WEIGHTS: i32 = FIRST + HIDDEN * OUTPUTS
+private var const FIRST: i32 = INPUTS * HIDDEN
+private var const INPUTS: i32 = 3
+private var const HIDDEN: i32 = 4
+private var const OUTPUTS: i32 = 2
+private var const BOUNDARY: i32 = 1 << 6
+
+static_assert(WEIGHT_BYTES <= 64, "weight buffer exceeds its byte budget")
+
+private fn layer(x: view fp32, weights: view BFloat16, bias: view fp32, out: mut view fp32) {
+    switch dense_relu_bf16(x, weights, bias, mut out) {
+        case Ok(rows) { if rows != len(out) { exit_process(1) } }
+        case Err(reason) {
+            print(reason.part)
+            print(reason.required)
+            print(reason.available)
+            exit_process(1)
+        }
+    }
+}
+
+fn main() {
+    let source: fp32[WEIGHTS] = {
+        1, 0.5, 0,
+        0, -1, 1,
+        -1, 0, 1,
+        0, 0, 1,
+        1, -0.5, 1, 0.5,
+        0, 0.5, -1, 1,
+    }
+    let weights: BFloat16[len(source)] align(BOUNDARY) = bf16_from_bits(0)
+    bf16_encode(source, mut weights)
+    if !is_aligned(&weights, BOUNDARY) { exit_process(1) }
+
+    let input: fp32[INPUTS] = {3, -2, 1}
+    let bias: fp32[HIDDEN + OUTPUTS] = 0
+    let hidden: fp32[HIDDEN] = 0
+    let scores: fp32[OUTPUTS] = 0
+    layer(input, weights[0..FIRST], bias[0..HIDDEN], mut hidden)
+    layer(hidden, weights[FIRST..WEIGHTS], bias[HIDDEN..len(bias)], mut scores)
+
+    print(WEIGHT_BYTES)
+    for i in 0..len(scores) { print(scores[i]) }
+}

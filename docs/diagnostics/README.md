@@ -27,7 +27,7 @@ Use a JSON reader that preserves integer digits. The [64-bit checks](../integers
 
 ## Compile-time assertions
 
-An invalid evaluated length, alignment, width, offset or duplicate explicit enum code can include `constant_expression` at D2. It contains the formula, its value, its source range and direct references with declaration positions. Negative requests retain their sign.
+An invalid evaluated length, alignment, width, offset or duplicate explicit enum code can include `constant_expression` at D2. It contains the formula, its value, its source range and references with declaration positions. The compiler visits dependent integer and boolean globals once each, including their original `initializer` text. Negative requests retain their sign.
 
 E0150 reports a cycle among named constants or a dependency on an unfinished size. D2 includes a `cycle` array of names and declaration ranges, repeating the first declaration at the end. The primary range points to the reference that closes the cycle.
 
@@ -121,7 +121,7 @@ Unsupported trailing types in a [variadic import](../ffi.md#variadic-imports) re
 
 ## Array initializers
 
-E0145 (`ARRAY_LENGTH_MISMATCH`) identifies an incomplete or oversized [initializer list](../reviewable-code.md#initializing-arrays). The primary location is the closing brace for a short list and the first excess element for a long one. D2 gives the declaration in `array`, the zero-based `element_index` and both `expected_elements` and `received_elements`. An element with the wrong type or a constant overflow keeps its own diagnostic code and includes this list context at D2.
+E0145 (`ARRAY_LENGTH_MISMATCH`) identifies an incomplete or oversized [initializer list](../reviewable-code.md#initializing-arrays). The primary location is the closing brace for a short list and the first excess element for a long one. D2 gives the declaration in `array`, the zero-based `element_index` and both `expected_elements` and `received_elements`. The required `constant_expression` identifies the source of the length. In the [network example](../../examples/model.plek), changing `HIDDEN` from 4 to 5 shows how `WEIGHTS` became 25, while the list still has 20 entries. An element with the wrong type or a constant overflow keeps its own diagnostic code and includes this list context at D2.
 
 ## Bit-fields
 

@@ -92,26 +92,26 @@ These examples are C# design references. C Plek syntax is open.
 
 Track the capabilities available to C Plek programs. The baseline is the [v0.6.0 native compiler](https://github.com/XRedMzK/cplek/blob/v0.6.0/docs/bootstrap.md). Keep the compiler, runtime and tests native to C Plek. C interoperability must remain optional for programs and independent of the bootstrap.
 
-| C capability | C Plek in v0.6.0 | Priority | Work to verify |
-| --- | --- | --- | --- |
-| Pointers | Missing | Critical | Specify typed pointers, mutability, nullability, lifetimes and valid access. Test bounds and escaping references. |
-| `malloc` / `free` | Missing | Critical | Provide native allocation and release with explicit ownership. Test allocation failure, size overflow, alignment, double release and use after release. |
-| `struct` | Partial via [`record`](docs/reviewable-code.md#records) | High | Support nested records, arguments and returns by value. Specify field layout and copying. |
-| `union` | Missing | High | Define shared storage, active members, access rules and layout. |
-| `enum` | Missing | High | Define named variants, discriminants, conversions and exhaustive handling. |
-| Function pointers | Missing | High | Type-check indirect calls and callbacks against their signatures. |
-| Variadic functions | Missing | Medium | Define argument types, counts and calling conventions. |
-| Bitfields | Missing | Medium | Specify bit order, width, layout and checked writes. |
-| `goto` | Missing | Low | Define label scope and reject jumps that bypass initialization or cleanup. |
-| `switch` / `case` | Missing | Medium | Check duplicate cases, defaults, exhaustiveness and fallthrough. |
-| `do` / `while` | Missing | Low | Test the mandatory first iteration, `break` and `continue`. |
-| Macros | Missing | High | Specify expansion, name capture and diagnostics that retain the invocation site. |
-| `volatile` | Missing | High | Specify observable accesses and test the emitted loads and stores. |
-| Atomics | Missing | High | Define memory ordering and test load, store and read-modify-write operations. |
-| SIMD | Missing | High | Specify lane types and compare results and errors against scalar operations. |
-| Inline assembly | Missing | High | Require explicit operands, clobbers and memory effects. Inspect generated instructions. |
-| Alignment control | Missing | High | Specify alignment for storage and fields. Test layout, padding and invalid requests. |
-| C ABI / FFI | Missing | Critical | Start with Linux x86-64 System V. Verify arguments, returns, layouts, callbacks and ownership across the boundary. Keep foreign libraries out of the compiler build. |
+| C capability | C Plek in v0.6.0 | Priority | Work to verify | Native status and evidence in v0.22.0 |
+| --- | --- | --- | --- | --- |
+| Pointers | Missing | Critical | Specify typed pointers, mutability, nullability, lifetimes and valid access. Test bounds and escaping references. | Scoped [checked addresses](tests/memory.plek). Open work covers pointer differences, offsets and transfer of ownership. |
+| `malloc` / `free` | Missing | Critical | Provide native allocation and release with explicit ownership. Test allocation failure, size overflow, alignment, double release and use after release. | [Allocation, resize and release](tests/memory.plek) with [low-memory tests](tests/small-heap.plek). Typed element counts remain open. |
+| `struct` | Partial via [`record`](docs/reviewable-code.md#records) | High | Support nested records, arguments and returns by value. Specify field layout and copying. | [Nested records](tests/nested.plek) with [native and System V layouts](tests/layout_tests.plek). |
+| `union` | Missing | High | Define shared storage, active members, access rules and layout. | [Tagged alternatives](tests/unions.plek). Untagged C storage is still open. |
+| `enum` | Missing | High | Define named variants, discriminants, conversions and exhaustive handling. | [Nominal enums](tests/enums.plek) and [computed codes](tests/constants.plek). Recoverable integer conversion remains open. |
+| Function pointers | Missing | High | Type-check indirect calls and callbacks against their signatures. | [Native indirect calls](tests/functions.plek) and [synchronous callbacks](tests/ffi.plek). |
+| Variadic functions | Missing | Medium | Define argument types, counts and calling conventions. | [Typed packs and foreign varargs](tests/variadic.plek). |
+| Bitfields | Missing | Medium | Specify bit order, width, layout and checked writes. | [Packed fields and explicit positions](tests/bit_fields.plek). |
+| `goto` | Missing | Low | Define label scope and reject jumps that bypass initialization or cleanup. | Open. Define control flow across scopes with owned resources. |
+| `switch` / `case` | Missing | Medium | Check duplicate cases, defaults, exhaustiveness and fallthrough. | [Exhaustive selection](tests/selection.plek) with scoped arms. |
+| `do` / `while` | Missing | Low | Test the mandatory first iteration, `break` and `continue`. | [Post-test loops](tests/post_test.plek). |
+| Macros | Missing | High | Specify expansion, name capture and diagnostics that retain the invocation site. | Open. Constants cover numeric definitions. Expansion with arguments still needs a design. |
+| `volatile` | Missing | High | Specify observable accesses and test the emitted loads and stores. | [Checked volatile access](tests/volatile_tests.plek). Volatile view parameters remain open. |
+| Atomics | Missing | High | Define memory ordering and test load, store and read-modify-write operations. | [Typed operations](tests/atomic_tests.plek) and [shared mappings across processes](tests/workers.plek). Native threads remain open. |
+| SIMD | Missing | High | Specify lane types and compare results and errors against scalar operations. | [Ordered fp32 and fp64 dot products](tests/simd.plek). Explicit lane types remain open. |
+| Inline assembly | Missing | High | Require explicit operands, clobbers and memory effects. Inspect generated instructions. | Open. No user-facing instruction interface. |
+| Alignment control | Missing | High | Specify alignment for storage and fields. Test layout, padding and invalid requests. | [Type, field and binding alignment](tests/alignment.plek), including [constant expressions](tests/constants.plek). |
+| C ABI / FFI | Missing | Critical | Start with Linux x86-64 System V. Verify arguments, returns, layouts, callbacks and ownership across the boundary. Keep foreign libraries out of the compiler build. | [Linux x86-64 imports and callbacks](tests/ffi.plek). Native library exports and additional targets remain open. |
 
 Since this baseline, [scoped pointers](docs/memory.md) support checked addresses of scalars, records, fields and array elements. General pointer arithmetic and raw foreign addresses remain open. The string arena retains its allocations for the entire process lifetime. The native emitter's internal instructions and stack alignment are implementation details.
 
@@ -248,7 +248,7 @@ def process(data, limit=100, *, strict=True):
 - [x] **Reuse static expressions in declarations.** [The shared evaluator](docs/constants.md) checks integer, boolean and enum initializers and integer dimensions. API text shows effective values and JSON retains source ranges.
 
 - [x] **Checked bit-fields.** [Packed fields](docs/layout.md#bit-fields) keep their declared types and reject writes that exceed their width. The tests include a right-hand side that updates another field in the same byte.
-- [ ] **Name collisions across scopes.** The compiler's global token array `width` prevented several unrelated locals from using the same name in the bit-field code. Distinguish genuine duplicate declarations from intentional shadowing and include both locations in any warning.
+- [ ] **Name collisions across scopes.** Global tables `width` and `visited` forced unrelated locals in the bit-field code and the dimension reporter to be renamed. Distinguish genuine duplicate declarations from intentional shadowing and include both locations in any warning.
 
 - [x] **System V variadic imports.** The compiler promotes unnamed arguments and records each call's register count. [Tests](tests/ffi.plek) cover nested calls, spills and record layout.
 - [x] **Native C string buffers.** [The snprintf example](examples/ffi-variadic.plek) now calls [cstr_into](docs/ffi.md#nul-terminated-utf-8). It validates the full input before writing UTF-8 bytes and the terminator.
@@ -329,6 +329,7 @@ def process(data, limit=100, *, strict=True):
 - [x] **Space for compiler diagnostics.** A packed `u8` image holds four times the output in the previous storage budget. The [driver tests](tests/driver.plek) exercise a larger D2 self-build and a rejected image that preserves the previous file.
 - [ ] **Beyond the fixed image.** A resizable local owner cannot be shared across emission routines through global state. Define a scoped writer, keep its heap storage private and distinguish allocation failure from address-layout limits before raising the 4 MiB image ceiling.
 - [x] **Layout in declarations.** `let packet: u8[4 * sizeof(Header)] = 0` uses the record stride. Fixed array lengths propagate through `let const`. E0150 reports a dependency on the unfinished record or buffer.
+- [x] **Report a shape across declarations.** In [the two-layer example](examples/model.plek), changing `HIDDEN` to 5 now gives E0145 with the original length expression, counts 25 and 20 and all five distinct dimension sources. [A mutation test](tests/constants.plek) verifies the dependency path.
 
 - [x] **Stale integer facts through aliases.** After `let p = &x` a write through `*p` can change the divisor `x`. The compiler now drops the old fact and retains runtime checks. [Regression](tests/programs/pointers.plek)
 - [ ] **Recover precision after a borrow.** The compiler stops recording constant values for a local once a writable address is taken. Recover facts after its last alias leaves scope and the variable receives a new value.

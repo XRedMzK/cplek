@@ -55,6 +55,7 @@ A [fixed array](docs/reviewable-code.md#initializing-arrays) takes one value to 
 
 - Use [signed and unsigned integers](docs/integers.md) of 8, 16, 32 or 64 bits, `bool`, `char` and `str`. Use [binary and hexadecimal literals](examples/literals.plek) such as `0b1111_0000` and `0xFF`. Arithmetic, casts and indexing are checked. Logical operators short-circuit.
 - [Floating point](docs/floats.md) supports `fp32` and `fp64`, directly rounded decimal literals, `sqrt`, special values, checked conversions and [bit inspection](examples/fp-bits.plek). `print` preserves finite values across decimal round trips.
+- Run `./plekc run examples/model.plek` for a [two-layer network](examples/model.plek). The compiler checks the weight count, byte budget and alignment before execution.
 - [bfloat16 weights](docs/bfloat16.md) use two bytes each and keep multiplication and accumulation in `fp32`. Try `./plekc run examples/bfloat16.plek` or `make test-bfloat16`.
 - Try `./plekc run examples/neuron.plek` and [a dense layer](examples/dense.plek). The [vector module](docs/floats.md#vector-operations) checks shapes before writing to caller storage.
 - [Bitwise operators](docs/integers.md#bitwise-operations) keep the declared width. Try `./plekc run examples/bits.plek` for RGB channels and flags. Invalid shifts report E0213 with the count and allowed range at D2.
@@ -90,6 +91,8 @@ A [fixed array](docs/reviewable-code.md#initializing-arrays) takes one value to 
 - The [Linux system module](docs/bootstrap.md#linux-file-and-process-operations) provides file and process operations. [Tests](tests/README.md) run in C Plek.
 
 ## Migration
+
+Starting with v0.22.0, `len` of a fixed array participates in compile-time checks. Code that indexes an array at its own length now reports E0204 during compilation. [API snapshots](docs/api.md) show effective constant expressions and retain the original spelling of lone integer literals.
 
 Starting with v0.21.0, `static_assert` is reserved. [Numeric conversions](docs/integers.md#expressions-inside-conversions) now accept literal-first arithmetic such as `u8(255 - i)` with `i: i32`. Contract failures honor the selected JSON level.
 

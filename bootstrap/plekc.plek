@@ -270,7 +270,7 @@ fn options() {
         i += 1
         if str_len(opt) == 0 { usage_error("empty argument") }
         if same_text(opt, "--version") {
-            print("plekc 0.21.0 (Linux x86-64)")
+            print("plekc 0.22.0 (Linux x86-64)")
             exit_process(0)
         }
         if same_text(opt, "--help") || same_text(opt, "-h") {
@@ -3329,6 +3329,7 @@ fn identifier() -> i32 {
 // The symbol may not exist yet while sizing a local array or the
 // first field of a record. Dependency paths therefore hold name tokens.
 var sizing_array: i32 = 0
+var array_size_site: i32 = 0
 var sizing_record: i32 = 0
 fn begin_dimension(name: i32) {
     constant_path[constant_depth] = name
@@ -3353,6 +3354,7 @@ fn array_length(kind: i32, name: i32) -> i32 {
     let n = declaration_value(1).lo
     constant_depth -= 1
     sizing_array = 0
+    array_size_site = t
     // Check before multiplying. The stride includes all record padding.
     let stride = element_bytes(kind)
     if n < 1 || n > storage_limit / stride {
@@ -4646,6 +4648,7 @@ fn array_list(t: i32, kind: i32, location: i32, n: i32) {
     }
     if at(",") { syntax("an array element") }
     if count != n {
+        rejected_dimension = array_size_site
         problem(pos, "E0145", "ARRAY_LENGTH_MISMATCH", "supply one initializer for every array element")
     }
     expect("}")
@@ -5498,22 +5501,42 @@ fn dimension_evidence() {
     signed_decimal(item.value.lo)
     next_key("references")
     message("[")
+    // Traverse the initializer graph only on a failed declaration.
+    // Each binding appears once, including shared dimensions.
+    let seen_dimension: bool[4097] = false
+    let pending_sites: i32[4097] = 0
+    pending_sites[0] = t
+    let total = 1
+    let cursor = 0
     let first_ref = true
-    for i in t..item.stop {
-        let id = constant_reference[i]
-        if id == 0 { continue }
-        if !first_ref { message(",") }
-        first_ref = false
-        message("{")
-        json_position(names[id])
-        next_key("name")
-        token_text(names[id])
-        next_key("type")
-        json_string(type_name(types[id]))
-        next_key("value")
-        api_value(Evaluation { stop:0, kind:types[id], value:facts[id] }, true)
-        message("}")
+    while cursor < total {
+        let start = pending_sites[cursor]
+        cursor += 1
+        for i in start..evaluated[start].stop {
+            let id = constant_reference[i]
+            if id == 0 || seen_dimension[id] { continue }
+            seen_dimension[id] = true
+            if !first_ref { message(",") }
+            first_ref = false
+            message("{")
+            json_position(names[id])
+            next_key("name")
+            token_text(names[id])
+            next_key("type")
+            json_string(type_name(types[id]))
+            next_key("value")
+            api_value(Evaluation { stop:0, kind:types[id], value:facts[id] }, true)
+            let definition = constant_index[id].start
+            if definition != 0 {
+                next_key("initializer")
+                original_text(definition, evaluated[definition].stop - 1)
+                pending_sites[total] = definition
+                total += 1
+            }
+            message("}")
+        }
     }
+
     message("]}")
 }
 
