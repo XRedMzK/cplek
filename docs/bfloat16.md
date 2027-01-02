@@ -35,4 +35,10 @@ A [study of bfloat16 in deep learning](https://arxiv.org/abs/1905.12322) explore
 
 `dense_relu_bf16(input, weights, bias, mut out)` takes row-major weights and `fp32` inputs, biases and outputs. The [shape and activation rules](floats.md#vector-operations) match `dense_relu_fp32`. On `Err(ShapeError)` the output stays untouched. The functions borrow caller storage for the call and allocate no heap memory.
 
+## Fixed-size model
+
+Run `./plekc run examples/model.plek` for [two consecutive layers](../examples/model.plek). The first matrix contains 4 × 3 weights and the second contains 2 × 4. The two slices share a single 64-byte-aligned array. The compiler checks that the 20 source values match the declared shape. Their bfloat16 representation occupies 40 bytes. This count excludes the fp32 source, activations, biases and any alignment padding.
+
+The input `[3, -2, 1]` produces hidden activations `[2, 3, 0, 1]`. The program prints `40`, `1.0` and `2.5` on separate lines. Change the private dimensions to see the array length or byte-budget check fail. For example, set `HIDDEN` to 5 in a copy beside the original. Running `./plekc check examples/copy.plek --format=json --diagnostics=D2` reports 25 required entries and 20 supplied, with the original formula for `WEIGHTS` and all five named dimensions. Use `./plekc api examples/model.plek --format=json` to inspect the public byte count and the original expression.
+
 Run `make test-bfloat16` for the [independent checks](../tests/bfloat16_tests.plek). Every high word is combined with six low words covering exact values, neighbors and halfway cases. Twelve boundary words are also paired with every possible low word. The reference compares distances with integer arithmetic. The suite also checks slice boundaries, NaNs, a sum that loses precision with a 16-bit accumulator, and 257 pairs of inference scores.

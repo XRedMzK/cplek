@@ -191,7 +191,7 @@
     "D0": {
       "allOf": [{ "$ref": "#/$defs/base" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
       "properties": {
-        "selector_type": false, "missing": false, "constant_expression": false, "cycle": false, "expression_start": false, "field_declaration": false, "requested_width": false, "bit_offset": false,
+        "selector_type": false, "missing": false, "array": false, "element_index": false, "expected_elements": false, "received_elements": false, "constant_expression": false, "cycle": false, "expression_start": false, "field_declaration": false, "requested_width": false, "bit_offset": false,
         "message": false, "suggestion": false, "expected": false, "received": false, "sources": false,
         "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false,
         "assertion": false, "note": false, "module": false, "function": false, "contract": false, "last_comparison": false, "call": false, "return_site": false
@@ -199,12 +199,19 @@
     },
     "D1": {
       "allOf": [{ "$ref": "#/$defs/explained" }, { "$ref": "#/$defs/noArithmetic" }, { "$ref": "#/$defs/noVariantDetails" }, { "$ref": "#/$defs/noFloatDetails" }],
-      "properties": { "constant_expression": false, "cycle": false, "expression_start": false, "field_declaration": false, "requested_width": false, "bit_offset": false, "sources": false, "last_comparison": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
+      "properties": { "array": false, "element_index": false, "expected_elements": false, "received_elements": false, "constant_expression": false, "cycle": false, "expression_start": false, "field_declaration": false, "requested_width": false, "bit_offset": false, "sources": false, "last_comparison": false, "call": false, "return_site": false, "allocation": false, "released_at": false, "requested_bytes": false, "requested_alignment": false, "minimum_alignment": false, "maximum_alignment": false }
     },
     "D2": {
       "$ref": "#/$defs/explained",
       "properties": {
         "enum": { "type": "string", "minLength": 1 },
+        "array": {
+          "$ref": "#/$defs/location", "required": ["name"],
+          "properties": { "name": { "type": "string", "minLength": 1 } }
+        },
+        "expected_elements": { "type": "integer", "minimum": 1 },
+        "received_elements": { "type": "integer", "minimum": 0 },
+        "element_index": { "type": "integer", "minimum": 0 },
         "constant_expression": {
           "$ref": "#/$defs/location",
           "required": ["source", "value", "references"],
@@ -219,6 +226,7 @@
                 "properties": {
                   "name": { "type": "string", "minLength": 1 },
                   "type": { "type": "string", "minLength": 1 },
+                  "initializer": { "type": "string", "minLength": 1 },
                   "value": { "anyOf": [{ "type": "integer" }, { "enum": [true, false] }] }
                 }
               }
@@ -337,6 +345,10 @@
         {
           "if": { "properties": { "code": { "const": "E0139" } } },
           "then": { "required": ["variant"] }
+        },
+        {
+          "if": { "properties": { "code": { "const": "E0145" } } },
+          "then": { "required": ["array", "expected_elements", "received_elements", "element_index", "constant_expression"] }
         },
         {
           "if": { "properties": { "code": { "const": "E0150" } } },

@@ -5,11 +5,15 @@
 #import from [schema] *
 
 fn replace(path: str, before: str, after: str) {
+    replace_at(path, before, after, "changed.plek")
+}
+
+fn replace_at(path: str, before: str, after: str, output: str) {
     load(path)
     let index = find(before)
     check(index >= 0, "missing replacement target")
     let next = index + length
-    let fd = writer("changed.plek")
+    let fd = writer(output)
     let i = 0
     while i < index {
         write_to(fd, bytes[i])

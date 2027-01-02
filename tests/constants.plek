@@ -260,6 +260,118 @@ private fn dimension_errors() {
     must_reject("fn main(){let a:i32[len(a)]=0}", "E0150")
 }
 
+// The generated program compares its table of compile-time values with
+// arithmetic on a runtime parameter. Exercise every byte and both ends of
+// each wider integer range without evaluating a narrowing conversion.
+private fn write_score(fd: i32, base: str, op: str, index: i32) {
+    write_text(fd, "((")
+    for term in 0..3 {
+        if index < 0 {
+            write_text(fd, base)
+        } else {
+            write_text(fd, "(")
+            write_text(fd, base)
+            write_text(fd, op)
+            write_u32(fd, u32(index))
+            write_text(fd, ")")
+        }
+        if term == 0 { write_text(fd, " >> 1) ^ (") }
+        if term == 1 { write_text(fd, " / 3)) + (") }
+    }
+    write_text(fd, " % 3)")
+}
+
+private fn table_case(kind: str, low: str, high: str) {
+    let fd = writer("parity.plek")
+    write_text(fd, "#import from [standard] *\nvar table:")
+    write_text(fd, kind)
+    write_text(fd, "[COUNT] = {\n")
+    for i in 0..128 {
+        write_score(fd, low, " + ", i)
+        write_text(fd, ", ")
+        write_score(fd, high, " - ", i)
+        write_text(fd, ",\n")
+    }
+    write_text(fd, "}\nvar const COUNT:i32 = 2*128\nfn score(x:")
+    write_text(fd, kind)
+    write_text(fd, ") -> ")
+    write_text(fd, kind)
+    write_text(fd, " {return ")
+    write_score(fd, "x", "", -1)
+    write_text(fd, "}\nfn verify(n:i32,x:")
+    write_text(fd, kind)
+    write_text(fd, "){let actual=score(x)\nif table[n]!=actual {print(n)\nprint(table[n])\nprint(actual)\nexit_process(1)}}\n")
+    write_text(fd, "fn main(){for i in 0..COUNT/2 {\nlet delta=")
+    write_text(fd, kind)
+    write_text(fd, "(i)\nverify(i*2,")
+    write_text(fd, low)
+    write_text(fd, "+delta)\nverify(i*2+1,")
+    write_text(fd, high)
+    write_text(fd, "-delta)\n}\nprint(len(table))}\n")
+    close_file(fd)
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("parity.plek")
+        run("empty", 0)
+        expect_file("out", "256\n")
+        expect_file("err", "")
+    }
+}
+
+private fn constant_parity() {
+    begin("signed division, remainder, xor and shifts in initializers versus machine code")
+    table_case("u8", "0", "255")
+    table_case("i8", "-128", "127")
+    table_case("u16", "0", "65535")
+    table_case("i16", "-32768", "32767")
+    table_case("u32", "0", "4294967295")
+    table_case("i32", "-2147483648", "2147483647")
+    table_case("u64", "0", "18446744073709551615")
+    table_case("i64", "-9223372036854775808", "9223372036854775807")
+    begin("two-layer inference with compile-time model dimensions")
+    for mode in 0..2 {
+        if mode == 0 { argument("./plekc") } else { detailed_flags() }
+        argument("run")
+        argument("examples/model.plek")
+        run("empty", 0)
+        expect_file("out", "40\n1.0\n2.5\n")
+        expect_file("err", "")
+    }
+    argument("./plekc")
+    argument("api")
+    argument("examples/model.plek")
+    run("empty", 0)
+    expect_file("out", "var const WEIGHT_BYTES: i32 = 40\n")
+
+    begin("a stale model shape identifies all five distinct dimensions")
+    replace_at("examples/model.plek", "HIDDEN: i32 = 4", "HIDDEN: i32 = 5", "examples/stale.plek")
+    detailed_flags()
+    argument("check")
+    argument("examples/stale.plek")
+    run("empty", 1)
+    expect_file("out", "")
+    check_report("D2")
+    expect("code", "E0145")
+    expect("expected_elements", "25")
+    expect("received_elements", "20")
+    missing("constant_expression")
+    missing("element_index")
+    let expr = field(report, "constant_expression")
+    expect_field(expr, "source", "WEIGHTS")
+    expect_field(expr, "value", "25")
+    let refs = field(expr, "references")
+    check(count[refs] == 5, "shared HIDDEN dimension appears once")
+    let weights = head[refs]
+    expect_field(weights, "initializer", "FIRST + HIDDEN * OUTPUTS")
+    expect_field(link[weights], "initializer", "INPUTS * HIDDEN")
+    let hidden = link[link[weights]]
+    expect_field(hidden, "name", "HIDDEN")
+    expect_field(hidden, "value", "5")
+    position(hidden, "11", "19")
+    expect_field(link[link[hidden]], "name", "INPUTS")
+}
+
 fn constant_tests() {
     initializers()
     snapshots()
@@ -267,4 +379,5 @@ fn constant_tests() {
     dependencies()
     dimensions()
     dimension_errors()
+    constant_parity()
 }
