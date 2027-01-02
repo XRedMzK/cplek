@@ -1,0 +1,8 @@
+record IOError { operation: IOOperation, issue: IOIssue, errno: i32, transferred: i64 }
+enum IOIssue { System = 0, EndOfFile = 1, NoProgress = 2 }
+enum IOOperation { Read = 0, Write = 1, Close = 2 }
+fn close_checked(fd: i32) -> i32 or IOError
+fn read_exact(fd: i32, out: mut view u8) -> i32 or IOError
+fn read_some(fd: i32, out: mut view u8) -> i32 or IOError
+fn write_all(fd: i32, data: view u8) -> i32 or IOError
+fn write_some(fd: i32, data: view u8) -> i32 or IOError

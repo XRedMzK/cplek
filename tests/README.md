@@ -14,10 +14,10 @@ Run `make test` from the repository root on Linux x86-64. The native seed, compi
 | `make test-format` | Check [format patterns, argument types and output capacity](format_tests.plek). |
 | `make test-cstr` | Exercise [NUL-terminated buffers](cstr_tests.plek) across the Unicode scalar range. |
 | `make test-packages` | Run both contributed [package suites](packages.plek), demos, invalid input checks and a postcondition mutation. Also runs under `make test-native`. |
-| `make test-limits` | Test recursion under a 1 MiB stack limit and [allocation failures and cleanup](small-heap.plek) under a 32 MiB address-space limit. |
+| `make test-limits` | Test recursion under a 1 MiB stack limit and [allocation failures and cleanup](small-heap.plek) under a 32 MiB address-space limit. Force [partial writes](file-limit.plek) with a kernel file-size limit. |
 | `make test SEED=/path/to/plekc` | Repeat with another trusted native seed. |
 | `make update-diagnostics` | Regenerate six native JSON reports and validate them. |
-| `make check-api` | Compare the text, decimal, input, sorting, vector, bfloat16, formatting and cstr snapshots with their reviewed baselines using [the native checker](../tools/api-check.plek). |
+| `make check-api` | Compare the text, decimal, input, sorting, vector, bfloat16, formatting, cstr and io snapshots with their reviewed baselines using [the native checker](../tools/api-check.plek). |
 
 ## Running a single compiler suite
 
@@ -44,6 +44,8 @@ The [sorting tests](sort_tests.plek) use a rank calculation independent of every
 The [nested record tests](nested.plek) exercise deep projections, checked size limits and by-value contracts. The [function value tests](functions.plek) cover nested signatures, target selection, cross-module dispatch, argument snapshots, transitive borrows and mandatory result handling.
 
 The [foreign call tests](ffi.plek) require glibc and `/lib64/ld-linux-x86-64.so.2` on the test host. The runner writes its own independent test library in the private directory and passes the search path only to that child. It checks all six integer and eight floating-point argument registers, bank rollback, mixed and nested records, callback rounding, stack slots, alignment, narrow returns, by-value record spills and hidden result pointers. It also checks callbacks with deliberately changed register values, nested calls, depth limits, cross-module diagnostics and a real `qsort` call. The small-stack suite verifies that callback frames share the original budget. Bootstrap and ordinary programs keep the two-segment static ELF check.
+
+The [I/O suite](io_tests.plek) checks byte slices, permission errors, early EOF and calls interrupted before and after a short transfer. The [file limit test](file-limit.plek) compares the actual file contents with the reported prefix after EFBIG.
 
 The [constant expression suite](constants.plek) compares 256 table entries per integer type against native arithmetic with runtime inputs. The inputs cover every `i8` and `u8` value, plus 128 values at either end of each wider type. The suite runs the generated programs in default and D2 modes. It also checks layout dependencies, cycle paths, API output and the [two-layer example](../examples/model.plek).
 

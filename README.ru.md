@@ -65,9 +65,10 @@ make test
 - [Функции с переменным числом аргументов](docs/variadic.md) принимают отдельные значения или срез. Пример можно запустить командой `./plekc run examples/variadic.plek`.
 - [SIMD для скалярного произведения](docs/optimization.ru.md#скалярное-произведение) вычисляет параллельно четыре произведения `fp32` или два `fp64` и сохраняет порядок сложения. Запустите `make test-vector` для сравнения со скалярной реализацией и `./plekc run tools/vector-bench.plek` для замеров.
 - [Отчёт об оптимизациях](docs/optimization.ru.md#проверка-реализации) показывает исходное выражение, обоснование и байты машинного кода. Запустите `./plekc explain examples/divide-by-eight.plek --format=json`.
-- [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает модули `text`, `decimal`, `input`, `sort`, `vector`, `bfloat16`, `format` и `cstr` с эталонами.
+- [Снимки API](docs/api.md) показывают публичные сигнатуры и контракты. Команда `./plekc api lib/text.plek --format=json` выводит JSON. Команда `make check-api` сравнивает модули `text`, `decimal`, `input`, `sort`, `vector`, `bfloat16`, `format`, `cstr` и `io` с эталонами.
 - [Контракты функций](docs/contracts.md) проверяют `requires` и `ensures`. В [отчёте D2](docs/contracts.md#inspect-the-evaluated-comparison) видны условие, место вызова или возврата и значения операндов последнего сравнения.
 - [Статические проверки](docs/contracts.md#static-assertions) выполняются при компиляции. Пример проверки заголовка пакета можно запустить командой `./plekc run examples/static-assert.plek`.
+- [Двоичный ввод-вывод](docs/io.md) работает со срезами `u8`. При ошибке доступны операция, код Linux и число уже переданных байтов. Пример запуска — `./plekc run examples/copy-bytes.plek < examples/main.plek`.
 - [Операции с файлами и процессами](docs/bootstrap.md#linux-file-and-process-operations) и [тесты на самом C|](tests/README.md).
 
 Ряд возможностей старых версий ещё предстоит перенести. [Примеры для переноса](docs/proposals/) и [заметки о разработке](TODO.md) отделены от исполняемых примеров.

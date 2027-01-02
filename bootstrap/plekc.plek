@@ -2139,6 +2139,11 @@ fn system_name(t: i32) -> i32 {
     if matches(t, "open_write") { return 9 }
     if matches(t, "open_executable") { return 10 }
     if matches(t, "close_file") { return 11 }
+    if matches(t, "sys_read") { return 60 }
+    if matches(t, "sys_write") { return 61 }
+    if matches(t, "sys_close") { return 62 }
+    if matches(t, "open_metadata") { return 63 }
+    if matches(t, "sys_mode") { return 64 }
     if matches(t, "read_from") { return 12 }
     if matches(t, "write_to") { return 13 }
     if matches(t, "argument") { return 14 }
@@ -2169,15 +2174,13 @@ fn system_path() {
 fn system_open(kind: i32) {
     system_path()
     ins("4889f7be")
-    if kind == 8 {
-        word(524288)           // O_RDONLY | O_CLOEXEC
-    } else {
-        if kind == 19 {
-            word(655553)       // WRONLY | CREAT | EXCL | NOFOLLOW | CLOEXEC
-        } else {
-            word(655937)       // WRONLY | CREAT | TRUNC | NOFOLLOW | CLOEXEC
-        }
+    if kind == 63 { word(2621440) } // O_PATH | O_CLOEXEC
+    if kind == 8 { word(524288) }   // O_RDONLY | O_CLOEXEC
+    if kind == 19 { word(655553) }  // WRONLY | CREAT | EXCL | NOFOLLOW | CLOEXEC
+    if kind == 9 || kind == 10 {
+        word(655937)                // WRONLY | CREAT | TRUNC | NOFOLLOW | CLOEXEC
     }
+
     ins("ba")
     if kind == 9 { word(384) } else { word(448) }
     constant(2)
@@ -2460,8 +2463,46 @@ fn emit_same_handle() {
     word(296)
 }
 
+// Linux read/write. Borrow exactly the checked slice, keep fd across
+// both bounds, and return a byte count or the negative kernel errno.
+fn transfer_bytes(reading: bool) -> i32 {
+    require_type(expression(1), 1)
+    ins("50")
+    expect(",")
+    let mode = 1
+    if reading { mode = 2 }
+    let saved = loans
+    view_argument(0, mode, 5)
+    expect(")")
+    loans = saved
+    take_view()
+    ins("5f89ca")   // rdi = fd, rsi = first byte, edx = byte count
+    if reading { constant(0) } else { constant(1) }
+    ins("0f05")
+    return 1
+}
+
 fn system_call(kind: i32, t: i32) -> i32 {
     if system_module == 0 { problem(pos - 1, "E0032", "MISSING_IMPORT", "missing st-system import") }
+    if kind == 60 || kind == 61 { return transfer_bytes(kind == 60) }
+    if kind == 63 {
+        require_type(expression(1), 3)
+        expect(")")
+        system_open(kind)
+        return 1
+    }
+    if kind == 64 {
+        require_type(expression(1), 1)
+        expect(")")
+        ins("89c74881ec")
+        word(144)
+        ins("4889e6")
+        constant(5)           // fstat into Linux x86-64 struct stat
+        ins("0f0585c078048b442418") // preserve -errno or load st_mode at +24
+        ins("4881c4")
+        word(144)
+        return 1
+    }
     if kind == 16 {
         expect(")")
         ins("488b0425")
@@ -2497,7 +2538,7 @@ fn system_call(kind: i32, t: i32) -> i32 {
         emit_same_handle()
         return 2
     }
-    if kind >= 19 { return file_operation(kind) }
+    if kind >= 19 && kind <= 21 { return file_operation(kind) }
     if kind <= 10 {
         require_type(expression(1), 3)
         expect(")")
@@ -2539,7 +2580,9 @@ fn system_call(kind: i32, t: i32) -> i32 {
         return 1
     }
     constant(3)
-    ins("0f0585c0")
+    ins("0f05")
+    if kind == 62 { return 1 }
+    ins("85c0")
     guard(136, stream)
     return 0
 }
@@ -7420,6 +7463,7 @@ fn conversion_operand(t: i32) -> i32 {
     if cast != 0 { return cast }
     if matches(t, "len") || layout_query(builtin(t)) { return 1 }
     if matches(t, "str_len") || matches(t, "code_at") || matches(t, "read_byte") { return 1 }
+    if system_module != 0 && system_name(t) >= 60 { return 1 }
     if matches(t, "fp32_from_bits") { return 12 }
     if matches(t, "fp64_from_bits") { return 13 }
     let kind = types[find(t)]
@@ -7541,6 +7585,7 @@ fn call(t: i32) -> i32 {
     if kind == 32 { return variant_test(t) }
     if kind >= 33 && kind <= 39 { return float_intrinsic(t, kind) }
     if predicate != 0 { problem(t, "E0120", "INVALID_CONTRACT", "impure contract") }
+    if kind >= 60 && kind <= 64 { return system_call(kind, t) }
     if kind == 53 || kind == 54 { return process_call(kind, t) }
     if kind == 55 {
         monotonic_clock()
@@ -7553,6 +7598,9 @@ fn call(t: i32) -> i32 {
         global_use(t, id, 1)
         access(id, types[id], false)
         return indirect_call(t, types[id])
+    }
+    if bodies[id] == 0 && system_module == 0 && system_name(t) >= 60 {
+        problem(t, "E0032", "MISSING_IMPORT", "missing st-system import")
     }
     if bodies[id] == 0 && memory_module == 0 && memory_name(t) != 0 {
         problem(t, "E0032", "MISSING_IMPORT", "missing st-memory import")

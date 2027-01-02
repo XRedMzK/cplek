@@ -1,0 +1,68 @@
+[package io]
+#import from [standard] *
+#import from <st-system> *
+
+enum IOOperation { Read, Write, Close }
+enum IOIssue { System, EndOfFile, NoProgress }
+record IOError {
+    operation: IOOperation
+    issue: IOIssue
+    errno: i32
+    transferred: i64
+}
+
+private fn failure(op: IOOperation, issue: IOIssue, number: i32, progress: i32) -> IOError {
+    return IOError { operation: op, issue: issue, errno: number, transferred: i64(progress) }
+}
+
+// Never retry a successful short transfer. The caller owns the suffix.
+fn read_some(fd: i32, out: mut view u8) -> i32 or IOError {
+    if len(out) == 0 { return Ok(0) }
+    let n = sys_read(fd, mut out)
+    while n == -4 { n = sys_read(fd, mut out) }
+    if n < 0 { return Err(failure(IOOperation.Read, IOIssue.System, -n, 0)) }
+    return Ok(n)
+}
+
+fn write_some(fd: i32, data: view u8) -> i32 or IOError {
+    if len(data) == 0 { return Ok(0) }
+    let n = sys_write(fd, data)
+    while n == -4 { n = sys_write(fd, data) }
+    if n < 0 { return Err(failure(IOOperation.Write, IOIssue.System, -n, 0)) }
+    if n == 0 { return Err(failure(IOOperation.Write, IOIssue.NoProgress, 0, 0)) }
+    return Ok(n)
+}
+
+// Each step starts at the first untransferred byte. On failure the
+// caller can inspect the completed prefix without losing the errno.
+fn read_exact(fd: i32, out: mut view u8) -> i32 or IOError {
+    let used = 0
+    while used < len(out) {
+        switch read_some(fd, mut out[used..len(out)]) {
+            case Ok(n) {
+                if n == 0 { return Err(failure(IOOperation.Read, IOIssue.EndOfFile, 0, used)) }
+                used += n
+            }
+            case Err(e) { return Err(failure(e.operation, e.issue, e.errno, used)) }
+        }
+    }
+    return Ok(used)
+}
+
+fn write_all(fd: i32, data: view u8) -> i32 or IOError {
+    let used = 0
+    while used < len(data) {
+        switch write_some(fd, data[used..len(data)]) {
+            case Ok(n) { used += n }
+            case Err(e) { return Err(failure(e.operation, e.issue, e.errno, used)) }
+        }
+    }
+    return Ok(used)
+}
+
+// On Linux, retrying close could close a different file.
+fn close_checked(fd: i32) -> i32 or IOError {
+    let status = sys_close(fd)
+    if status < 0 { return Err(failure(IOOperation.Close, IOIssue.System, -status, 0)) }
+    return Ok(0)
+}

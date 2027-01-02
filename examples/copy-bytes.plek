@@ -1,0 +1,19 @@
+#import from [standard] *
+#import from "../lib/io.plek" *
+
+// Copy stdin to stdout exactly, including embedded NULs and invalid UTF-8.
+fn main() {
+    let buffer: u8[16 * 1024] = 0
+    while true {
+        switch read_some(0, mut buffer) {
+            case Ok(n) {
+                if n == 0 { return }
+                switch write_all(1, buffer[0..n]) {
+                    case Ok(_) {}
+                    case Err(_) { exit_process(2) }
+                }
+            }
+            case Err(_) { exit_process(1) }
+        }
+    }
+}

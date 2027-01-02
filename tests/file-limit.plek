@@ -1,0 +1,36 @@
+#import from [standard] *
+#import from <st-system> *
+#import from "../lib/io.plek" *
+#import from [support] *
+
+// Run with a small RLIMIT_FSIZE and SIGXFSZ ignored. The kernel accepts
+// a prefix and then returns EFBIG. The limit unit depends on the shell.
+fn main() {
+    begin("short write and failed continuation with a kernel file-size limit")
+    let data: u8[4096] = 0
+    for i in 0..len(data) { data[i] = u8(i % 251) }
+    let fd = writer("limited")
+    let prefix = 0
+    switch write_some(fd, data) {
+        case Ok(n) {
+            check(n > 0 && n < len(data), "short write reports its actual count")
+            prefix = n
+        }
+        case Err(_) { fail("unexpected first write failure") }
+    }
+    close_file(fd)
+    fd = writer("limited")
+    switch write_all(fd, data[1..len(data)]) {
+        case Ok(_) { fail("oversized file was accepted") }
+        case Err(e) {
+            check(e.operation == IOOperation.Write && e.issue == IOIssue.System, "system write failure")
+            check(e.errno == 27 && e.transferred == i64(prefix), "preserve errno and completed byte count")
+        }
+    }
+    close_file(fd)
+    fd = reader("limited")
+    for i in 0..prefix { check(read_from(fd) == i32(data[i + 1]), "prefix starts at slice offset") }
+    check(read_from(fd) == -1, "no duplicate bytes")
+    close_file(fd)
+    done()
+}
